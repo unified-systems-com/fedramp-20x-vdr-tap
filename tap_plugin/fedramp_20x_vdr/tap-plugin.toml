@@ -27,6 +27,8 @@ CITES_FACTOR_EVIDENCE__fedramp_20x_vdr = "edges/CITES_FACTOR_EVIDENCE__fedramp_2
 [grift]
 dimension = "grift/dimension.grift.json"
 timeframes = "grift/timeframes.grift.json"
+# Each collector's one not-configurable run configuration; the playground's schedules target them.
+run_configuration = "grift/run-configuration.grift.json"
 
 # Module Search runners (req-fedramp-20x-vdr-reach). Registered under the runner's module scope.
 [searches]

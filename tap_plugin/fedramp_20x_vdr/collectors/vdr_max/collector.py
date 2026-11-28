@@ -23,6 +23,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+from tap_cares import NOT_CONFIGURABLE
 from tap_cares.collectors import CollectorBase
 from tap_grid.grift.upgrade import build_header
 from tap_grid.gryphon.executor import execute_gryphon_raw
@@ -81,6 +82,13 @@ class VdrMaxCollectorError(RuntimeError):
 
 class VdrMaxCollector(CollectorBase):
     """Gives every open, vulnerability-linked finding an evaluation with every factor unset."""
+
+    # No settings and no secret: its plugin seeds its one configuration (grift/run-configuration.grift.json).
+    RUN_CONFIGURATION = NOT_CONFIGURABLE
+    # One run at a time (req-tap-cares-runconfig-concurrency-1): overlapping runs would race the same
+    # grid writes. Across configurations is moot with one configuration, and declared all the same.
+    OVERLAP_WITHIN_CONFIGURATION = False
+    OVERLAP_ACROSS_CONFIGURATIONS = False
 
     def run(self) -> None:
         self.record_info(_SITE_RUN_STARTED, "RUN_STARTED", "Reading open findings that concern a vulnerability.")

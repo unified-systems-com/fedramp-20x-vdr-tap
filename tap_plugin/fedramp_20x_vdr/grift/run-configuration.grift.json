@@ -1,0 +1,102 @@
+{
+  "metadata": {
+    "grift_version": "1",
+    "spine_version": 1,
+    "type_versions": {
+      "CONFIGURES": 1,
+      "batch": 1,
+      "collector": 2,
+      "run_configuration": 1
+    }
+  },
+  "_reserved": {},
+  "batches": [
+    {
+      "batch_entity": {
+        "entity_id": "01a222e8-7608-72a1-98b1-9ce3e8ab6696",
+        "entity_type": "batch",
+        "name": "fedramp_20x_vdr run configurations v0",
+        "dimensions": {}
+      },
+      "batch_node": {
+        "source": "tap_plugin.fedramp_20x_vdr.grift.run-configuration",
+        "name": "fedramp_20x_vdr run configurations v0",
+        "description": "The plugin's not-configurable run configurations, one per collector (req-tap-cares-runconfig-not-configurable-1): no settings and no secret, so each collector runs exactly as before. Schedules target these, not the collectors (req-tap-cares-runconfig-selection-1)."
+      },
+      "nodes": [
+        {
+          "entity": {
+            "entity_id": "01a222e8-7608-72a1-98b1-9ce12412daaf",
+            "entity_type": "run_configuration",
+            "name": "FedRAMP 20x VDR Max Evaluations",
+            "dimensions": {
+              "tap_cares": "run_configuration"
+            }
+          },
+          "node": {
+            "name": "FedRAMP 20x VDR Max Evaluations",
+            "description": "The vdr_max collector's only configuration; it has nothing to configure.",
+            "configurability": "not_configurable",
+            "settings": {},
+            "seeded_by": "plugin:fedramp_20x_vdr"
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a222e8-7608-72a1-98b1-9ce290fb5872",
+            "entity_type": "run_configuration",
+            "name": "FedRAMP 20x VDR Coverage Snapshot",
+            "dimensions": {
+              "tap_cares": "run_configuration"
+            }
+          },
+          "node": {
+            "name": "FedRAMP 20x VDR Coverage Snapshot",
+            "description": "The coverage_snapshot collector's only configuration; it has nothing to configure.",
+            "configurability": "not_configurable",
+            "settings": {},
+            "seeded_by": "plugin:fedramp_20x_vdr"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "entity": {
+            "entity_id": "01a222e8-7608-72a1-98b1-9ce4ee5aac86",
+            "entity_type": "edge",
+            "dimensions": {}
+          },
+          "edge": {
+            "edge_type": "CONFIGURES",
+            "properties": {},
+            "from_entity_id": "01a222e8-7608-72a1-98b1-9ce12412daaf",
+            "to_key": {
+              "entity_type": "collector",
+              "key": {
+                "collector_registry": "fedramp_20x_vdr:vdr_max"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a222e8-7608-72a1-98b1-9ce5178d4a73",
+            "entity_type": "edge",
+            "dimensions": {}
+          },
+          "edge": {
+            "edge_type": "CONFIGURES",
+            "properties": {},
+            "from_entity_id": "01a222e8-7608-72a1-98b1-9ce290fb5872",
+            "to_key": {
+              "entity_type": "collector",
+              "key": {
+                "collector_registry": "fedramp_20x_vdr:coverage_snapshot"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
