@@ -2,8 +2,9 @@
 
 Each test builds a small estate with computing_core's real types (containers are hosts that run an image host; image hosts
 install packages; programs run root packages) and runs the collector end to end through `run_collection`.
-computing_core's `program` declares no natural key, so a program owner is unreferenceable on this grid: the degradation
-rule (`-exposure-4`) is exercised by the real type, not a fake.
+computing_core's `program` is keyed by `(runs_on, program_name, path, entry)` (Q151), so a program owner is referenced.
+The degradation rule (`-exposure-4`) is exercised with computing_core's KEYLESS `application_flow` standing in for a
+container or component whose type declares no natural key.
 """
 
 from __future__ import annotations
@@ -55,12 +56,29 @@ def _edge(src: Entity, name: str, dst: Entity) -> Edge:
 class World:
     def __init__(self) -> None:
         self.vuln = _node(VULN, {"vuln_id": "CVE-2026-1", "title": "t"})
+        self.n = 0
 
     def package(self, name: str) -> Entity:
         return _node(C + "package", {"ecosystem": "pypi", "name": name, "version": "1.0"})
 
-    def program(self, name: str) -> Entity:
-        return _node(C + "program", {"program_name": name})
+    def program(self, name: str, runs_on: str | None = None, entry: str = "") -> Entity:
+        """A program. ``runs_on`` is the reference of the node that runs it (computing_core's program key); by default
+        a stand-in host reference unique to this program, since reach follows RUNS_PROGRAM edges, not ``runs_on``."""
+        self.n += 1
+        if runs_on is None:
+            runs_on = json.dumps(
+                {"key": {"dimension:tap.computing.host_type": "assert", "stable_id": f"runner-{self.n}"}, "type": C + "host"},
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        return _node(C + "program", {"program_name": name, "runs_on": runs_on, "path": f"/usr/bin/{name}", "entry": entry})
+
+    def unkeyed_container(self, name: str, image: Entity) -> Entity:
+        """A container of a type that declares no natural key (computing_core's KEYLESS application_flow stands in:
+        whatever runs an image is a container), so it cannot be referenced."""
+        container = _node(C + "application_flow", {"name": name})
+        _edge(container, "RUNS_IMAGE", image)
+        return container
 
     def host(self, stable_id: str) -> Entity:
         return _node(C + "host", {"stable_id": stable_id, "kind": "container"}, dimensions={"tap.computing.host_type": "assert"})
@@ -147,9 +165,19 @@ class TestNodeReference:
 
     @pytest.mark.spec("req-fedramp-20x-vdr-exposure-4")
     def test_a_type_with_no_natural_key_cannot_be_referenced(self) -> None:
-        program = World().program("tap-web")
+        flow = _node(C + "application_flow", {"name": "flow"})  # declares NATURAL_KEY = KEYLESS
+        got = exposures.references([str(flow.pk)])[str(flow.pk)]
+        assert (got.entity_type, got.ref) == (C + "application_flow", None)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-exposure-2")
+    def test_a_program_is_referenced_by_its_key(self) -> None:
+        w = World()
+        runner = host_ref("container-web")
+        program = w.program("gunicorn", runs_on=runner, entry="-m gunicorn")
         got = exposures.references([str(program.pk)])[str(program.pk)]
-        assert (got.entity_type, got.ref) == (C + "program", None)
+        assert got.ref == node_ref(
+            C + "program", {"runs_on": runner, "program_name": "gunicorn", "path": "/usr/bin/gunicorn", "entry": "-m gunicorn"}
+        )
 
 
 class TestModel:
@@ -261,49 +289,77 @@ def vdr_name(container: Entity) -> str:
 
 
 class TestDegradation:
+    @pytest.mark.spec("req-fedramp-20x-vdr-exposure-3")
+    @pytest.mark.spec("req-fedramp-20x-vdr-exposure-collector-1")
+    def test_a_program_owner_is_referenced_and_gets_its_edge(self, isolate_collector_registry: Any) -> None:
+        w = World()
+        root = w.package("tap")
+        container = w.container("web", w.image_with(root))
+        program = w.program("tap-web", runs_on=host_ref("container-web"))
+        _edge(program, "RUNS_PACKAGE", root)
+        _edge(container, "RUNS_PROGRAM", program)
+        w.finding(root, "f1")
+        job = _run(_collector())
+        (x,) = _exposures().values()
+        assert (x.owner_kind, x.container_ref) == ("program", host_ref("container-web"))
+        assert x.owner_ref == exposures.references([str(program.pk)])[str(program.pk)].ref
+        assert _targets(x, exposures.OWNED_BY_EDGE) == [str(program.pk)]
+        assert _targets(x, exposures.RUNS_IN_EDGE) == [str(container.pk)]
+        assert "UNREFERENCEABLE_NODES" not in _codes(job, "warn")
+        assert Entity.objects.get(pk=x.entity_id).name == f"f1 on {container.name}"
+
     @pytest.mark.spec("req-fedramp-20x-vdr-exposure-4")
     @pytest.mark.spec("req-fedramp-20x-vdr-exposure-collector-1")
-    def test_an_unreferenceable_program_owner_degrades_to_none_and_is_counted_by_type(
+    def test_an_unreferenceable_container_degrades_to_none_and_is_counted_by_type(
         self, isolate_collector_registry: Any
     ) -> None:
         w = World()
-        root = w.package("tap")
-        program = w.program("tap-web")
-        _edge(program, "RUNS_PACKAGE", root)
-        container = w.container("web", w.image_with(root))
-        _edge(container, "RUNS_PROGRAM", program)
-        finding = w.finding(root, "f1")
+        package = w.package("openssl")
+        container = w.unkeyed_container("flow", w.image_with(package))
+        finding = w.finding(package, "f1")
         (row,) = reach.reach_rows()
-        assert row["owner_kind"] == "program", "the reach names the program"
+        assert (row["owner_kind"], row["container_id"]) == ("container", str(container.pk)), "the reach names it"
         job = _run(_collector())
         (x,) = _exposures().values()
-        assert (x.owner_kind, x.owner_ref, x.container_ref) == ("none", "", host_ref("container-web"))
-        assert x.component_ref == package_ref("tap")
-        assert _targets(x, exposures.OWNED_BY_EDGE) == [], "OWNED_BY_PROGRAM exactly when owner_kind is program"
-        assert _targets(x, exposures.RUNS_IN_EDGE) == [str(container.pk)]
+        assert (x.owner_kind, x.owner_ref, x.container_ref) == ("none", "", "")
+        assert x.component_ref == package_ref("openssl")
+        assert _targets(x, exposures.RUNS_IN_EDGE) == [] and _targets(x, exposures.OWNED_BY_EDGE) == []
         assert _targets(x, exposures.EXPOSES_EDGE) == [str(finding.pk)], "the finding stays visible"
         (warning,) = [m for m in job.results["warn"] if m.get("message_code") == "UNREFERENCEABLE_NODES"]
-        assert C + "program" in warning["message"]
+        assert C + "application_flow" in warning["message"]
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-exposure-4")
+    def test_an_unreferenceable_component_keeps_the_row_with_component_ref_empty(
+        self, isolate_collector_registry: Any
+    ) -> None:
+        w = World()
+        carrier = _node(C + "application_flow", {"name": "carrier"})
+        finding = _node(FINDING, {"source": "t", "source_key": "f1", "name": "f1", "status": "open"})
+        create_edge(finding, w.vuln, CONCERNS)
+        create_edge(carrier, finding, CARRIES)
+        job = _run(_collector())
+        (x,) = _exposures().values()
+        assert (x.component_ref, x.owner_kind) == ("", "none")
+        assert _targets(x, exposures.AFFECTS_EDGE) == []
+        assert "UNREFERENCEABLE_NODES" in _codes(job, "warn")
 
     @pytest.mark.spec("req-fedramp-20x-vdr-exposure-4")
     def test_degraded_rows_of_one_finding_that_share_a_key_are_one_exposure_and_the_warning_says_so(
         self, isolate_collector_registry: Any
     ) -> None:
         w = World()
-        root = w.package("shared")
-        container = w.container("web", w.image_with(root))
-        for name in ("gunicorn", "celery"):
-            program = w.program(name)
-            _edge(program, "RUNS_PACKAGE", root)
-            _edge(container, "RUNS_PROGRAM", program)
-        w.finding(root, "f1")
-        assert len(reach.reach_rows()) == 2, "two programs own the package: two reach rows"
+        package = w.package("shared")
+        image = w.image_with(package)
+        for name in ("flow-a", "flow-b"):
+            w.unkeyed_container(name, image)
+        w.finding(package, "f1")
+        assert len(reach.reach_rows()) == 2, "two containers run the image: two reach rows"
         job = _run(_collector())
         assert len(_exposures()) == 1
         (warning,) = [m for m in job.results["warn"] if m.get("message_code") == "DEGRADED_ROWS_MERGED"]
-        assert C + "program" in warning["message"]
+        assert C + "application_flow" in warning["message"]
         (row,) = open_exposure_rows()
-        assert row["merged"] == 2 and len(row["programs"]) == 2
+        assert row["merged"] == 2 and row["container_id"] is None
 
 
 class TestOpenAndClose:

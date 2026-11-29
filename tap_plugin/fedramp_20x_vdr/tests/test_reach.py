@@ -6,6 +6,7 @@ run an image host), image hosts that install packages, programs with a root pack
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -48,8 +49,17 @@ class World:
     def package(self, name: str, ecosystem: str = "pypi") -> Entity:
         return _node(C + "package", {"ecosystem": ecosystem, "name": name, "version": "1.0"})
 
-    def program(self, name: str) -> Entity:
-        return _node(C + "program", {"program_name": name})
+    def program(self, name: str, runs_on: str | None = None, entry: str = "") -> Entity:
+        """A program. ``runs_on`` is the reference of the node that runs it (computing_core's program key); by default
+        a stand-in host reference unique to this program, since reach follows RUNS_PROGRAM edges, not ``runs_on``."""
+        self.n += 1
+        if runs_on is None:
+            runs_on = json.dumps(
+                {"key": {"dimension:tap.computing.host_type": "assert", "stable_id": f"runner-{self.n}"}, "type": C + "host"},
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        return _node(C + "program", {"program_name": name, "runs_on": runs_on, "path": f"/usr/bin/{name}", "entry": entry})
 
     def image_host(self, name: str) -> Entity:
         return _node(
