@@ -66,11 +66,9 @@ class World:
         a stand-in host reference unique to this program, since reach follows RUNS_PROGRAM edges, not ``runs_on``."""
         self.n += 1
         if runs_on is None:
-            runs_on = json.dumps(
-                {"key": {"dimension:tap.computing.host_type": "assert", "stable_id": f"runner-{self.n}"}, "type": C + "host"},
-                sort_keys=True,
-                separators=(",", ":"),
-            )
+            from tap_plugin.computing_core.references import runner_ref
+
+            runs_on = runner_ref(C + "host", {"dimension:tap.computing.host_type": "assert", "stable_id": f"runner-{self.n}"})
         return _node(C + "program", {"program_name": name, "runs_on": runs_on, "path": f"/usr/bin/{name}", "entry": entry})
 
     def unkeyed_container(self, name: str, image: Entity) -> Entity:
