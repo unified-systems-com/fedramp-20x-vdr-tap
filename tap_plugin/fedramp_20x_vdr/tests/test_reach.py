@@ -6,7 +6,6 @@ run an image host), image hosts that install packages, programs with a root pack
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 import pytest
