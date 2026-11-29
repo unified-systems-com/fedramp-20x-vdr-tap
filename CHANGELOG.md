@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.2.0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.1.9...v0.2.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* needs TAP >= 0.6.0 and compliance_core >= 0.9.0; a database holding the pre-reset chain must be reloaded.
+
+### Features
+
+* reset to one 0001_baseline at the TAP 0.6.0 floor ([49861ea](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/49861ea8f4f6aa5892f805ba62caa863e5171325))
+* run configurations: vdr_max and coverage_snapshot cut-over ([46c3767](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/46c3767d457240fc68ebb17fe50a79ebe24c9e30))
+
+
+### Bug Fixes
+
+* drop formatter churn and correct the workflow-pin comment (PR 44 review) ([7b45da5](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/7b45da5db039bef221d9db8731625c16a28d6ec7))
+
 ## [0.1.9](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.1.8...v0.1.9) (2026-11-25)
 
 
