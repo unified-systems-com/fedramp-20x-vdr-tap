@@ -1,5 +1,5 @@
 manifest_version = "0"
-plugin_version = "0.2.0" # x-release-please-version
+plugin_version = "0.3.0" # x-release-please-version
 requires_tap = ">=0.6.0"  # the 0.6.0 reset: 0001_baseline depends on tap_grid 0001_baseline (COMPAT_FLOOR)
 slug = "fedramp_20x_vdr"
 name = "TAP FedRAMP 20x VDR"
