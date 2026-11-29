@@ -1,6 +1,6 @@
 """An evaluation carries a scheme (`req-fedramp-20x-vdr-evaluation-1`, `-7`, `-collector-8`, `-9`).
 
-Several algorithms can evaluate one finding, each under its own scheme; the VDR-max collector writes `max` and
+Several algorithms can evaluate one exposure, each under its own scheme; the VDR-max collector writes `max` and
 only ever reads and touches `max`. The scheme is a column in the natural key; the `vdr.scheme` dimension is a copy.
 """
 
@@ -15,6 +15,7 @@ import tap_plugin.compliance_core.models as compliance  # noqa: F401 - trigger m
 import tap_plugin.fedramp_20x_vdr.models as vdr  # noqa: F401 - trigger model registration
 from tap_plugin.fedramp_20x_vdr.collectors.vdr_max.collector import VdrMaxCollector
 from tap_plugin.fedramp_20x_vdr.tests.conftest import dimension_view
+from tap_plugin.fedramp_20x_vdr.tests.grid import evaluation, exposure
 
 from tap.pytest_harness import isolated_registry
 from tap_cares.models import CollectionJobStatus, Collector
@@ -31,7 +32,8 @@ EVALUATION = "fedramp_20x_vdr__vdr_evaluation"
 FINDING = "compliance_core__compliance_finding"
 VULNERABILITY = "compliance_core__compliance_vulnerability"
 CONCERNS = "CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core"
-EVALUATES = "EVALUATES_COMPLIANCE_FINDING__fedramp_20x_vdr"
+EVALUATES = "EVALUATES_EXPOSURE__fedramp_20x_vdr"
+KEY = {"component_ref": "", "owner_kind": "none", "owner_ref": "", "container_ref": ""}
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
 
@@ -62,7 +64,7 @@ def _finding(key: str) -> Entity:
 
 
 def _evaluation(key: str, scheme: str, **extra: Any) -> Entity:
-    made = create_node(EVALUATION, {"finding_source": "github_core", "finding_source_key": key, "scheme": scheme, **extra})
+    made = create_node(EVALUATION, {"finding_source": "github_core", "finding_source_key": key, **KEY, "scheme": scheme, **extra})
     assert made.success, made.errors
     return _entity(made.entity_id)
 
@@ -97,11 +99,14 @@ def _all() -> list[Any]:
 
 class TestKey:
     @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-1")
-    def test_the_key_is_the_finding_and_the_scheme(self) -> None:
-        assert get_model_class(EVALUATION).NATURAL_KEY == ("finding_source", "finding_source_key", "scheme")
+    def test_the_key_is_the_exposure_and_the_scheme(self) -> None:
+        assert get_model_class(EVALUATION).NATURAL_KEY == (
+            "finding_source", "finding_source_key", "component_ref", "owner_kind", "owner_ref", "container_ref", "scheme",
+        )  # fmt: skip
+        assert get_model_class(EVALUATION).NATURAL_KEY[:-1] == get_model_class("fedramp_20x_vdr__vdr_exposure").NATURAL_KEY
 
     @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-1")
-    def test_one_finding_can_carry_one_evaluation_per_scheme(self) -> None:
+    def test_one_exposure_can_carry_one_evaluation_per_scheme(self) -> None:
         _evaluation("f1", "max")
         _evaluation("f1", "stackarmor")
         assert [(e.finding_source_key, e.scheme) for e in _all()] == [("f1", "max"), ("f1", "stackarmor")]
@@ -118,7 +123,7 @@ class TestKey:
                         "nodes": [
                             {
                                 "entity": {"ref": "e", "entity_type": EVALUATION, "name": "VDR f1", "dimensions": {}},
-                                "node": {"finding_source": "github_core", "finding_source_key": "f1", "scheme": "max", "rationale": rationale},
+                                "node": {"finding_source": "github_core", "finding_source_key": "f1", **KEY, "scheme": "max", "rationale": rationale},
                             }
                         ],
                         "edges": [],
@@ -136,23 +141,23 @@ class TestKey:
     @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-7")
     @pytest.mark.parametrize("bad", [None, "", "x" * 65, 7, ["max"]])
     def test_scheme_is_required_free_text_of_one_to_sixty_four_characters(self, bad: Any) -> None:
-        made = create_node(EVALUATION, {"finding_source": "github_core", "finding_source_key": "f1", "scheme": bad})
+        made = create_node(EVALUATION, {"finding_source": "github_core", "finding_source_key": "f1", **KEY, "scheme": bad})
         assert not made.success
 
     @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-7")
     def test_a_write_without_a_scheme_is_refused(self) -> None:
-        assert not create_node(EVALUATION, {"finding_source": "github_core", "finding_source_key": "f1"}).success
+        assert not create_node(EVALUATION, {"finding_source": "github_core", "finding_source_key": "f1", **KEY}).success
 
     @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-7")
     @pytest.mark.parametrize("scheme", ["max", "StackArmor v2", "a" * 64, "ünï-schème"])
     def test_any_name_is_accepted(self, scheme: str) -> None:
-        assert create_node(EVALUATION, {"finding_source": "github_core", "finding_source_key": "f1", "scheme": scheme}).success
+        assert create_node(EVALUATION, {"finding_source": "github_core", "finding_source_key": "f1", **KEY, "scheme": scheme}).success
 
 
 class TestCollector:
     @pytest.mark.spec("req-fedramp-20x-vdr-collector-8")
     def test_it_writes_scheme_max_and_stamps_node_and_edge(self, isolate_collector_registry: Any) -> None:
-        _finding("a")
+        exposure(_finding("a"))
         _run()
         (evaluation,) = _all()
         assert evaluation.scheme == "max"
@@ -164,9 +169,8 @@ class TestCollector:
     def test_another_schemes_evaluation_is_not_a_max_one_and_the_finding_still_gets_max(
         self, isolate_collector_registry: Any
     ) -> None:
-        finding = _finding("a")
-        other = _evaluation("a", "stackarmor", rationale="by hand", likely_exploitable=False)
-        create_edge(other, finding, EVALUATES)
+        x = exposure(_finding("a"))
+        evaluation(x, "stackarmor", rationale="by hand", likely_exploitable=False)
         _run()
         by_scheme = {e.scheme: e for e in _all()}
         assert sorted(by_scheme) == ["max", "stackarmor"]
@@ -175,14 +179,14 @@ class TestCollector:
 
     @pytest.mark.spec("req-fedramp-20x-vdr-collector-9")
     def test_another_schemes_edge_less_evaluation_is_not_reconnected(self, isolate_collector_registry: Any) -> None:
-        _finding("a")
+        exposure(_finding("a"))
         loose = _evaluation("a", "stackarmor")
         _run()
         assert not Edge.objects.filter(edge_type=EVALUATES, from_entity_id=loose.pk).exists()
 
     @pytest.mark.spec("req-fedramp-20x-vdr-collector-2")
     def test_a_second_run_changes_nothing(self, isolate_collector_registry: Any) -> None:
-        _finding("a")
+        exposure(_finding("a"))
         collector = _collector()
         _run_registered(collector)
         before = [(e.pk, e.version) for e in Entity.objects.filter(entity_type=EVALUATION)]

@@ -12,3 +12,19 @@ def dimension_view(entity) -> dict:
     except ImportError:
         return dict(entity.dimensions or {})
     return view(entity.dimensions)
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture
+def method_registry():
+    """The method registry, emptied of nothing and restored after the test, so a test may register a scheme."""
+    from tap_plugin.fedramp_20x_vdr import methods
+
+    saved = dict(methods._REGISTRY)
+    try:
+        yield methods
+    finally:
+        methods._REGISTRY.clear()
+        methods._REGISTRY.update(saved)

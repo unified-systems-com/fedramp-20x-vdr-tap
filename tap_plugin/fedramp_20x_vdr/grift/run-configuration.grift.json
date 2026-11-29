@@ -57,6 +57,23 @@
             "settings": {},
             "seeded_by": "plugin:fedramp_20x_vdr"
           }
+        },
+        {
+          "entity": {
+            "entity_id": "01a2282e-be66-76e7-a86e-938abc79e0cb",
+            "entity_type": "run_configuration",
+            "name": "FedRAMP 20x VDR Exposures",
+            "dimensions": {
+              "tap_cares": "run_configuration"
+            }
+          },
+          "node": {
+            "name": "FedRAMP 20x VDR Exposures",
+            "description": "The vdr_exposures collector's only configuration; it has nothing to configure.",
+            "configurability": "not_configurable",
+            "settings": {},
+            "seeded_by": "plugin:fedramp_20x_vdr"
+          }
         }
       ],
       "edges": [
@@ -92,6 +109,24 @@
               "entity_type": "collector",
               "key": {
                 "collector_registry": "fedramp_20x_vdr:coverage_snapshot"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a2282e-be66-76e7-a86e-938bb15e3589",
+            "entity_type": "edge",
+            "dimensions": {}
+          },
+          "edge": {
+            "edge_type": "CONFIGURES",
+            "properties": {},
+            "from_entity_id": "01a2282e-be66-76e7-a86e-938abc79e0cb",
+            "to_key": {
+              "entity_type": "collector",
+              "key": {
+                "collector_registry": "fedramp_20x_vdr:vdr_exposures"
               }
             }
           }

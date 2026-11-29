@@ -1,8 +1,10 @@
 """The deadline and incident Searches, as `module` Search runners (`req-fedramp-20x-vdr-deadlines`, `-incidents`).
 
 Both read every open evaluation of one scheme and compute on read: no deadline, overdue flag or effective factor is stored.
-An evaluation is *open* when the finding it evaluates is open. Reads go through `tap_grid.gryphon.read_scope` with the
-caller's `db_alias`; neither runner writes.
+An evaluation is *open* when the exposure it evaluates (`EVALUATES_EXPOSURE`) is open, and every row is one exposure
+(`req-fedramp-20x-vdr-deadlines-8`): it names the finding, the component, the owner and the container, by reference and by
+name. ``entity_id``, a finding id, limits a Search to that finding's exposures (`-deadlines-7`). Reads go through
+`tap_grid.gryphon.read_scope` with the caller's `db_alias`; neither runner writes.
 
 `vdr-deadlines` takes a ``view`` and returns one row per evaluation in it. The deadline is the v0 *bound*
 (`req-fedramp-20x-vdr-effective`): it counts from the finding's `first_detected_at` for every evaluation, evaluated or not, and
@@ -10,9 +12,10 @@ applies the worst-case remediation row (the class, N5, `lev_irv`), so it is neve
 `first_detected_at` is null has no deadline; it appears only in ``detection_unobserved``.
 
 `vdr-incidents` takes a ``view`` of ``internet_reachable`` (VER-TFR-IRI) or ``non_internet_reachable`` (VER-TFR-NRI). A factor
-counts as set only when `backed_factors` says evidence backs it; an unsupported value reads as unset, so it cannot take an
-evaluation out of a Search. In v0 PAIN cannot be backed, so it always reads as N5. The test is applied inside the one runner, so
-a page never has to show two Searches to get the right answer (`req-fedramp-20x-vdr-incidents-6`).
+counts as set only when `backed_factors` says it is backed, by a person's evidence or a registered method's inputs; an
+unsupported value reads as unset, so it cannot take an evaluation out of a Search. A PAIN only a method can back; a backed PAIN
+places the evaluation (`req-fedramp-20x-vdr-method-5`), an unbacked one reads as N5. The test is applied inside the one runner,
+so a page never has to show two Searches to get the right answer (`req-fedramp-20x-vdr-incidents-6`).
 
 The class is the input ``fedramp_class`` (default ``d``) and every row says it was assumed.
 
@@ -33,9 +36,11 @@ from tap_grid.gryphon import read_scope
 from tap_grid.models import Search
 
 from ..deadlines import acceptance_hours, deadline_hours, evaluation_hours
-from ..evaluations import EVALUATES_EDGE, backed_factors
+from ..evaluations import ALL_FACTORS, EVALUATES_EDGE, backed_factors
+from ..exposures import AFFECTS_EDGE, EXPOSES_EDGE, OWNED_BY_EDGE, RUNS_IN_EDGE
 from ..levels import COLUMN_LEV_IRV, LEVELS
 from ..models.vdr_evaluation import VdrEvaluation
+from ..models.vdr_exposure import VdrExposure
 
 WORST_PAIN = LEVELS[-1]
 DEADLINE_VIEWS = (
@@ -55,7 +60,7 @@ _COMMON: dict[str, Any] = {
     "scheme": {"type": "string", "minLength": 1, "default": "max", "description": "Evaluation scheme to read."},
     "max_results": {"type": "integer", "minimum": 1, "maximum": MAX_RESULTS, "default": DEFAULT_MAX_RESULTS},
 }
-_ENTITY: dict[str, Any] = {"type": "string", "minLength": 1, "description": "Only this finding's evaluation."}
+_ENTITY: dict[str, Any] = {"type": "string", "minLength": 1, "description": "Only the evaluations of this finding's exposures."}
 DEADLINES_INPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
@@ -111,7 +116,8 @@ def _now(value: Any) -> datetime:
 
 
 def _open_evaluations(scheme: str, *, db_alias: str, finding_id: str | None = None) -> list[dict[str, Any]]:
-    """Every live evaluation of the scheme whose finding is open (only `finding_id`'s when given), ordered by finding key."""
+    """Every live evaluation of the scheme whose exposure is open (only `finding_id`'s exposures when given), one per
+    exposure, ordered by the exposure's key."""
     scope = read_scope.DEFAULT_SCOPE
     evaluations = {
         str(row.entity_id): row
@@ -119,40 +125,101 @@ def _open_evaluations(scheme: str, *, db_alias: str, finding_id: str | None = No
     }
     if not evaluations:
         return []
-    finding_of: dict[str, str] = {}
-    for evaluation, finding in (
-        read_scope.edge_relation(scope, db_alias=db_alias)
-        .filter(edge_type=EVALUATES_EDGE, from_entity_id__in=sorted(evaluations))
-        .values_list("from_entity_id", "to_entity_id")
-    ):
-        if finding_id is None or str(finding) == finding_id:
-            finding_of[str(evaluation)] = str(finding)
+    edges = read_scope.edge_relation(scope, db_alias=db_alias)
+    exposure_of: dict[str, str] = {
+        str(e): str(x)
+        for e, x in edges.filter(edge_type=EVALUATES_EDGE, from_entity_id__in=sorted(evaluations)).values_list(
+            "from_entity_id", "to_entity_id"
+        )
+    }
+    exposures = {
+        str(row.entity_id): row
+        for row in read_scope.node_relation(scope, VdrExposure, db_alias=db_alias).filter(
+            entity_id__in=sorted(set(exposure_of.values())), status="open"
+        )
+    }
+    if not exposures:
+        return []
+    targets: dict[str, dict[str, str]] = {x: {} for x in exposures}  # exposure -> {edge type: target id}
+    for x, target, edge_type in edges.filter(
+        edge_type__in=[EXPOSES_EDGE, AFFECTS_EDGE, RUNS_IN_EDGE, OWNED_BY_EDGE], from_entity_id__in=sorted(exposures)
+    ).values_list("from_entity_id", "to_entity_id", "edge_type"):
+        targets[str(x)][edge_type] = str(target)
     findings = {
         str(row.entity_id): row
         for row in read_scope.node_relation(scope, ComplianceFinding, db_alias=db_alias).filter(
-            entity_id__in=sorted(set(finding_of.values())), status="open"
+            entity_id__in=sorted({t[EXPOSES_EDGE] for t in targets.values() if EXPOSES_EDGE in t})
         )
     }
+    names = {
+        str(pk): name or ""
+        for pk, name in read_scope.node_relation(scope, None, db_alias=db_alias)
+        .filter(pk__in=sorted({v for t in targets.values() for v in t.values()}))
+        .values_list("pk", "name")
+    }
     out = []
-    for evaluation_id, finding_id in finding_of.items():
-        finding = findings.get(finding_id)
-        if finding is None:
+    for evaluation_id, exposure_id in exposure_of.items():
+        exposure = exposures.get(exposure_id)
+        if exposure is None:
             continue
-        out.append({"id": evaluation_id, "row": evaluations[evaluation_id], "finding_id": finding_id, "finding": finding})
-    return sorted(out, key=lambda e: (e["row"].finding_source, e["row"].finding_source_key, e["id"]))
+        linked = targets[exposure_id]
+        finding = findings.get(linked.get(EXPOSES_EDGE, ""))
+        if finding is None:
+            continue  # an exposure with no finding has no detection time and names nothing; it is not listed
+        if finding_id is not None and str(finding.entity_id) != finding_id:
+            continue
+        container = linked.get(RUNS_IN_EDGE)
+        owner = linked.get(OWNED_BY_EDGE) if exposure.owner_kind == "program" else (
+            container if exposure.owner_kind == "container" else None
+        )
+        out.append(
+            {
+                "id": evaluation_id,
+                "row": evaluations[evaluation_id],
+                "exposure_id": exposure_id,
+                "exposure": exposure,
+                "finding_id": str(finding.entity_id),
+                "finding": finding,
+                "component": names.get(linked.get(AFFECTS_EDGE, ""), ""),
+                "owner": names.get(owner, "") if owner else "",
+                "container": names.get(container, "") if container else "",
+            }
+        )
+    return sorted(
+        out,
+        key=lambda e: (
+            e["exposure"].finding_source,
+            e["exposure"].finding_source_key,
+            e["exposure"].component_ref,
+            e["exposure"].owner_kind,
+            e["exposure"].owner_ref,
+            e["exposure"].container_ref,
+            e["id"],
+        ),
+    )
 
 
 def _factors_set(row: VdrEvaluation) -> list[str]:
-    return [name for name in ("likely_exploitable", "internet_reachable", "pain") if getattr(row, name) is not None]
+    return [name for name in ALL_FACTORS if getattr(row, name) is not None]
 
 
 def _base(e: dict[str, Any], p: dict[str, Any]) -> dict[str, Any]:
     detected = e["finding"].first_detected_at
+    x = e["exposure"]
     return {
         "evaluation_id": e["id"],
+        "exposure_id": e["exposure_id"],
+        "exposure": x.get_name(),
         "finding_id": e["finding_id"],
-        "finding_source": e["row"].finding_source,
-        "finding_source_key": e["row"].finding_source_key,
+        "finding_source": x.finding_source,
+        "finding_source_key": x.finding_source_key,
+        "component_ref": x.component_ref,
+        "component": e["component"],
+        "owner_kind": x.owner_kind,
+        "owner_ref": x.owner_ref,
+        "owner": e["owner"],
+        "container_ref": x.container_ref,
+        "container": e["container"],
         "scheme": p["scheme"],
         "fedramp_class": p["fedramp_class"],
         "class_source": "assumed",
@@ -184,8 +251,8 @@ def vdr_deadlines(
 ) -> dict[str, Any]:
     """One row per open evaluation in the view, each with the v0 bound: `hours`, `due_at`, `remaining_hours`, `overdue`.
 
-    Every row says `bound: true` and `anchor: first_detected_at`; `complete` is false in v0 because PAIN cannot be set, so
-    no evaluation is complete and a timestamp alone never completes one.
+    Every row says `bound: true` and `anchor: first_detected_at`. `complete` is true only when `evaluated_at` is set and
+    all three factors are set and backed (`backed_factors`), so a timestamp alone never completes an evaluation.
 
     req-fedramp-20x-vdr-deadlines-1
     """
@@ -202,9 +269,14 @@ def vdr_deadlines(
         "acceptance_reached": acceptance,
         "evaluated": remediation,
     }
+    evaluations = (
+        _evaluations if _evaluations is not None else _open_evaluations(p["scheme"], db_alias=db_alias, finding_id=p.get("entity_id"))
+    )
+    backed = backed_factors([e["exposure_id"] for e in evaluations], scheme=p["scheme"], db_alias=db_alias)
     rows: list[dict[str, Any]] = []
-    for e in (_evaluations if _evaluations is not None else _open_evaluations(p["scheme"], db_alias=db_alias, finding_id=p.get("entity_id"))):
+    for e in evaluations:
         row = _base(e, p)
+        complete = e["row"].evaluated_at is not None and all(v is not None for v in backed[e["exposure_id"]].values())
         detected = e["finding"].first_detected_at
         if view == "detection_unobserved":
             if detected is None:
@@ -221,13 +293,15 @@ def vdr_deadlines(
         overdue = due < now
         if view in ("evaluation_overdue", "remediation_overdue", "acceptance_reached") and not overdue:
             continue
+        if view == "evaluation_overdue" and complete:
+            continue
         rows.append(
             {
                 **row,
                 "view": view,
                 "anchor": "first_detected_at",
                 "bound": True,
-                "complete": False,
+                "complete": complete,
                 "factors_set": factors,
                 "hours": hours,
                 "due_at": due.isoformat(),
@@ -253,8 +327,9 @@ def vdr_incidents(
 ) -> dict[str, Any]:
     """One row per open evaluation that is a reportable incident under the rule of the view.
 
-    Row: the evaluation and finding, `rule`, `modal` (`SHOULD` or `MAY` for the class), the effective `likely_exploitable`,
-    `internet_reachable` and `pain` (`N5`, assumed), and `unsupported`, the factors whose set value no evidence backs.
+    Row: the evaluation, exposure and finding, `rule`, `modal` (`SHOULD` or `MAY` for the class), the effective
+    `likely_exploitable`, `internet_reachable` and `pain` (the backed level, else `N5`, with `pain_source` `backed` or
+    `assumed`), and `unsupported`, the factors whose set value nothing backs.
 
     req-fedramp-20x-vdr-incidents-6
     """
@@ -264,13 +339,17 @@ def vdr_incidents(
     evaluations = (
         _evaluations if _evaluations is not None else _open_evaluations(p["scheme"], db_alias=db_alias, finding_id=p.get("entity_id"))
     )
-    backed = backed_factors([e["finding_id"] for e in evaluations], scheme=p["scheme"], db_alias=db_alias)
+    backed = backed_factors([e["exposure_id"] for e in evaluations], scheme=p["scheme"], db_alias=db_alias)
     rows: list[dict[str, Any]] = []
     for e in evaluations:
-        got = backed[e["finding_id"]]
+        got = backed[e["exposure_id"]]
         likely = got["likely_exploitable"] is not False
         reachable = got["internet_reachable"] is not False
+        pain = got["pain"] or WORST_PAIN
         if not likely or reachable != (rule == "VER-TFR-IRI"):
+            continue
+        # VER-TFR-IRI: PAIN above N3. VER-TFR-NRI: PAIN N5 (req-fedramp-20x-vdr-incidents-2, -method-5).
+        if (rule == "VER-TFR-IRI" and pain not in ("N4", "N5")) or (rule == "VER-TFR-NRI" and pain != WORST_PAIN):
             continue
         rows.append(
             {
@@ -279,13 +358,9 @@ def vdr_incidents(
                 "modal": modal,
                 "likely_exploitable": likely,
                 "internet_reachable": reachable,
-                "pain": WORST_PAIN,
-                "pain_source": "assumed",
-                "unsupported": [
-                    name
-                    for name in ("likely_exploitable", "internet_reachable")
-                    if getattr(e["row"], name) is not None and got[name] is None
-                ],
+                "pain": pain,
+                "pain_source": "backed" if got["pain"] is not None else "assumed",
+                "unsupported": [name for name in ALL_FACTORS if getattr(e["row"], name) is not None and got[name] is None],
             }
         )
     return _envelope(rows, p["max_results"])

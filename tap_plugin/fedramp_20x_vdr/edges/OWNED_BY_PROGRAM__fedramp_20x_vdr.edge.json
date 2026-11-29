@@ -1,0 +1,17 @@
+{
+  "slug": "OWNED_BY_PROGRAM__fedramp_20x_vdr",
+  "name": "Owned By Program",
+  "description": "A VDR exposure is owned by this program: the program whose package closure holds the component in this container, or that loads the library. Present exactly when the exposure's owner_kind is program. The program type belongs to computing_core, which this plugin depends on.",
+  "sources": [
+    "fedramp_20x_vdr__vdr_exposure"
+  ],
+  "targets": [
+    "computing_core__program"
+  ],
+  "identity": {
+    "discriminators": []
+  },
+  "default_dimensions": {
+    "fedramp.rule": "vdr"
+  }
+}

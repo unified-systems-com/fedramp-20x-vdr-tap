@@ -1,6 +1,6 @@
 # FedRAMP 20x VDR Plugin Specification
 
-**`fedramp_20x_vdr` evaluates every vulnerability finding under FedRAMP's Vulnerability Detection and Response rules and computes its deadlines. It starts from the worst case for every factor (a likely exploitable, internet-reachable vulnerability at PAIN N5) and lowers a factor only when evidence is attached, so an unevaluated finding is visible as such and is never mistaken for a safe one.**
+**`fedramp_20x_vdr` holds the normalized result of every Vulnerability Detection and Response evaluation method, one per exposure (a finding in the container and owner it runs under) per method, so methods compare the way scanners do through `compliance_finding`, and it computes the deadlines those results imply. It starts from the worst case for every factor (a likely exploitable, internet-reachable vulnerability at PAIN N5) and lowers a factor only when evidence is attached, so an unevaluated finding is visible as such and is never mistaken for a safe one.**
 
 ## Plugin Identity
 
@@ -8,19 +8,23 @@
 | --- | --- |
 | Slug | `fedramp_20x_vdr` |
 | Display name | `TAP FedRAMP 20x VDR` |
-| Description | Per-finding FedRAMP 20x Vulnerability Detection and Response evaluation (LEV, IRV, PAIN), the remediation timeframe tables as data, and the deadlines they imply. |
-| Kind | Leaf plugin. It consumes `compliance_core` (findings, vulnerabilities, evidence) and is consumed by the pages and products that show vulnerability posture. |
+| Description | The normalized, per-exposure FedRAMP 20x Vulnerability Detection and Response results (LEV, IRV, PAIN) of every evaluation method, the remediation timeframe tables as data, and the deadlines they imply. |
+| Kind | Substrate for VDR methods. It consumes `compliance_core` (findings, vulnerabilities, evidence) and `computing_core` (where a finding runs), is written to by method plugins (`stackarmor_vdr`, and the on-board `vdr_max`), and is consumed by the pages, products and emitters that show or send vulnerability posture (`regscale`). |
 
 Default dimensions, one key for every node and edge the plugin ships:
 
 | Key | Value | Why |
 | --- | --- | --- |
 | `fedramp.rule` | `vdr` | Names the FedRAMP rule family the object belongs to, so a filter can scope to VDR without naming a type. A future rule family from the same regime (the key-security-indicator family) takes its own value. The value is not the entity type. |
-| `vdr.scheme` | the evaluation's `scheme` | Stamped on every `vdr_evaluation` and its `EVALUATES_COMPLIANCE_FINDING` edge, from the node's `scheme` column, so a filter or page can scope to one algorithm (`max`, or another scheme's name) without reading the column. It is a copy for filtering, not the identity: the identity is the column (`req-fedramp-20x-vdr-evaluation-7`). Not stamped on timeframe rows. |
+| `vdr.scheme` | the evaluation's `scheme` | Stamped on every `vdr_evaluation` and its `EVALUATES_EXPOSURE` edge, from the node's `scheme` column, so a filter or page can scope to one algorithm (`max`, or another scheme's name) without reading the column. It is a copy for filtering, not the identity: the identity is the column (`req-fedramp-20x-vdr-evaluation-7`). Not stamped on timeframe rows. |
 
 ## Philosophy
 
 FedRAMP's rules ask a provider to evaluate each detected vulnerability and then to act on a clock that depends on the answer. Most operators loading a new system have only part of what a full evaluation needs, often just a count of vulnerabilities per host. The plugin therefore works as a stair-step, a proof by contradiction. Step 0, "VDR-max", presumes the worst case for every finding and makes the mechanics, tables and pages work on the grid that already exists. Later steps attach evidence that contradicts a presumption, and each contradiction lowers one factor for one finding. Adding evidence never changes the model; it only fills fields that were null.
+
+**A normalized result layer.** Evaluating a vulnerability is a method, and there will be several: each brings its own house format (its weights, stamps and intermediate scores) and keeps it in its own plugin. This plugin is to evaluations what `compliance_core` is to scanners. It defines the one unit every method evaluates, the **exposure** (`req-fedramp-20x-vdr-exposure`), and the one shape every method's end result takes, the `vdr_evaluation` of that exposure under the method's scheme (`req-fedramp-20x-vdr-method`), so any two methods compare exposure by exposure. `vdr_max`, the worst case, ships on board to validate the layer and moves to its own plugin later (`req-fedramp-20x-vdr-max-plugin`, Backlog); `stackarmor_vdr` is the first method meant for use (ruled by George, 2026-11-29).
+
+**The unit is the exposure, never collapsed.** An evaluation is about one vulnerability on one component running in one container under one owner, the row of the reach (`req-fedramp-20x-vdr-reach`). Several containers running one image are several exposures, and nothing reduces them to one per finding: reachability and potential impact are facts about where the code runs (ruled by George, 2026-11-29). A container is in one environment, so the environment is reached through the container and is not part of the key.
 
 **Null is the worst case.** An unset factor is treated as the worst case, and that is actionable: it appears as work to do. A factor leaves null, in the **effective** sense that every Search uses, only through an evidence edge. The stored fields are raw inputs, not answers: a concrete value without evidence can be stored (an edge cannot be checked when its node is written), and it is read as null by every shipped Search, so a page or Search that reads `vdr_evaluation` factors directly instead of through the shipped Searches is non-conformant (`req-fedramp-20x-vdr-effective-7`). The worst-case value is computed where it is read and is never written into the factor, so a reader cannot mistake "no one has looked" for "someone concluded N5". This is the grid's three-state rule (`req-grid-node-observation`): null is unobserved, an empty value is observed-empty, and a concrete value is an observation.
 
@@ -40,16 +44,20 @@ FedRAMP's rules ask a provider to evaluate each detected vulnerability and then 
 | 3 | Tables As Data | FedRAMP's timeframe tables are seeded rows that cite their rule, not constants in code. |
 | 4 | Computed Deadlines | Deadlines and overdue flags are computed from first detection and the seeded rows, never stored. |
 | 5 | Additive Stages | Attaching evidence in a later stage fills fields; it adds no migration and rewrites no node. |
+| 6 | Comparable Methods | Every method writes the same result shape for the same exposures, so any two methods compare row for row. |
 
 ## Requirements
 
 | RID | Name | Status | Notes |
 | --- | --- | :---: | --- |
-| req-fedramp-20x-vdr-evaluation | [Evaluation](#evaluation) | In Development | `vdr_evaluation`, one per finding per scheme, factors null by default; the `EVALUATES_COMPLIANCE_FINDING` edge. |
+| req-fedramp-20x-vdr-exposure | [Exposure](#exposure) | Implemented | `vdr_exposure`, one per reach row: a finding on a component in a container under an owner; its edges to each; open or closed. |
+| req-fedramp-20x-vdr-exposure-collector | [Exposure Collector](#exposure-collector) | Implemented | One derived collector that keeps the exposures equal to the reach: mints new rows, closes vanished ones, reopens returned ones. |
+| req-fedramp-20x-vdr-evaluation | [Evaluation](#evaluation) | In Development | `vdr_evaluation`, one per exposure per scheme, factors null by default; the `EVALUATES_EXPOSURE` edge. Was one per finding per scheme. |
+| req-fedramp-20x-vdr-method | [Method Results](#method-results) | Implemented | The contract for a method plugin: it writes its scheme's evaluations, may set PAIN, and backs what it sets with `CITES_METHOD_INPUT`. |
 | req-fedramp-20x-vdr-evidence | [Evidence For A Factor](#evidence-for-a-factor) | In Development | The evidence edge with its factor and basis, and the check that a factor is non-null only with one. |
 | req-fedramp-20x-vdr-timeframe | [Timeframe Rows](#timeframe-rows) | Implemented | `vdr_timeframe` and the seeded rows of the PVR tables, the evaluation deadlines and the acceptance limit. |
 | req-fedramp-20x-vdr-effective | [Worst-Case Semantics](#worst-case-semantics) | Proposed | What an unset factor and an unset class mean; computed, never stored. |
-| req-fedramp-20x-vdr-collector | [VDR-Max Collector](#vdr-max-collector) | Implemented | One derived collector that gives every open, vulnerability-linked finding an all-null evaluation. |
+| req-fedramp-20x-vdr-collector | [VDR-Max Collector](#vdr-max-collector) | Implemented | The on-board method: an all-null evaluation of scheme `max` for every open exposure. Was per finding. |
 | req-fedramp-20x-vdr-coverage-snapshot | [Coverage Snapshot Collector](#coverage-snapshot-collector) | Implemented | One derived collector, a subclass of compliance_core's `SearchSnapshotCollector`, that records the classification-mapping summary hourly as a `compliance_search_snapshot`. |
 | req-fedramp-20x-vdr-reach | [Finding Reach](#finding-reach) | Implemented | The owner of each open finding (its program by the `RUNS_PACKAGE` closure, else its container) and the programs involved, with the fail-safe reduction of profiles. Importable and a `module` Search runner; computed on read; reads no profile. |
 | req-fedramp-20x-vdr-pain | [PAIN Levels And Deadlines](#pain-levels-and-deadlines) | Implemented | The ordered levels N1 to N5, the exposure column and `deadline_hours` from the timeframe rows, for any method plugin that supplies a level. |
@@ -67,7 +75,69 @@ FedRAMP's rules ask a provider to evaluate each detected vulnerability and then 
 | req-fedramp-20x-vdr-reach-direct | [Direct Reachability](#finding-reach) | Backlog | Computing IRV from the network surface (public routes, listeners, protocol), the direct branch of the reachability model, instead of reading it from the evaluation. |
 | req-fedramp-20x-vdr-reach-shipped | [Shipped Libraries](#finding-reach) | Backlog | Following `SHIPS_LIBRARY` from a package to the programs that load a library it ships. |
 | req-fedramp-20x-vdr-class | [Class Node](#v0-non-goals) | Backlog | Replaces the v0 default class with a node that records the class. |
+| req-fedramp-20x-vdr-max-plugin | [VDR-Max As A Method Plugin](#vdr-max-collector) | Backlog | `vdr_max` moves out of the substrate into its own method plugin, like any other method. |
+| req-fedramp-20x-vdr-method-auth | [Authenticated Method Writes](#method-results) | Backlog | A method's evaluation counts only when the grid can show the registered method's collector wrote it, not only that its strings match; needs a writer identity GRIFT does not record today. |
+| req-fedramp-20x-vdr-compare | [Method Comparison](#method-results) | Backlog | A Search over two schemes, exposure by exposure. Methods compare on their factors; a deadline also depends on the system's class, which is a Search input and is never stored on an evaluation, so a comparison of deadlines passes one class to both. |
 | req-fedramp-20x-vdr-partial | [Partly Evaluated Lookups](#v0-non-goals) | Backlog | Exact deadlines for evaluations with some factors set (v0 shows the worst-case bound); needs a per-finding lookup with a null default in Gryphon. |
+
+### Exposure
+----
+RID: `req-fedramp-20x-vdr-exposure`
+
+Status: `Implemented`
+
+An exposure is what a VDR evaluation is about: one vulnerability finding, on one component, running in one container under one owner. It is the reach row (`req-fedramp-20x-vdr-reach`) kept as a node, so every method evaluates the same set and two methods' results meet on the same node. It is an environment fact, not a judgement, so it belongs to the substrate and no method writes it.
+
+#### Implementation
+
+Entity type `fedramp_20x_vdr__vdr_exposure`. Default dimensions `{"fedramp.rule": "vdr"}`.
+
+| field | meaning |
+| --- | --- |
+| `finding_source`, `finding_source_key` | The finding's `source` and `source_key`, copied verbatim. Required. |
+| `component_ref` | The component the finding is on (the reach row's carrier: a package or a library), as a node reference. `""` when the finding has no carrier (observed-empty). |
+| `owner_kind` | `program`, `container` or `none`, from the reach row. |
+| `owner_ref` | The owner as a node reference: the program, or the container; `""` for `none`. |
+| `container_ref` | The container as a node reference, carried for a program owner too; `""` when the reach row has none. |
+| `status` | `open` while the reach holds the row, `closed` after it stops (the finding resolved, the container or the ownership gone). |
+| `opened_at` | `format: date-time`, required. When the exposure was minted or last reopened, set by the exposure collector. An evaluation's backing, by a person or by a method, counts only if the evaluation was made at or after it (`req-fedramp-20x-vdr-effective-6`, `req-fedramp-20x-vdr-method-3`). |
+
+`NATURAL_KEY = ("finding_source", "finding_source_key", "component_ref", "owner_kind", "owner_ref", "container_ref")`. The key rests only on columns the node carries (`req-grid-entity-natural-key`). A **node reference** is the referenced node's entity type and natural key, written canonically: `json.dumps({"type": <entity_type>, "key": {<field>: <value>, ...}}, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`, so the same node gives the same string on every grid. A container is whatever node runs an image (`RUNS_IMAGE`), of any type, which is why the reference carries the type. A component, owner or container of a type that declares no natural key cannot be referenced and is never keyed by an id. The row is kept and degrades instead: an unreferenceable owner or container makes it an `owner_kind` `none` exposure with those references `""`, and an unreferenceable component sets `component_ref` `""`, so the finding stays visible at the worst case. Each degradation is counted in the run's warning with the type named. Two rows of one finding that degrade to the same key are one exposure: a loss of precision the warning names, never a hidden one, and remedied by declaring the type's natural key in the plugin that owns it, not by keying on an id. A program is referenceable: `computing_core` keys `program` by `(runs_on, program_name, path, entry)`, where `runs_on` is the reference of the node that runs it in this same canonical form (George, Q151, 2026-11-29; unified-systems-com/computing-core-tap#117), so a program owner is an `owner_kind` `program` exposure with its `OWNED_BY_PROGRAM` edge. Before that release a program declared no key and every program owner degraded to `none`; the plugin's `computing_core` floor moves to the release that ships the key. Display name: the finding's `source_key`, then ` on ` and the container's name, or the owner's name when there is no container.
+
+Edges, each with the plain identity and the default dimension: `EXPOSES_COMPLIANCE_FINDING` to the finding; `AFFECTS_COMPONENT` to the component (open target: package or library); `RUNS_IN_CONTAINER` to the container (open target); `OWNED_BY_PROGRAM` to the program when `owner_kind` is `program`. A container owner is the `RUNS_IN_CONTAINER` target and gets no second edge.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-exposure-1 | One Per Reach Row | Implemented | Every reach row whose nodes can be referenced is one exposure; a finding in an image run by three containers is three exposures, and nothing is merged. | Ruled by George, 2026-11-29. |
+| req-fedramp-20x-vdr-exposure-2 | Keyed By References | Implemented | `vdr_exposure` declares the key above; the reference of a node is the canonical JSON of its type and natural key, and two grids holding the same nodes give the same keys. | |
+| req-fedramp-20x-vdr-exposure-3 | Edges Name What It Is About | Implemented | Every exposure has an `EXPOSES_COMPLIANCE_FINDING` edge, an `AFFECTS_COMPONENT` edge when `component_ref` is set, a `RUNS_IN_CONTAINER` edge when `container_ref` is set, and an `OWNED_BY_PROGRAM` edge exactly when `owner_kind` is `program`. | |
+| req-fedramp-20x-vdr-exposure-4 | Unreferenceable Degrades, Never Disappears | Implemented | A reach row naming a node whose type declares no natural key still produces an exposure, with that reference `""` (an owner or container then makes it `owner_kind` `none`), and the run's warning counts it with the type named; every open linked finding has at least one open exposure. Degraded rows of one finding that share a key are one exposure, and the warning says so. | Never keyed by an entity id. Found in review of PR# 47. |
+| req-fedramp-20x-vdr-exposure-5 | Status Is Open Or Closed | Implemented | `status` is `open` or `closed`; any other value is refused. | |
+
+### Exposure Collector
+----
+RID: `req-fedramp-20x-vdr-exposure-collector`
+
+Status: `Implemented`
+
+The exposures must equal the reach, run after run, or two methods would evaluate different sets. One derived collector keeps them equal.
+
+#### Implementation
+
+A `tap_cares` collector (`tap_plugin/fedramp_20x_vdr/collectors/vdr_exposures/collector.py`, registered as `vdr_exposures` under scope `fedramp_20x_vdr`) that calls `reach_rows` for every open, vulnerability-linked finding, reads the natural keys of the nodes the rows name, and compares the result with the exposures held. In one GRIFT batch it writes each new exposure as `open` with its edges and `opened_at` the run time, each held `open` exposure the reach no longer has as `closed`, and each held `closed` exposure the reach has again as `open` with a new `opened_at`. It sends nothing for an exposure whose status is already right, so a second run with nothing changed emits nothing. **It closes only on positive evidence.** It reads the open, vulnerability-linked findings itself, apart from the reach, and closes an exposure only when its finding is no longer in that set and a direct read of that one finding confirms it (resolved, tombstoned, or without its vulnerability edge), or when the reach returned rows for its finding, none of them is this exposure, and a second reach read scoped to that one finding (`entity_id`) confirms it. Every finding in the set has at least one reach row (a finding with no owner yields a `none` row), so a finding in the set with no rows means the reads disagree: the run records `INCONSISTENT_READ`, fails and submits nothing. A read that raises fails the run likewise. An empty or failed read can therefore never close an exposure, and a closed exposure is what an emitter reports as remediated. It is the only writer of `vdr_exposure`, so replacing a node under its key loses nothing. It needs no credential and makes no external call. Methods read the open exposures; an exposure minted after a method's run is evaluated on that method's next run, and the instance schedules the exposure collector before the methods.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-exposure-collector-1 | Equals The Reach | Implemented | After one run the open exposures are exactly the reach rows, keyed as `-exposure-4` says for any that degrade. | |
+| req-fedramp-20x-vdr-exposure-collector-2 | Idempotent | Implemented | A second run with nothing changed emits nothing. | |
+| req-fedramp-20x-vdr-exposure-collector-3 | Vanished Is Closed | Implemented | When a finding resolves, or the container stops running the image, its exposures become `closed` on the next run, keep their key and edges, and are not deleted. | An emitter reads `closed` as remediated. |
+| req-fedramp-20x-vdr-exposure-collector-4 | Returned Is Reopened | Implemented | A closed exposure whose row is in the reach again becomes `open` with `opened_at` the run time; no second node is minted. | |
+| req-fedramp-20x-vdr-exposure-collector-5 | Writes Through GRIFT | Implemented | One batch per run; the run aborts on rejection. | |
+| req-fedramp-20x-vdr-exposure-collector-6 | Closes Only On Evidence | Implemented | An exposure is closed only when its finding left the open linked set and a direct read of that finding confirms it, or the reach has rows for its finding and not this one and a second reach read scoped to that finding agrees; an open linked finding with no reach row, a second read that disagrees with the first, or a read that raises records `INCONSISTENT_READ`, fails the run and submits nothing. Tests: a reach stubbed to return nothing closes nothing; an open-finding read stubbed to return nothing closes nothing while the findings are still open; a first read missing one of a finding's rows that the second read has closes nothing. A reopened exposure is sent open again by an emitter. | Mirrors `collector-7`. Found in review of PR# 47: closed is read as remediated. |
 
 ### Evaluation
 ----
@@ -75,7 +145,7 @@ RID: `req-fedramp-20x-vdr-evaluation`
 
 Status: `In Development`
 
-A `vdr_evaluation` is the plugin's answer for one finding: how likely it is to be exploited, whether the internet can reach it, and how badly an agency could be hurt. FedRAMP's evaluation rules (VER-EVA-ELX, VER-EVA-EIR, VER-EVA-EPA) ask for exactly these three outputs. The evaluation is a node rather than fields on the finding because it is a judgement made by a party at a time, with a rationale and evidence, while `compliance_finding` records an observation by a scanner.
+A `vdr_evaluation` is one method's end result for one exposure: how likely the vulnerability is to be exploited there, whether the internet can reach it there, and how badly an agency could be hurt. FedRAMP's evaluation rules (VER-EVA-ELX, VER-EVA-EIR, VER-EVA-EPA) ask for exactly these three outputs. The evaluation is a node, not fields on the exposure, because it is a judgement made by a party at a time, with a rationale and backing, and several methods judge one exposure.
 
 #### Implementation
 
@@ -83,32 +153,32 @@ Entity type `fedramp_20x_vdr__vdr_evaluation`. Default dimensions `{"fedramp.rul
 
 | field | meaning |
 | --- | --- |
-| `finding_source`, `finding_source_key` | The `source` and `source_key` of the finding evaluated, copied verbatim. Required. With `scheme` they are the identity: `NATURAL_KEY = ("finding_source", "finding_source_key", "scheme")`. |
-| `scheme` | Free text, 1 to 64 characters, required. Names the algorithm or method that made this evaluation: `max` for the VDR-max collector, another name for another method. Part of the identity, so one finding can carry several evaluations, one per scheme, for comparison. The dimension `vdr.scheme` is stamped from it. |
+| `finding_source`, `finding_source_key`, `component_ref`, `owner_kind`, `owner_ref`, `container_ref` | The key of the exposure evaluated, copied verbatim. Required. With `scheme` they are the identity. |
+| `scheme` | Free text, 1 to 64 characters, required. Names the method that made this evaluation: `max` for the VDR-max collector, `stackarmor` for `stackarmor_vdr`. Part of the identity, so one exposure carries one evaluation per method. The dimension `vdr.scheme` is stamped from it. |
 | `likely_exploitable` | Boolean or `null`. The answer to VER-EVA-ELX. `null` is unobserved. |
 | `internet_reachable` | Boolean or `null`. The answer to VER-EVA-EIR. |
 | `pain` | One of `N0` to `N5`, or `null`. The Potential Agency Impact N-rating of VER-EVA-EPA. |
-| `evaluator` | Who made the evaluation, as a string, or `null`. |
+| `evaluator` | Who made the evaluation, as a string, or `null`. A method writes its own name. |
 | `evaluated_at` | `format: date-time`, or `null`. When the evaluation was made. |
 | `rationale` | Free text, or `null`. |
 
-The identity mirrors the finding's identity, plus the scheme, so that an evaluation is found again on any grid the finding is. A dimension cannot be part of an identity (the generated search ignores dimensions, `req-grid-entity-natural-key-10`), which is why the scheme is a column and the dimension a copy. A check (`req-fedramp-20x-vdr-evaluation-4`) reports any evaluation whose key and the key of the finding it evaluates disagree. Display name is the finding's `source_key` prefixed `VDR `.
+`NATURAL_KEY = ("finding_source", "finding_source_key", "component_ref", "owner_kind", "owner_ref", "container_ref", "scheme")`. The identity is the exposure's, plus the scheme, so an evaluation is found again on any grid the exposure is. A dimension cannot be part of an identity (`req-grid-entity-natural-key-10`), which is why the scheme is a column and the dimension a copy. Display name is the exposure's prefixed `VDR `.
 
-`EVALUATES_COMPLIANCE_FINDING` runs from a `vdr_evaluation` to a `compliance_finding`, declares the plain identity `{"discriminators": []}` and carries the default dimension. The identity admits one evaluation per finding per scheme; a check reports any finding pointed at by more than one such edge with the same `vdr.scheme`.
+`EVALUATES_EXPOSURE` runs from a `vdr_evaluation` to a `vdr_exposure`, declares the plain identity `{"discriminators": []}` and carries the default dimension. The finding is reached through the exposure (`EXPOSES_COMPLIANCE_FINDING`). `EVALUATES_COMPLIANCE_FINDING` is removed: pre-users, the grid is reloaded rather than migrated (ruled 2026-11-13). The schema migration that re-keys the evaluation (`0002_exposures`) therefore refuses to run, changing nothing, on a database that holds any `vdr_evaluation` row, with an error telling the operator to reload the grid; on an empty table it does nothing. Removing old-shape evaluations by deletion in the migration follows once the bootloader actor holds `grid.delete` (George, Q152, 2026-11-29).
 
 #### Acceptance Criteria
 
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
-| req-fedramp-20x-vdr-evaluation-1 | Keyed By The Finding And Scheme | Implemented | `vdr_evaluation` declares `NATURAL_KEY = ("finding_source", "finding_source_key", "scheme")`; two writes for one finding and one scheme are one node, and one finding with two schemes has two nodes. | Was keyed by the finding alone (v0.1.0); changed 2026-10-21 so several algorithms can evaluate one finding. |
+| req-fedramp-20x-vdr-evaluation-1 | Keyed By The Exposure And Scheme | Implemented | `vdr_evaluation` declares the key above; two writes for one exposure and one scheme are one node; one exposure under two schemes is two nodes; one finding in two containers is two evaluations per scheme. | Was keyed by the finding and scheme (2026-10-21); re-keyed to the exposure 2026-11-29 (George). |
 | req-fedramp-20x-vdr-evaluation-2 | Null Is Unobserved | Implemented | A factor, `evaluator`, `evaluated_at` or `rationale` that no writer set is stored as `null`, never as `false`, `N5` or an empty string. | |
 | req-fedramp-20x-vdr-evaluation-3 | Values Are Checked | Implemented | `pain` outside `N0` to `N5`, a non-boolean factor, or an `evaluated_at` that is not a date-time is refused. | |
-| req-fedramp-20x-vdr-evaluation-6 | Pain Stays Null In v0 | Implemented | A write that sets `pain` to a non-null value is refused in v0, because no PAIN evidence edge can exist (`req-fedramp-20x-vdr-evidence-6`); the refusal is lifted when the PAIN basis list is specified. | Write-time enforcement is possible here because it needs no edge. |
-| req-fedramp-20x-vdr-evaluation-4 | Key Matches The Finding | Proposed | A check reports any evaluation whose `finding_source` and `finding_source_key` differ from the `source` and `source_key` of the finding it evaluates; `scheme` is not compared. | Detection after the fact: an edge cannot be validated against a node's fields at write time. |
-| req-fedramp-20x-vdr-evaluation-5 | One Per Finding Per Scheme | Proposed | A check reports any finding with more than one `EVALUATES_COMPLIANCE_FINDING` edge pointing at it from evaluations of the same scheme. | |
+| req-fedramp-20x-vdr-evaluation-6 | Pain Is Accepted | Implemented | A write that sets `pain` is accepted. A `pain` counts only when a method backs it (`req-fedramp-20x-vdr-method-3`); otherwise it reads as null, like any unbacked factor. | Was "Pain Stays Null In v0". Lifted for method results, ruled by George 2026-11-29; a person lowering PAIN with evidence still waits for the basis list (`-evidence-6`). |
+| req-fedramp-20x-vdr-evaluation-4 | Key Matches The Exposure | Proposed | A check reports any evaluation whose exposure key columns differ from those of the exposure it evaluates; `scheme` is not compared. | Detection after the fact. |
+| req-fedramp-20x-vdr-evaluation-5 | One Per Exposure Per Scheme | Proposed | A check reports any exposure with more than one `EVALUATES_EXPOSURE` edge from evaluations of the same scheme. | |
 | req-fedramp-20x-vdr-evaluation-7 | Scheme Is In The Key | Implemented | `scheme` is a required column of 1 to 64 characters, free text; a write without it, with an empty one or with a longer one is refused. | George ruled 2026-10-21: free text, not a closed list. |
-| req-fedramp-20x-vdr-evaluation-8 | Dimension Follows The Column | Proposed | Every evaluation and its edge carry `vdr.scheme` equal to the node's `scheme`; a check reports any that differ. | The dimension is a copy for display and filtering by a person; the column is the identity and the only thing a shipped Search reads (`effective-8`). The write is not rejected on a mismatch, because a dimension is stamped by the writer and cannot be validated against a column at write time; detection is the check. |
-| req-fedramp-20x-vdr-evaluation-9 | Existing Evaluations Become max | Retired | The schema migration adds `scheme` and sets it to `max` on every evaluation that exists, and the collector's next run finds those rows by the new key and writes none beside them. | Without it the new key finds no match and the collector would add a second `max` evaluation for every finding. The migration also stamps `vdr.scheme: max` on those nodes and their edges. Retired 2026-11-29 with the TAP 0.6.0 reset (unified-systems-com/tap#1397): `0002_evaluation_scheme` is folded into `0001_baseline`, and a database holding a pre-0.6.0 chain is refused and reloaded, so no evaluation without a scheme can exist to upgrade. |
+| req-fedramp-20x-vdr-evaluation-8 | Dimension Follows The Column | Proposed | Every evaluation and its edge carry `vdr.scheme` equal to the node's `scheme`; a check reports any that differ. | The column is the identity and the only thing a shipped Search reads (`effective-8`). |
+| req-fedramp-20x-vdr-evaluation-9 | Existing Evaluations Become max | Retired | The schema migration adds `scheme` and sets it to `max` on every evaluation that exists. | Retired 2026-11-29 with the TAP 0.6.0 reset (unified-systems-com/tap#1397). |
 
 ### Evidence For A Factor
 ----
@@ -132,7 +202,7 @@ Identity declares `{"discriminators": ["factor"]}`: one evidence node may suppor
 
 `data/evidence_basis.json` ships with a JSON Schema and a `description` at the top and on every entry. Its first content is the nine justification values of the CycloneDX 1.6 vulnerability analysis (`code_not_present`, `code_not_reachable`, `requires_configuration`, `requires_dependency`, `requires_environment`, `protected_by_compiler`, `protected_at_runtime`, `protected_at_perimeter`, `protected_by_mitigating_control`). They were designed for "not affected" and fit the likely-exploitable and internet-reachable factors; bases for lowering `pain` are not yet specified and are an open item. The `basis` property of the edge definition carries the same keys as an enum, because an edge property schema cannot read a data file, and a test pins the two equal. Extending the list is an edit to those two data files, never to code.
 
-**What the edge proves and what it does not.** The model enforces that evidence exists, names the factor, and carries a basis from a closed list; a check also requires that the evidence is cited by the evaluated finding itself through `CITES_COMPLIANCE_EVIDENCE`, so evidence about nothing in particular cannot be attached to an unrelated finding (`req-fedramp-20x-vdr-evidence-5`). That the evidence supports the chosen value is **human-attested**: the `evaluator` who set the factor vouches for it, and the edge records what they relied on. The plugin does not claim to verify the substance of evidence.
+**What the edge proves and what it does not.** The model enforces that evidence exists, names the factor, and carries a basis from a closed list; a check also requires that the evidence is cited by the finding of the evaluated exposure through `CITES_COMPLIANCE_EVIDENCE`, so evidence about nothing in particular cannot be attached to an unrelated finding (`req-fedramp-20x-vdr-evidence-5`). That the evidence supports the chosen value is **human-attested**: the `evaluator` who set the factor vouches for it, and the edge records what they relied on. The plugin does not claim to verify the substance of evidence.
 
 The check (`req-fedramp-20x-vdr-evidence-3`) is a Gryphon query run as a test and as a shipped Search: evaluations where a factor is non-null and no `CITES_FACTOR_EVIDENCE` edge for that factor exists, and evaluations where a factor is non-null but `evaluator` or `evaluated_at` is null.
 
@@ -143,9 +213,41 @@ The check (`req-fedramp-20x-vdr-evidence-3`) is a Gryphon query run as a test an
 | req-fedramp-20x-vdr-evidence-1 | Factor And Basis Required | Implemented | An evidence edge without `factor`, or with a `factor` or `basis` outside the lists, is refused. | |
 | req-fedramp-20x-vdr-evidence-2 | One Edge Per Factor | Implemented | The same evidence node cited for two factors of one evaluation is two edges; cited twice for one factor is one. | |
 | req-fedramp-20x-vdr-evidence-3 | Unsupported Factor Reported | Proposed | The check returns every evaluation with a non-null factor lacking an evidence edge for that factor, and every one with a non-null factor and a null `evaluator` or `evaluated_at`. | Detection after the fact; write-time enforcement is not possible because the node and its edges arrive in one batch. |
-| req-fedramp-20x-vdr-evidence-5 | Evidence Belongs To The Finding | Proposed | A check returns every `CITES_FACTOR_EVIDENCE` target that the evaluated finding does not also cite through `CITES_COMPLIANCE_EVIDENCE`. | Relevance of the evidence to the value is attested by the evaluator, not verified. |
-| req-fedramp-20x-vdr-evidence-6 | Pain Edges Refused In v0 | Implemented | A `CITES_FACTOR_EVIDENCE` edge with `factor` of `pain` is refused until a basis list for PAIN is specified. | |
+| req-fedramp-20x-vdr-evidence-5 | Evidence Belongs To The Finding | Proposed | A check returns every `CITES_FACTOR_EVIDENCE` target that the finding of the evaluated exposure does not also cite through `CITES_COMPLIANCE_EVIDENCE`. | Relevance of the evidence to the value is attested by the evaluator, not verified. |
+| req-fedramp-20x-vdr-evidence-6 | Pain Edges Refused In v0 | Implemented | A `CITES_FACTOR_EVIDENCE` edge with `factor` of `pain` is refused until a basis list for PAIN is specified. | A person cannot yet lower PAIN with evidence; a method backs its PAIN with `CITES_METHOD_INPUT` instead (`req-fedramp-20x-vdr-method`). |
 | req-fedramp-20x-vdr-evidence-4 | Basis List Is Data | Implemented | `data/evidence_basis.json` validates against its schema, and a basis is added by editing data: the list and the `basis` enum of the edge definition `CITES_FACTOR_EVIDENCE__fedramp_20x_vdr.edge.json`, which a test pins equal. | The edge definition's enum is the enforced copy because an edge property schema cannot read a data file; no Python changes. Tests: `test_vdr_timeframe.py::TestEvidenceBasisList`. |
+
+### Method Results
+----
+RID: `req-fedramp-20x-vdr-method`
+
+Status: `Implemented`
+
+A method plugin brings its own house format and writes its end result here, in the one shape every method shares. What makes a method's value count is the method itself, cited: the records it computed from.
+
+#### Implementation
+
+**What a method writes.** For each open exposure it evaluates, one `vdr_evaluation` under its own `scheme` with the `EVALUATES_EXPOSURE` edge, `evaluator` set to the method's name and `evaluated_at` to the time it computed the result. It may set `pain`, `likely_exploitable` and `internet_reachable`. It writes what its algorithm yields for every open exposure it evaluates, including the value its own documented default gives when an input is missing (an exposure owned by a container or by nobody, a program with no stamp), and leaves a factor null only when it has no answer at all, which reads as the worst case. It is the only writer of its scheme, so it re-sends an evaluation whenever its result changes and replacing the node under its key loses nothing. It never writes another scheme or an exposure. Its house records (weights, calibrations, its own stamps) live in its own plugin; a fact about the system that several methods read (a program's CVSS environmental requirements, its agency scope) is not a house record, and belongs to the substrate that owns that fact, under that substrate's writer rule.
+
+**A method registers its scheme.** At `ready()` a method plugin calls `tap_plugin.fedramp_20x_vdr.methods.register_method(scheme=..., evaluator=..., collector=(scope, key), accepts_evidence=...)`, once per scheme; a second registration of one scheme is refused at startup. `accepts_evidence` is required, never defaulted: whether a person's evidence may back a factor on that scheme's evaluations. `vdr_max` registers `max` with `accepts_evidence=True`, because `max` is where people evidence factors; a method whose scheme is its own conclusion, such as `stackarmor`, registers `accepts_evidence=False`, and on its evaluations a person's evidence backs nothing. The registry is what binds a scheme to the one method that writes it.
+
+**What backs a method's value.** `CITES_METHOD_INPUT` runs from a `vdr_evaluation` to any node (open target): the method's own records it computed from (for `stackarmor_vdr`, the program stamps it read) and the vulnerability facts it used. Property `factor`, required, one of `likely_exploitable`, `internet_reachable`, `pain`; identity `{"discriminators": ["factor"]}`. A value set by a method's default cites the method's own policy or calibration record, a node the method seeds that states the default, so a default is backed like any other value and never needs an invented input. A factor a method sets counts when the evaluation's `scheme` is registered, its `evaluator` equals that registration's `evaluator`, `evaluated_at` is set and is at or after the exposure's `opened_at`, and at least one `CITES_METHOD_INPUT` edge for that factor exists. A judgement made before the exposure last opened is about something that went away, so it backs nothing until the method evaluates again. A method-input edge on an evaluation of an unregistered scheme, or with another `evaluator`, backs nothing, and a check reports it. That the inputs support the value is attested by the method, as a person attests their evidence (`req-fedramp-20x-vdr-evidence`); the plugin does not re-run the method. The boundary is the same as for evidence: whoever can submit a GRIFT batch to the grid can write either edge, and the registry, the check and the node's history are what make a forgery visible. It is not a cryptographic proof of who wrote a node. Accepted for v0 by George, 2026-11-29: grid write access is trusted to assert VDR outcomes, as it already is for evidence; authenticated method writes are `req-fedramp-20x-vdr-method-auth` (Backlog).
+
+**Reading the results.** `backed_factors(exposure_ids, *, scheme, db_alias)` returns, per exposure, `true`, `false` or `None` for `likely_exploitable` and `internet_reachable`, and a level or `None` for `pain`, backed by either `CITES_FACTOR_EVIDENCE` (a person, the two factors only) or `CITES_METHOD_INPUT` (a method), and either way only by an evaluation whose `evaluated_at` is at or after the exposure's `opened_at`: a judgement made before the exposure was last reopened is about an earlier exposure (ruled by George, 2026-11-29, Q146). Methods compare exposure by exposure: the evaluations of one exposure, one per scheme.
+
+**The on-board method.** `vdr_max` (`req-fedramp-20x-vdr-collector`) is a method under this contract that sets nothing: it is the worst case every other method is compared with, and it validates the layer until it moves to its own plugin (`req-fedramp-20x-vdr-max-plugin`).
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-method-1 | One Per Open Exposure | Implemented | A method's run leaves one evaluation of its scheme per open exposure it evaluates, each with `EVALUATES_EXPOSURE`, `evaluator` and `evaluated_at`. | |
+| req-fedramp-20x-vdr-method-2 | Input Edge Shape | Implemented | A `CITES_METHOD_INPUT` edge without `factor`, or with one outside the three, is refused; one input cited for two factors is two edges. | |
+| req-fedramp-20x-vdr-method-3 | A Method Backs What It Sets | Implemented | `backed_factors` returns a method-set value only when the scheme is registered, `evaluator` equals the registered evaluator, `evaluated_at` is set and not before the exposure's `opened_at` (the same bound a person's evidence has, `-effective-6`), and a `CITES_METHOD_INPUT` edge for that factor exists; otherwise `None`. A `pain` with no such backing reads as N5. | Test: the value without the edge, the edge with `evaluated_at` null, the edge on an unregistered scheme, the edge with another evaluator, and an evaluation made before the exposure reopened all read as unset. |
+| req-fedramp-20x-vdr-method-7 | One Method Per Scheme | Implemented | `register_method` refuses a second registration of a registered scheme at startup, and a check reports every evaluation carrying a `CITES_METHOD_INPUT` edge whose scheme is unregistered or whose `evaluator` differs from the registration, and every `CITES_FACTOR_EVIDENCE` edge on an evaluation of a scheme registered with `accepts_evidence=False`. `backed_factors` ignores such evidence. | Found in review of PR# 47: the sole-writer rule must be a criterion, not a sentence. |
+| req-fedramp-20x-vdr-method-4 | Schemes Stay Apart | Implemented | No method's evaluation is read, counted or changed by a Search, collector or emitter working on another scheme. | `effective-8`. |
+| req-fedramp-20x-vdr-method-6 | Defaults Are Cited | Implemented | An evaluation whose value comes from the method's documented default carries a `CITES_METHOD_INPUT` edge for that factor to the method's seeded policy or calibration record, and reads as backed. | Raised by the coalfire method session in review of PR# 47. |
+| req-fedramp-20x-vdr-method-5 | Backed PAIN Places An Incident | Implemented | In the incident Searches a backed `pain` is the evaluation's effective PAIN: a backed N2 or N3 leaves the internet-reachable Search, and a backed level below N5 leaves the non-internet-reachable one. | Lifts the v0 deferral for method results. Deadlines still apply the worst-case row (`req-fedramp-20x-vdr-partial`). |
 
 ### Timeframe Rows
 ----
@@ -201,7 +303,7 @@ The effective value of a factor is what every deadline and incident rule uses. I
 | `pain` | `N5` |
 | class of the system | `d`, the strictest, in v0 |
 
-**A factor counts as set only when evidence backs it.** A non-null factor with no `CITES_FACTOR_EVIDENCE` edge for that factor, whose evidence the evaluated finding does not also cite through `CITES_COMPLIANCE_EVIDENCE`, or on an evaluation whose `evaluator` or `evaluated_at` is null, is unsupported and reads as `null`, that is, as the worst case, in every incident Search. The invariant "a factor leaves null only with an evidence edge" is therefore enforced where the result is read and not merely audited afterwards. Whether Gryphon can express that test inside one incident query (a `NOT EXISTS` over the evidence edge, combined with the `IS NULL OR` predicates) is not verified. If it cannot, the incident Searches are not shipped and are not marked `Implemented`: the gap goes to Gryphon as a missing capability (`gryphon-defect-response`), and no split into two Searches that depends on a page showing both is accepted as a substitute (`req-fedramp-20x-vdr-incidents-6`). In v0 only `likely_exploitable` and `internet_reachable` can be evidence-backed, so PAIN-based transitions are deferred until PAIN has a basis list.
+**A factor counts as set only when evidence backs it.** A non-null factor with no `CITES_FACTOR_EVIDENCE` edge for that factor, whose evidence the evaluated finding does not also cite through `CITES_COMPLIANCE_EVIDENCE`, or on an evaluation whose `evaluator` or `evaluated_at` is null, is unsupported and reads as `null`, that is, as the worst case, in every incident Search. The invariant "a factor leaves null only with an evidence edge" is therefore enforced where the result is read and not merely audited afterwards. Whether Gryphon can express that test inside one incident query (a `NOT EXISTS` over the evidence edge, combined with the `IS NULL OR` predicates) is not verified. If it cannot, the incident Searches are not shipped and are not marked `Implemented`: the gap goes to Gryphon as a missing capability (`gryphon-defect-response`), and no split into two Searches that depends on a page showing both is accepted as a substitute (`req-fedramp-20x-vdr-incidents-6`). A person can back only `likely_exploitable` and `internet_reachable`, until PAIN has a basis list; a method backs any of the three with `CITES_METHOD_INPUT` (`req-fedramp-20x-vdr-method-3`), so method-set PAIN places an evaluation in the incident Searches (`-method-5`).
 
 In a Search the null case is written as `IS NULL OR = <value>`; no stored column holds an effective value. The class in v0 is one input to the shipped Searches, declared as `$fedramp_class` with the default `d` where a Search input can carry a default, and as a literal in the Search otherwise. It is deliberately the single place to change when a node that records the class exists (`req-fedramp-20x-vdr-class`, Backlog). A Search says on its face that the class was assumed.
 
@@ -215,7 +317,7 @@ In a Search the null case is written as `IS NULL OR = <value>`; no stored column
 | req-fedramp-20x-vdr-effective-2 | Null Reads As Worst Case | Proposed | In the shipped Searches an evaluation with all factors `null` is treated as likely exploitable, internet-reachable, N5. | |
 | req-fedramp-20x-vdr-effective-3 | Class Is Assumed Visibly | Proposed | The class input defaults to `d` and the shipped Searches that use it say so in their description. | |
 | req-fedramp-20x-vdr-effective-4 | Setting A Factor Never Removes A Deadline | Implemented | An evaluation with any factor set, with or without evidence, still appears in every deadline Search with the worst-case row applied, and is also listed in the "evaluated" Search with its deadline marked as the worst-case bound. | Closes the fail-open path found in review of the first draft. |
-| req-fedramp-20x-vdr-effective-6 | Evidence Makes A Factor Count | Implemented | In every incident Search, a non-null factor reads as `null` unless all three hold: an evidence edge for that factor exists, the evaluated finding also cites that evidence through `CITES_COMPLIANCE_EVIDENCE`, and `evaluator` and `evaluated_at` are set. | See `req-fedramp-20x-vdr-incidents-5` and `req-fedramp-20x-vdr-evidence-5`, which is part of this test and not only an audit. Test: only the factor edge exists, and the factor still reads as `null`. |
+| req-fedramp-20x-vdr-effective-6 | Backing Makes A Factor Count | Implemented | In every incident Search, a non-null factor reads as `null` unless it is backed exactly as `backed_factors` decides: by a person (`evaluator` set, `evaluated_at` set and not before the exposure's `opened_at`, an evidence edge for that factor whose evidence the exposure's finding also cites through `CITES_COMPLIANCE_EVIDENCE`, on a scheme registered with `accepts_evidence` or not registered at all; never for `pain`), or by a method under every condition of `req-fedramp-20x-vdr-method-3` (registered scheme, matching registered evaluator, `evaluated_at` set and not before the exposure's `opened_at`, a `CITES_METHOD_INPUT` edge for that factor). | See `req-fedramp-20x-vdr-incidents-5` and `req-fedramp-20x-vdr-evidence-5`, which is part of this test and not only an audit. Test: only the factor edge exists, and the factor still reads as `null`; a person's evidence on an evaluation made before the exposure reopened reads as `null`. The `opened_at` bound on a person's evidence was added 2026-11-29 (George, Q146). |
 | req-fedramp-20x-vdr-effective-8 | Searches Read One Scheme | Implemented | Every shipped deadline and incident Search takes a `$scheme` input, default `max`, and filters on the evaluation's `scheme` column, never on the `vdr.scheme` dimension; none mixes schemes. A node whose dimension disagrees with its column is still placed by its column, so a mismatch cannot hide an evaluation or put another scheme's into the default Search. | Comparing schemes is a Search over two schemes, not a side effect of one. |
 | req-fedramp-20x-vdr-effective-7 | Raw Factors Are Not Answers | Proposed | Shipped pages, panels and Searches read the effective values only through the shipped Searches; none reads a `vdr_evaluation` factor field directly. | A review item for every consumer. |
 | req-fedramp-20x-vdr-effective-5 | Worst Case Is A Bound | Implemented | A test over the seeded rows shows that, for every class, lowering PAIN or moving the exposure from `lev_irv` toward `nlev` never shortens `hours`. | Observed property of the tables as read; the test fails if a future table breaks it. |
@@ -226,13 +328,13 @@ RID: `req-fedramp-20x-vdr-collector`
 
 Status: `Implemented`
 
-The first stage starts from what the grid already holds. One derived collector reads the findings and writes an all-null evaluation for each, so that firing it once makes every current finding an entry at the worst case. Definition of done for v0: after one run, every open finding linked to a vulnerability has a `vdr_evaluation` of scheme `max` with `likely_exploitable`, `internet_reachable` and `pain` all `null`. Whether there are several collectors, or one configurable collector, is a later decision.
+The on-board method (`req-fedramp-20x-vdr-method`): the worst case for every open exposure, so the deadline and incident Searches and every other method have a reference to compare with. Definition of done: after the exposure collector and then this one have run, every open exposure has a `vdr_evaluation` of scheme `max` with `likely_exploitable`, `internet_reachable` and `pain` all `null`.
 
 #### Implementation
 
-A `tap_cares` collector (`tap_plugin/fedramp_20x_vdr/collectors/vdr_max/collector.py`, registered as `vdr_max` under scope `fedramp_20x_vdr`) that reads through Gryphon: findings with `status` `open` that have a `CONCERNS_COMPLIANCE_VULNERABILITY` edge. For each such finding that has no evaluation of scheme `max` it emits one `vdr_evaluation` (key from the finding, with `scheme` `max` and the dimension `vdr.scheme: max`; every factor, `evaluator`, `evaluated_at` and `rationale` absent) and the `EVALUATES_COMPLIANCE_FINDING` edge, in one GRIFT batch; the edge names its finding by natural key, so the collector handles no ids. A finding that has no `source` or `source_key` cannot be named, so it is skipped and counted in a warning, never defaulted. A Gryphon query that matches nothing returns the bare empty envelope with no `rows` key (observed 2026-10-19), which the collector reads as zero rows. It never emits a node for a finding that already has an evaluation of scheme `max`, because an upsert of a node would overwrite fields a person set; an evaluation of another scheme does not count, so a finding evaluated only by another scheme still gets its `max` evaluation. Resolved findings keep their evaluation untouched. A finding with no vulnerability edge is not evaluated in v0 (ruled 2026-10-16).
+A `tap_cares` collector (`tap_plugin/fedramp_20x_vdr/collectors/vdr_max/collector.py`, registered as `vdr_max` under scope `fedramp_20x_vdr`) that reads through Gryphon the open exposures and the evaluations of scheme `max`. For each open exposure with no `max` evaluation it emits one `vdr_evaluation` (the exposure's key, `scheme` `max`, the dimension `vdr.scheme: max`; every factor, `evaluator`, `evaluated_at` and `rationale` absent) and its `EVALUATES_EXPOSURE` edge, in one GRIFT batch; the edge names the exposure by natural key, so the collector handles no ids. A Gryphon query that matches nothing returns the bare empty envelope with no `rows` key (observed 2026-10-19), read as zero rows. Unlike other methods it never re-sends an existing `max` evaluation, because a person may set a factor on it with evidence and an upsert would blank it; an evaluation of another scheme does not count, and an evaluation of a closed exposure is left as it is.
 
-**Residual risk, observed 2026-10-19.** A GRIFT node sent under an existing natural key replaces the row: every field the node omits goes back to null (a test pins this). The collector therefore never sends a node for a key that already has an evaluation of scheme `max`, and never touches an evaluation of any other scheme. Its read of the existing evaluations and its submit are not atomic, so an evaluation a person wrote in the milliseconds between them would be blanked. The collector reads the existing set last to keep that window short, it is the step-0 bootstrap that runs before anyone evaluates, and the overwritten values remain in the node's history; GRIFT offers no insert-only form that would close the window.
+**Residual risk, observed 2026-10-19.** A GRIFT node sent under an existing natural key replaces the row. The collector never sends a node for a key that already has a `max` evaluation; its read and submit are not atomic, so an evaluation a person wrote in the milliseconds between them would be blanked. It reads the existing set last to keep that window short, and the overwritten values remain in the node's history.
 
 The collector needs no credentials and makes no external call.
 
@@ -240,15 +342,15 @@ The collector needs no credentials and makes no external call.
 
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
-| req-fedramp-20x-vdr-collector-1 | Every Linked Open Finding | Implemented | On a grid with no evaluations, after one run every open finding linked to a vulnerability has exactly one evaluation of scheme `max`, each with all three factors `null`. | The v0 definition of done. On a grid that already has evaluations, a run adds one only for each open linked finding without a `max` evaluation and changes none (`-2`, `-3`). Reworded for the scheme 2026-10-21, so it is `Proposed` until the build. |
+| req-fedramp-20x-vdr-collector-1 | Every Open Exposure | Implemented | With exposures and no evaluations, after one run every open exposure has exactly one evaluation of scheme `max`, each with all three factors `null`; an exposure that is closed gets none. | Was every open linked finding; per exposure from 2026-11-29. |
 | req-fedramp-20x-vdr-collector-2 | Idempotent | Implemented | A second run emits nothing and changes no node. | |
 | req-fedramp-20x-vdr-collector-3 | Never Overwrites | Implemented | An evaluation with a factor, `evaluator` or `evaluated_at` set is not re-emitted by a later run. | |
-| req-fedramp-20x-vdr-collector-4 | Unlinked Findings Skipped | Implemented | An open finding with no vulnerability edge receives no evaluation. | |
 | req-fedramp-20x-vdr-collector-5 | Writes Through GRIFT | Implemented | The collector submits one GRIFT batch and aborts on rejection. | |
-| req-fedramp-20x-vdr-collector-7 | Disagreeing Reads Stop The Run | Implemented | If the set of connected evaluations holds a key the set of existing evaluations lacks, which cannot be true, the run records `INCONSISTENT_READ`, fails and submits nothing; a Gryphon read that raises fails the run likewise. | An empty-looking "existing" read is the one way the no-overwrite guard could fail open. Found in review of PR# 5. |
+| req-fedramp-20x-vdr-collector-7 | Disagreeing Reads Stop The Run | Implemented | If the set of connected evaluations holds a key the set of existing evaluations lacks, the run records `INCONSISTENT_READ`, fails and submits nothing; a Gryphon read that raises fails the run likewise. | Found in review of PR# 5. |
 | req-fedramp-20x-vdr-collector-8 | Writes The max Scheme | Implemented | Every evaluation the collector writes has `scheme` `max` and the dimension `vdr.scheme: max`, on the node and on its edge. | George ruled 2026-10-21. |
-| req-fedramp-20x-vdr-collector-9 | Other Schemes Are Not Its Business | Implemented | An evaluation of another scheme for the same finding is not counted as an existing `max` evaluation, is not reconnected, and is never touched; a finding evaluated only by another scheme still gets its `max` evaluation. | Several schemes must coexist so they can be compared. |
-| req-fedramp-20x-vdr-collector-6 | Reconnects An Edge-Less Evaluation | Implemented | An evaluation of scheme `max` that exists but has no `EVALUATES_COMPLIANCE_FINDING` edge, for an open linked finding, gets that edge and nothing else; its node is not re-sent. | Every Search traverses the edge. Found in review of PR# 5. |
+| req-fedramp-20x-vdr-collector-9 | Other Schemes Are Not Its Business | Implemented | An evaluation of another scheme for the same exposure is not counted, reconnected or touched. | |
+| req-fedramp-20x-vdr-collector-6 | Reconnects An Edge-Less Evaluation | Implemented | A `max` evaluation of an open exposure that has no `EVALUATES_EXPOSURE` edge gets that edge and nothing else. | Every Search traverses the edge. |
+| req-fedramp-20x-vdr-collector-4 | Unlinked Findings Skipped | Retired | An open finding with no vulnerability edge receives no evaluation. | Now a property of the reach (`reach-9`): such a finding has no exposure. |
 
 ### Coverage Snapshot Collector
 ----
@@ -312,7 +414,7 @@ The unit is one **finding on one owner**. A finding is already one vulnerability
 
 **The reduction.** `reduce_profiles(profiles)` in `tap_plugin/fedramp_20x_vdr/levels.py` takes a list of `(cr, ir, ar)` triples, each value `low`, `medium` or `high` or `None`, and returns one triple: per objective, the highest value, in the order low, medium, high. A `None`, and an empty list, count as high: an unclassified program raises the result, the fail-safe of the stair-step. The method reads each program's profile from its own stamp and calls the reducer; a method with another profile shape ignores it.
 
-**For method plugins.** The reach is a public function, `tap_plugin.fedramp_20x_vdr.searches.reach.reach_rows(inputs, *, db_alias)`, and a `module` Search runner over it. A method plugin imports the function, so the two plugins read the grid once and agree on the owner. Both read through `tap_grid.gryphon.read_scope` with the caller's `db_alias`.
+**For method plugins.** A method evaluates the exposures, which are the reach's rows kept (`req-fedramp-20x-vdr-exposure`). The reach stays a public function, `tap_plugin.fedramp_20x_vdr.searches.reach.reach_rows(inputs, *, db_alias)`, and a `module` Search runner over it. A method plugin imports the function, so the two plugins read the grid once and agree on the owner. Both read through `tap_grid.gryphon.read_scope` with the caller's `db_alias`.
 
 #### Acceptance Criteria
 
@@ -328,11 +430,11 @@ The unit is one **finding on one owner**. A finding is already one vulnerability
 | req-fedramp-20x-vdr-reach-8 | The Reduction Fails Safe | Implemented | `reduce_profiles` returns the per-objective maximum in the order low, medium, high, and a `None` entry or an empty list counts as high. | A pure function. |
 | req-fedramp-20x-vdr-reach-9 | Open Linked Findings Only | Implemented | A resolved finding, or one with no vulnerability edge, yields no row. | The set of `req-fedramp-20x-vdr-collector-1`. |
 | req-fedramp-20x-vdr-reach-10 | No Profile In The Base | Implemented | The plugin reads no stamp, dimension or catalog and ships no profile node, archetype or asset dimension; it adds nothing to a node or edge that describes the system. | Ruled by George, 2026-10-21: a method's stamp lives in the method's plugin. |
-| req-fedramp-20x-vdr-reach-11 | Nothing Is Stored | Implemented | The runner writes no node or edge, and nothing the plugin ships gains a field for an owner. | `req-fedramp-20x-vdr-effective-1`. |
+| req-fedramp-20x-vdr-reach-11 | The Runner Stores Nothing | Implemented | The runner writes no node or edge. Its rows are kept as exposures only by the exposure collector (`req-fedramp-20x-vdr-exposure-collector`). | Reworded 2026-11-29: an exposure names its owner by reference; no effective profile is stored (`effective-1`). |
 | req-fedramp-20x-vdr-reach-12 | Read Rules | Implemented | The runner reads through `tap_grid.gryphon.read_scope` with the caller's `db_alias`, and a tombstoned node contributes nothing. | As `dimension-coverage` in `compliance_core`. |
 | req-fedramp-20x-vdr-reach-13 | Importable And Keyed | Implemented | `reach_rows` is importable and the runner is registered as `tap_plugin.fedramp_20x_vdr.searches.reach:vdr-reach`. | The instance's Search pins this literal. |
 | req-fedramp-20x-vdr-reach-15 | Container Is Carried | Implemented | Every row carries `container_id` and `container`, including a row whose owner is a program, so one finding on one package in two containers is two rows even when the same program owns it in both; a row with `owner_kind` `none` carries them null. | The uniqueness of 'one row per finding per owner' (`reach-1`) rests on the pair. |
-| req-fedramp-20x-vdr-reach-14 | Dependency Floor | Implemented | `depends_on` and the dependency floor name `computing_core` 0.10.2, the first release that ships `RUNS_PACKAGE`. | |
+| req-fedramp-20x-vdr-reach-14 | Dependency Floor | Implemented | `depends_on` and the dependency floor name `computing_core` 0.13.0: `RUNS_PACKAGE` first shipped in 0.10.2, and 0.13.0 is the first release that keys `program` (`req-fedramp-20x-vdr-exposure`). | Floor raised from 0.10.2 on 2026-11-29 (Q151). |
 
 ### PAIN Levels And Deadlines
 ----
@@ -346,13 +448,13 @@ FedRAMP publishes the PAIN vocabulary (N1 to N5) and the remediation matrix, and
 
 **The pure module.** `tap_plugin/fedramp_20x_vdr/levels.py`, Django-free, defines the levels `N1` to `N5` in order, the exposure column from a likely-exploitable flag and an internet-reachable flag (`lev_irv` when both are true, `lev_nirv` when likely exploitable and not reachable, `nlev` when not likely exploitable), and the fail-safe `reduce_profiles` of `req-fedramp-20x-vdr-reach`.
 
-**Reachability.** Internet reachable (IRV) is read from the finding's evaluation of one scheme (an input, default `max`; `req-fedramp-20x-vdr-effective-8`) through the rule of `req-fedramp-20x-vdr-effective-6`: an unset or unsupported factor, or a finding with no evaluation of that scheme, reads as true, and only an evidence-backed false reads as false. Nothing here computes reachability.
+**Reachability.** Internet reachable (IRV) is read from the exposure's evaluation of one scheme (an input, default `max`; `req-fedramp-20x-vdr-effective-8`) through the rule of `req-fedramp-20x-vdr-effective-6`: an unset or unsupported factor, or an exposure with no evaluation of that scheme, reads as true, and only an evidence-backed false reads as false. Nothing here computes reachability.
 
-**Backed factors.** A method that lets evidence override its own signals (the first, `stackarmor_vdr`, lets an evidence-backed `likely_exploitable` override KEV and EPSS, and does not let a null or unbacked one do so) needs the backed value, not the effective one. The plugin therefore exposes `tap_plugin.fedramp_20x_vdr.evaluations.backed_factors(finding_ids, *, scheme="max", db_alias)`, returning for each finding and each of `likely_exploitable` and `internet_reachable` the value `true`, `false` or `None`, where `None` means no evidence backs a value (no evaluation of that scheme, a null factor, or an unbacked one). The effective value of `req-fedramp-20x-vdr-effective` is that value with `None` read as true.
+**Backed factors.** A method that lets evidence override its own signals (the first, `stackarmor_vdr`, lets an evidence-backed `likely_exploitable` override KEV and EPSS, and does not let a null or unbacked one do so) needs the backed value, not the effective one. The plugin therefore exposes `tap_plugin.fedramp_20x_vdr.evaluations.backed_factors(exposure_ids, *, scheme="max", db_alias)`, returning for each exposure the backed `likely_exploitable` and `internet_reachable` (`true`, `false` or `None`) and the backed `pain` (a level or `None`), where `None` means nothing backs a value (no evaluation of that scheme, a null factor, or an unbacked one; `req-fedramp-20x-vdr-method-3`). The effective value of `req-fedramp-20x-vdr-effective` is that value with `None` read as the worst case: `true` for the two flags, `N5` for `pain`.
 
 **The deadline.** `tap_plugin/fedramp_20x_vdr/deadlines.py` exposes `deadline_hours(fedramp_class, pain, column, *, db_alias)`, which returns the `hours` of the `vdr_timeframe` row for the `VDR-TFR-PVR` rule, the class, the level and the column, and `None` for N1, for which FedRAMP publishes no timeframe (`req-fedramp-20x-vdr-low-pain`). The class defaults to `d` (`req-fedramp-20x-vdr-effective-3`). It returns hours, not dates: the clock anchor belongs to the deadlines requirement.
 
-**The contract for a method.** A method plugin returns, for each row of the reach, an N-level; it then calls `deadline_hours` and prints the row. It stores nothing, and `vdr_evaluation.pain` stays refused (`req-fedramp-20x-vdr-evaluation-6`) until a basis list for lowering PAIN exists.
+**The contract for a method.** A method computes, for each open exposure, its N-level and any factor it can answer, and writes them as its scheme's evaluation backed by `CITES_METHOD_INPUT` (`req-fedramp-20x-vdr-method`). It may also show its rows in its own Searches, calling `deadline_hours`. It was "stores nothing" until 2026-11-29 (George: the result is a standardized node every method shares).
 
 #### Acceptance Criteria
 
@@ -365,8 +467,8 @@ FedRAMP publishes the PAIN vocabulary (N1 to N5) and the remediation matrix, and
 | req-fedramp-20x-vdr-pain-5 | Deadline From The Table | Implemented | `deadline_hours` returns the `vdr_timeframe` value for the class, level and column; for class D, N5 and `lev_irv` it is 12. | The 48 seeded `VDR-TFR-PVR` rows equal the memo's Appendix B (read 2026-10-20). |
 | req-fedramp-20x-vdr-pain-6 | No Timeframe For N1 | Implemented | `deadline_hours` returns `None` for N1, and a method row shows a null deadline, not zero. | |
 | req-fedramp-20x-vdr-pain-7 | Hours, Not Dates | Implemented | The function returns hours; no date arithmetic is done here. | The clock anchor is `req-fedramp-20x-vdr-deadlines`. |
-| req-fedramp-20x-vdr-pain-9 | Backed Value Or None | Implemented | `backed_factors` returns `true` or `false` for a factor only when the effective rule's evidence conditions hold, and `None` for a null, unbacked or missing one; the effective value is `None` read as true, so the two never disagree. | Lets a method treat unknown as 'no override' while the base still fails safe. |
-| req-fedramp-20x-vdr-pain-8 | A Method Supplies Only The Level | Implemented | The plugin ships no scoring formula, weight or threshold, and `vdr_evaluation.pain` stays refused. | The method plugin owns its math. |
+| req-fedramp-20x-vdr-pain-9 | Backed Value Or None | Implemented | `backed_factors` returns a value for a factor only when it is backed by a person or by a method (`-effective-6`, `-method-3`), by an evaluation made at or after the exposure's `opened_at`, and `None` for a null, unbacked, missing or earlier one; the effective value is `None` read as the worst case, so the two never disagree. | Lets a method treat unknown as 'no override' while the base still fails safe. |
+| req-fedramp-20x-vdr-pain-8 | A Method Supplies Only The Level | Approved for Development | The plugin ships no scoring formula, weight or threshold; a `pain` on an evaluation comes from a method's result (`req-fedramp-20x-vdr-method`). | The method plugin owns its math. |
 
 ### Deadlines
 ----
@@ -378,7 +480,7 @@ Three clocks matter and each runs from a different instant. The evaluation deadl
 
 #### Implementation
 
-Deadlines are shipped as one `module` Search runner, `vdr-deadlines` (`tap_plugin/fedramp_20x_vdr/searches/clocks.py`), whose `view` input selects one of the Searches below; the instance's Search nodes name the runner and set the view. It is computed on read, never stored. Detection time is `first_detected_at` on `compliance_finding` (available since `compliance_core` v0.8.4, Issue# 43 - compliance-core-tap). The runner does the date arithmetic itself, from the open evaluations of one scheme (`scheme`, default `max`), with the class (`fedramp_class`, default `d`, reported as assumed) and the comparison instant (`now`, default the present) as inputs. Gryphon's temporal offset (Issue# 1064 - tap) was verified to work on 2026-10-21 but is not used: the evidence-backed factors the incident Searches need are already one function (`backed_factors`), and a runner keeps both Searches on one code path.
+Deadlines are shipped as one `module` Search runner, `vdr-deadlines` (`tap_plugin/fedramp_20x_vdr/searches/clocks.py`), whose `view` input selects one of the Searches below; the instance's Search nodes name the runner and set the view. It is computed on read, never stored. Detection time is `first_detected_at` on `compliance_finding` (available since `compliance_core` v0.8.4, Issue# 43 - compliance-core-tap). The runner does the date arithmetic itself, from the evaluations of one scheme (`scheme`, default `max`) of the open exposures, reading each exposure's finding for `first_detected_at`, with the class (`fedramp_class`, default `d`, reported as assumed) and the comparison instant (`now`, default the present) as inputs. Gryphon's temporal offset (Issue# 1064 - tap) was verified to work on 2026-10-21 but is not used: the evidence-backed factors the incident Searches need are already one function (`backed_factors`), and a runner keeps both Searches on one code path.
 
 | Search | Meaning |
 | --- | --- |
@@ -400,7 +502,8 @@ Every Search above uses the v0 bound defined in the paragraph before this table,
 | req-fedramp-20x-vdr-deadlines-3 | Unobserved Detection Is Listed | Implemented | A finding with null `first_detected_at` appears in the "detection time unobserved" Search and in no overdue Search. | |
 | req-fedramp-20x-vdr-deadlines-4 | Bound Stated, Anchor Is Detection | Implemented | Each remediation and acceptance Search counts from `first_detected_at` for every finding, evaluated or not, applies the worst-case row, and its description says it is a bound. | Anchoring an evaluated finding on `evaluated_at` with the worst-case row is non-conformant. |
 | req-fedramp-20x-vdr-deadlines-6 | A Timestamp Does Not Complete An Evaluation | Implemented | An evaluation with `evaluated_at` set but a factor null, unsupported or (in v0) `pain` unset still appears in the evaluation-overdue Search once past its evaluation deadline. | Closes the timestamp-only bypass found in review. |
-| req-fedramp-20x-vdr-deadlines-7 | One Finding | Implemented | The optional input `entity_id` limits `vdr-deadlines` and `vdr-incidents` to the evaluation of that finding. | Lets a page follow one finding. |
+| req-fedramp-20x-vdr-deadlines-7 | One Finding | Implemented | The optional input `entity_id` limits `vdr-deadlines` and `vdr-incidents` to the evaluations of that finding's exposures, one row per exposure. | Lets a page follow one finding. |
+| req-fedramp-20x-vdr-deadlines-8 | One Row Per Exposure | Implemented | Every deadline and incident Search returns one row per open exposure evaluated under the scheme, naming the finding, component, owner and container. | The unit of `req-fedramp-20x-vdr-exposure`. |
 | req-fedramp-20x-vdr-deadlines-5 | Dependencies Landed | Implemented | `first_detected_at` exists on `compliance_finding` and the runner does the date arithmetic, so the Searches ship. | Issue# 43 - compliance-core-tap (v0.8.4). The runner is registered as `tap_plugin.fedramp_20x_vdr.searches.clocks:vdr-deadlines`. |
 
 ### Reportable Incidents
@@ -413,9 +516,9 @@ FedRAMP lets a provider treat certain vulnerabilities as reportable incidents un
 
 #### Implementation
 
-Two Searches, the `view` values `internet_reachable` and `non_internet_reachable` of one `module` runner, `vdr-incidents` (`searches/clocks.py`), over **every** open evaluation of one scheme, taking the same class input as the deadlines. Neither needs a timeframe row, so the partly evaluated case is computed exactly: a factor reads as unset (null) unless evidence backs it. The first returns evaluations whose effective factors are likely exploitable (`likely_exploitable` null or true), internet-reachable (`internet_reachable` null or true) and PAIN above N3 (`pain` null or in N4, N5). The second returns those likely exploitable, with `internet_reachable` false, and effective PAIN N5 (`pain` null or N5). Under the all-null worst case only the first returns rows; the second returns rows once an `internet_reachable` of false is recorded. Each Search states whether the class makes the rule a SHOULD or a MAY.
+Two Searches, the `view` values `internet_reachable` and `non_internet_reachable` of one `module` runner, `vdr-incidents` (`searches/clocks.py`), over the evaluations of one scheme of **every** open exposure, taking the same class input as the deadlines. Neither needs a timeframe row, so the partly evaluated case is computed exactly: a factor reads as unset (null) unless evidence backs it. The first returns evaluations whose effective factors are likely exploitable (`likely_exploitable` null or true), internet-reachable (`internet_reachable` null or true) and PAIN above N3 (`pain` null or in N4, N5). The second returns those likely exploitable, with `internet_reachable` false, and effective PAIN N5 (`pain` null or N5). Under the all-null worst case only the first returns rows; the second returns rows once an `internet_reachable` of false is recorded. Each Search states whether the class makes the rule a SHOULD or a MAY.
 
-**Unsupported factors read as null.** The incident Searches count a factor as set only when evidence backs it (`req-fedramp-20x-vdr-effective`, "A factor counts as set only when evidence backs it"). An unsupported value therefore cannot take an evaluation out of an incident Search; it stays in as if the factor were null, and `req-fedramp-20x-vdr-evidence-3` additionally reports it. This guarantee is a ship condition, not a best effort: each incident Search is one runner that applies it (`req-fedramp-20x-vdr-incidents-6`). In v0 a PAIN value cannot be evidence-backed, so it always reads as N5 and the N3 transition out of the first Search is deferred with PAIN evidence (`req-fedramp-20x-vdr-low-pain` and the PAIN basis list).
+**Unsupported factors read as null.** The incident Searches count a factor as set only when evidence backs it (`req-fedramp-20x-vdr-effective`, "A factor counts as set only when evidence backs it"). An unsupported value therefore cannot take an evaluation out of an incident Search; it stays in as if the factor were null, and `req-fedramp-20x-vdr-evidence-3` additionally reports it. This guarantee is a ship condition, not a best effort: each incident Search is one runner that applies it (`req-fedramp-20x-vdr-incidents-6`). A PAIN set by a person cannot be backed until PAIN has a basis list and reads as N5; a PAIN a method backs places the evaluation (`req-fedramp-20x-vdr-method-5`).
 
 #### Acceptance Criteria
 
@@ -424,8 +527,8 @@ Two Searches, the `view` values `internet_reachable` and `non_internet_reachable
 | req-fedramp-20x-vdr-incidents-1 | Worst Case Is An Incident | Implemented | With the default class, every all-null evaluation appears in the internet-reachable incident Search. | |
 | req-fedramp-20x-vdr-incidents-2 | Threshold Is Above N3 | Implemented | The internet-reachable Search requires effective PAIN greater than N3, and the other requires N5. | |
 | req-fedramp-20x-vdr-incidents-3 | Modal Stated | Implemented | Each Search description says whether the rule is a SHOULD or a MAY for the class in use. | |
-| req-fedramp-20x-vdr-incidents-4 | Partly Evaluated Is Computed | Implemented | An evaluation with an evidence-backed factor is placed by its effective values: `likely_exploitable` of false removes it from both Searches; `internet_reachable` of false moves a likely exploitable N5 from the first Search into the second. | PAIN transitions wait for a PAIN basis list. |
-| req-fedramp-20x-vdr-incidents-5 | Unsupported Factor Reads As Null | Implemented | An evaluation with `likely_exploitable` of false, or `internet_reachable` of false, and no evidence edge for that factor still appears in the first Search. A `pain` value always reads as N5 in v0. | Verified by a test that writes the value without the edge. |
+| req-fedramp-20x-vdr-incidents-4 | Partly Evaluated Is Computed | Implemented | An evaluation with an evidence-backed factor is placed by its effective values: `likely_exploitable` of false removes it from both Searches; `internet_reachable` of false moves a likely exploitable N5 from the first Search into the second. | A person's PAIN waits for the basis list; a method's backed PAIN places the evaluation (`-method-5`). |
+| req-fedramp-20x-vdr-incidents-5 | Unsupported Factor Reads As Null | Implemented | An evaluation with `likely_exploitable` of false, or `internet_reachable` of false, and no evidence or method-input edge for that factor still appears in the first Search. An unbacked `pain` reads as N5. | Verified by a test that writes the value without the edge. |
 | req-fedramp-20x-vdr-incidents-6 | One Search Applies The Test | Implemented | Each incident Search is a single Search that applies the evidence test itself, through `backed_factors`; no page has to show two Searches to get the right answer. | Whether Gryphon can express the test in one query was not established; the runner is the single Search instead (decided 2026-10-21 so the Searches are ready for the demo). A pair of Searches that depends on a page showing both is not conformant. |
 
 ### Summary Counts
@@ -438,7 +541,7 @@ A card or a chart needs counts and the deadline Searches return lists. `vdr-summ
 
 #### Implementation
 
-Inputs: `view` (`counts`, the default, or `by_view`), `now`, `fedramp_class` (default `d`) and `scheme` (default `max`). `counts` returns one row: `evaluations` (the open evaluations of the scheme), `evaluation_overdue`, `remediation_overdue`, `acceptance_reached`, `evaluated`, `detection_unobserved`, `incidents_internet_reachable` and `incidents_non_internet_reachable`. `by_view` returns the same numbers as eight rows of `view`, `label` and `count`. Each count is the row total of the Search of that name.
+Inputs: `view` (`counts`, the default, or `by_view`), `now`, `fedramp_class` (default `d`) and `scheme` (default `max`). `counts` returns one row: `evaluations` (the scheme's evaluations of open exposures), `evaluation_overdue`, `remediation_overdue`, `acceptance_reached`, `evaluated`, `detection_unobserved`, `incidents_internet_reachable` and `incidents_non_internet_reachable`. `by_view` returns the same numbers as eight rows of `view`, `label` and `count`. Each count is the row total of the Search of that name.
 
 #### Acceptance Criteria
 
@@ -463,7 +566,7 @@ The plugin does not, in v0:
 - store a date: the deadline Searches compute dates on read in the runner, and no node holds one;
 - evaluate a finding that has no vulnerability edge, or a resolved one;
 - compute the exact deadline for an evaluation with any factor set; v0 shows the worst-case bound (`req-fedramp-20x-vdr-partial`);
-- store PAIN, an owner, an effective profile or a roll-up: the reach computes on read (`req-fedramp-20x-vdr-reach`) and a method plugin computes the level;
+- store an effective value, a profile or a roll-up: an exposure stores only references (`req-fedramp-20x-vdr-exposure`), and a PAIN is stored only as a method's backed result (`req-fedramp-20x-vdr-method`);
 - score a finding: the formula, weights and thresholds belong to a method plugin such as `stackarmor_vdr`;
 - invent a timeframe for PAIN N0 or N1 (`req-fedramp-20x-vdr-low-pain`);
 - represent the system's class as anything but the default input (`req-fedramp-20x-vdr-class`);
@@ -476,14 +579,20 @@ Design-time; superseded by the manifest once the owning requirement is `Implemen
 
 | Model | Entity type | Category | Rationale |
 | --- | --- | --- | --- |
-| `vdr_evaluation` | `fedramp_20x_vdr__vdr_evaluation` | Judgement | A judgement by a party at a time, one per finding per scheme, kept apart from the scanner's observation. |
+| `vdr_exposure` | `fedramp_20x_vdr__vdr_exposure` | Environment fact | One finding on one component in one container under one owner: the unit every method evaluates. |
+| `vdr_evaluation` | `fedramp_20x_vdr__vdr_evaluation` | Judgement | A method's result for one exposure, one per exposure per scheme, kept apart from the scanner's observation. |
 | `vdr_timeframe` | `fedramp_20x_vdr__vdr_timeframe` | Reference data | One cell of a FedRAMP table, so the table is data with a cited source. |
 
 ## Edge types
 
 | Edge | From → To | Properties | Rationale |
 | --- | --- | --- | --- |
-| `EVALUATES_COMPLIANCE_FINDING` | `vdr_evaluation` → `compliance_finding` | none | Which finding an evaluation judges. |
+| `EVALUATES_EXPOSURE` | `vdr_evaluation` → `vdr_exposure` | none | Which exposure an evaluation judges; replaces `EVALUATES_COMPLIANCE_FINDING`. |
+| `EXPOSES_COMPLIANCE_FINDING` | `vdr_exposure` → `compliance_finding` | none | The finding an exposure is of. |
+| `AFFECTS_COMPONENT` | `vdr_exposure` → package or library (open) | none | The component the finding is on. |
+| `RUNS_IN_CONTAINER` | `vdr_exposure` → the container (open: any node that runs an image) | none | Where the vulnerable code runs. |
+| `OWNED_BY_PROGRAM` | `vdr_exposure` → `computing_core__program` | none | The program that owns the component, when one does. |
+| `CITES_METHOD_INPUT` | `vdr_evaluation` → any node (open) | `factor` | What a method computed a factor from; backs a method-set value. |
 | `CITES_FACTOR_EVIDENCE` | `vdr_evaluation` → `compliance_evidence` | `factor`, `basis`, `note` | The proof that lowers one factor; the existing finding-to-evidence edge cannot start at an evaluation. |
 
 ## Reference data

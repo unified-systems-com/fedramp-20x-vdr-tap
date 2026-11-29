@@ -1,4 +1,4 @@
-"""VDR evaluation — one finding's FedRAMP evaluation: likely exploitable, internet-reachable, PAIN."""
+"""VDR evaluation — one method's FedRAMP evaluation of one exposure: likely exploitable, internet-reachable, PAIN."""
 
 from typing import Any, ClassVar
 
@@ -12,67 +12,79 @@ _NULLABLE_BOOL: dict[str, Any] = {"type": ["boolean", "null"]}
 
 
 class VdrEvaluation(BaseModel):
-    """One finding's evaluation under FedRAMP's Vulnerability Detection and Response rules.
+    """One method's evaluation of one exposure under FedRAMP's Vulnerability Detection and Response rules.
 
     The evaluation answers three questions FedRAMP asks of every detected vulnerability: is it a
     likely exploitable vulnerability (VER-EVA-ELX), is it internet-reachable (VER-EVA-EIR), and
     what is the potential agency impact (VER-EVA-EPA, rated N0 to N5). It is a node of its own,
-    not fields on the finding, because it is a judgement made by a party at a time with a
-    rationale and evidence, while `compliance_finding` records a scanner's observation.
+    not fields on the exposure, because it is a judgement made by a party at a time with a
+    rationale and backing, and several methods judge one exposure (one evaluation per scheme).
 
     Every factor is `null` until observed, and `null` is the worst case: every shipped Search
     reads an unset factor as likely exploitable, internet-reachable, N5, and counts a set factor
-    only when an evidence edge backs it. The stored fields are raw inputs, never answers. In v0
-    `pain` cannot be set at all, because no evidence basis for lowering PAIN exists yet
-    (`req-fedramp-20x-vdr-evaluation-6`).
+    only when it is backed: by a person's evidence (`CITES_FACTOR_EVIDENCE`, never for `pain`) or by
+    a registered method's inputs (`CITES_METHOD_INPUT`). The stored fields are raw inputs, never
+    answers. A `pain` is accepted (`req-fedramp-20x-vdr-evaluation-6`) and counts only when a method
+    backs it (`req-fedramp-20x-vdr-method-3`).
 
     Spec: specs/spec-fedramp-20x-vdr-v0.md (req-fedramp-20x-vdr-evaluation).
     """
 
     ENTITY_TYPE: ClassVar[str] = "fedramp_20x_vdr__vdr_evaluation"
-    # The finding evaluated, by the finding's own identity (compliance_core keys a finding on
-    # ("source", "source_key")), copied verbatim into two columns so the evaluation is found
-    # again on any grid the finding is, plus the scheme that made the evaluation, so several
-    # algorithms can evaluate one finding and be compared (req-fedramp-20x-vdr-evaluation-1).
+    # The exposure evaluated, by the exposure's own key copied verbatim, so the evaluation is
+    # found again on any grid the exposure is, plus the scheme that made the evaluation, so
+    # several methods can evaluate one exposure and be compared (req-fedramp-20x-vdr-evaluation-1).
     # The scheme is a COLUMN because a dimension cannot be part of an identity; the dimension
     # `vdr.scheme` is a copy stamped for display and filtering. A check reports an evaluation
-    # whose finding fields and the finding it EVALUATES disagree
-    # (req-fedramp-20x-vdr-evaluation-4); an edge cannot be validated against a node's fields
-    # when the node is written.
-    NATURAL_KEY: ClassVar[tuple[str, ...]] = ("finding_source", "finding_source_key", "scheme")
+    # whose key fields and the exposure it EVALUATES disagree (req-fedramp-20x-vdr-evaluation-4);
+    # an edge cannot be validated against a node's fields when the node is written.
+    NATURAL_KEY: ClassVar[tuple[str, ...]] = (
+        "finding_source",
+        "finding_source_key",
+        "component_ref",
+        "owner_kind",
+        "owner_ref",
+        "container_ref",
+        "scheme",
+    )
     # An evaluation is a judgement made once, at the time the evaluator states (spec: "When the
     # evaluation was made"); a zoned DateTimeField, null until someone evaluates.
     EVENT_TIME: ClassVar[Moment] = Moment("evaluated_at", "occurred")
     ENTITY_NAME: ClassVar[str] = "VDR Evaluation"
     ENTITY_DESCRIPTION: ClassVar[str] = (
-        "One finding's FedRAMP Vulnerability Detection and Response evaluation: likely exploitable, "
-        "internet-reachable and potential agency impact. Unset factors read as the worst case."
+        "One method's FedRAMP Vulnerability Detection and Response evaluation of one exposure: likely "
+        "exploitable, internet-reachable and potential agency impact. Unset or unbacked factors read as the worst case."
     )
     ENTITY_ICON: ClassVar[str] = "vdr-evaluation"
     DEFAULT_DIMENSIONS: ClassVar[dict[str, str]] = {"fedramp.rule": "vdr"}
 
     OUTBOUND_EDGES: ClassVar[list[dict[str, Any]]] = [
         {
-            "nodes": [{"type": "compliance_core__compliance_finding"}],
-            "edges": [{"type": "EVALUATES_COMPLIANCE_FINDING__fedramp_20x_vdr"}],
+            "nodes": [{"type": "fedramp_20x_vdr__vdr_exposure"}],
+            "edges": [{"type": "EVALUATES_EXPOSURE__fedramp_20x_vdr"}],
         },
         {
             "nodes": [{"type": "compliance_core__compliance_evidence"}],
             "edges": [{"type": "CITES_FACTOR_EVIDENCE__fedramp_20x_vdr"}],
         },
+        # Open target: what a method computed a factor from (req-fedramp-20x-vdr-method).
+        {"edges": [{"type": "CITES_METHOD_INPUT__fedramp_20x_vdr"}]},
     ]
     INBOUND_EDGES: ClassVar[list[dict[str, Any]]] = []
 
     FIELD_CRUD_SCHEMA: ClassVar[dict[str, Any]] = {
         "finding_source": {"type": "string", "minLength": 1, "maxLength": 64},
         "finding_source_key": {"type": "string", "minLength": 1, "maxLength": 512},
+        "component_ref": {"type": "string", "maxLength": 1024},
+        "owner_kind": {"type": "string", "enum": ["program", "container", "none"]},
+        "owner_ref": {"type": "string", "maxLength": 1024},
+        "container_ref": {"type": "string", "maxLength": 1024},
         "scheme": {"type": "string", "minLength": 1, "maxLength": 64},
         "likely_exploitable": _NULLABLE_BOOL,
         "internet_reachable": _NULLABLE_BOOL,
-        # v0: PAIN stays null. No evidence basis for lowering PAIN exists, so a non-null value
-        # could never be backed (req-fedramp-20x-vdr-evaluation-6, -evidence-6). The refusal is
-        # lifted, with an N0..N5 enum, when the PAIN basis list is specified.
-        "pain": {"type": "null"},
+        # Accepted (req-fedramp-20x-vdr-evaluation-6); it counts only when a method backs it
+        # (req-fedramp-20x-vdr-method-3). A person cannot back PAIN until it has a basis list (-evidence-6).
+        "pain": {"type": ["string", "null"], "enum": ["N0", "N1", "N2", "N3", "N4", "N5", None]},
         "evaluator": {"type": ["string", "null"], "maxLength": 255},
         "evaluated_at": {"type": ["string", "null"], "format": "date-time"},
         "rationale": _NULLABLE_STRING,
@@ -81,20 +93,52 @@ class VdrEvaluation(BaseModel):
     FIELD_VALIDATION_SCHEMA: ClassVar[dict[str, Any]] = {
         name: {"validation": "jsonschema", "schema": schema} for name, schema in FIELD_CRUD_SCHEMA.items()
     }
-    CREATE_REQUIRED: ClassVar[list[str]] = ["finding_source", "finding_source_key", "scheme"]
+    CREATE_REQUIRED: ClassVar[list[str]] = [
+        "finding_source",
+        "finding_source_key",
+        "component_ref",
+        "owner_kind",
+        "owner_ref",
+        "container_ref",
+        "scheme",
+    ]
 
     finding_source = models.CharField(
         max_length=64,
         blank=True,
         default="",
-        help_text="The `source` of the finding evaluated, verbatim. Half of the identity.",
+        help_text="The `source` of the exposure's finding, verbatim. Part of the identity.",
     )
     finding_source_key = models.CharField(
         max_length=512,
         blank=True,
         default="",
         db_index=True,
-        help_text="The `source_key` of the finding evaluated, verbatim. Other half of the identity.",
+        help_text="The `source_key` of the exposure's finding, verbatim. Part of the identity.",
+    )
+    component_ref = models.CharField(
+        max_length=1024,
+        blank=True,
+        default="",
+        help_text="The exposure's `component_ref`, verbatim. Part of the identity.",
+    )
+    owner_kind = models.CharField(
+        max_length=16,
+        blank=True,
+        default="",
+        help_text="The exposure's `owner_kind`, verbatim. Part of the identity.",
+    )
+    owner_ref = models.CharField(
+        max_length=1024,
+        blank=True,
+        default="",
+        help_text="The exposure's `owner_ref`, verbatim. Part of the identity.",
+    )
+    container_ref = models.CharField(
+        max_length=1024,
+        blank=True,
+        default="",
+        help_text="The exposure's `container_ref`, verbatim. Part of the identity.",
     )
     scheme = models.CharField(
         max_length=64,
@@ -120,7 +164,7 @@ class VdrEvaluation(BaseModel):
         null=True,
         blank=True,
         default=None,
-        help_text="VER-EVA-EPA, N0 to N5. Null = unobserved, read as N5. Cannot be set in v0.",
+        help_text="VER-EVA-EPA, N0 to N5. Null or unbacked = read as N5. Counts only when a method backs it.",
     )
     evaluator = models.CharField(  # noqa: DJ001  (req-fedramp-20x-vdr-evaluation-2)
         max_length=255,

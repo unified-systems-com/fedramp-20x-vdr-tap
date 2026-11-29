@@ -14,6 +14,7 @@ PACKAGE = Path(__file__).resolve().parents[1]
 EXPECTED = {
     "fedramp_20x_vdr:vdr_max": "01a222e8-7608-72a1-98b1-9ce12412daaf",
     "fedramp_20x_vdr:coverage_snapshot": "01a222e8-7608-72a1-98b1-9ce290fb5872",
+    "fedramp_20x_vdr:vdr_exposures": "01a2282e-be66-76e7-a86e-938abc79e0cb",
 }
 
 
@@ -36,10 +37,11 @@ def test_the_seed_is_registered() -> None:
     assert manifest["grift"]["run_configuration"] == "grift/run-configuration.grift.json"
 
 
-def test_both_collectors_declare_not_configurable() -> None:
+def test_every_collector_declares_not_configurable() -> None:
     from tap_cares import NOT_CONFIGURABLE
     from tap_plugin.fedramp_20x_vdr.collectors.coverage_snapshot.collector import CoverageSnapshotCollector
+    from tap_plugin.fedramp_20x_vdr.collectors.vdr_exposures.collector import VdrExposuresCollector
     from tap_plugin.fedramp_20x_vdr.collectors.vdr_max.collector import VdrMaxCollector
 
-    for cls in (VdrMaxCollector, CoverageSnapshotCollector):
+    for cls in (VdrMaxCollector, CoverageSnapshotCollector, VdrExposuresCollector):
         assert cls.RUN_CONFIGURATION is NOT_CONFIGURABLE

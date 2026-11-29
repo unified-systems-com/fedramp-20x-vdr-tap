@@ -3,26 +3,32 @@ plugin_version = "0.2.0" # x-release-please-version
 requires_tap = ">=0.6.0"  # the 0.6.0 reset: 0001_baseline depends on tap_grid 0001_baseline (COMPAT_FLOOR)
 slug = "fedramp_20x_vdr"
 name = "TAP FedRAMP 20x VDR"
-description = "Per-finding FedRAMP 20x Vulnerability Detection and Response evaluation (LEV, IRV, PAIN), the remediation timeframe tables as data, and the deadlines they imply."
+description = "The normalized, per-exposure FedRAMP 20x Vulnerability Detection and Response results (LEV, IRV, PAIN) of every evaluation method, the remediation timeframe tables as data, and the deadlines they imply."
 
 depends_on = [
-    { slug = "compliance_core", note = "vocabulary dependency: the evaluation edges target compliance_core__compliance_finding and compliance_core__compliance_evidence, and the VDR-max collector reads findings and their CONCERNS_COMPLIANCE_VULNERABILITY edges. Needs those types registered and boot-ordered ahead. Also: the coverage snapshot collector subclasses compliance_core's SearchSnapshotCollector, first shipped in v0.8.7." },
-    { slug = "computing_core", note = "vocabulary dependency: the finding reach follows RUNS_PACKAGE, REQUIRES_PACKAGE, INSTALLS_PACKAGE, RUNS_IMAGE, RUNS_PROGRAM and LOADS_LIBRARY between computing_core packages, hosts, programs and libraries. RUNS_PACKAGE first shipped in v0.10.2." },
+    { slug = "compliance_core", note = "vocabulary dependency: the exposure and evaluation edges target compliance_core__compliance_finding and compliance_core__compliance_evidence, and the exposure collector reads findings and their CONCERNS_COMPLIANCE_VULNERABILITY edges. Needs those types registered and boot-ordered ahead. Also: the coverage snapshot collector subclasses compliance_core's SearchSnapshotCollector, first shipped in v0.8.7." },
+    { slug = "computing_core", note = "vocabulary dependency: the finding reach follows RUNS_PACKAGE, REQUIRES_PACKAGE, INSTALLS_PACKAGE, RUNS_IMAGE, RUNS_PROGRAM and LOADS_LIBRARY between computing_core packages, hosts, programs and libraries, and OWNED_BY_PROGRAM targets computing_core__program. RUNS_PACKAGE first shipped in v0.10.2. Floor v0.13.0: the first release that keys program by (runs_on, program_name, path, entry), so a program owner can be referenced on an exposure (req-fedramp-20x-vdr-exposure)." },
 ]
 
 # Pure Python, no cryptography and no native dependencies.
 [fips]
 status = "compatible"
 
-# One evaluation per finding, and one row per cell of FedRAMP's timeframe tables
-# (specs/spec-fedramp-20x-vdr-v0.md, req-fedramp-20x-vdr-evaluation and -timeframe).
+# One exposure per reach row, one evaluation per exposure per scheme, and one row per cell of FedRAMP's
+# timeframe tables (specs/spec-fedramp-20x-vdr-v0.md, req-fedramp-20x-vdr-exposure, -evaluation and -timeframe).
 [models]
+fedramp_20x_vdr__vdr_exposure = "tap_plugin.fedramp_20x_vdr.models.vdr_exposure.VdrExposure"
 fedramp_20x_vdr__vdr_evaluation = "tap_plugin.fedramp_20x_vdr.models.vdr_evaluation.VdrEvaluation"
 fedramp_20x_vdr__vdr_timeframe = "tap_plugin.fedramp_20x_vdr.models.vdr_timeframe.VdrTimeframe"
 
 [edges]
-EVALUATES_COMPLIANCE_FINDING__fedramp_20x_vdr = "edges/EVALUATES_COMPLIANCE_FINDING__fedramp_20x_vdr.edge.json"
+EVALUATES_EXPOSURE__fedramp_20x_vdr = "edges/EVALUATES_EXPOSURE__fedramp_20x_vdr.edge.json"
 CITES_FACTOR_EVIDENCE__fedramp_20x_vdr = "edges/CITES_FACTOR_EVIDENCE__fedramp_20x_vdr.edge.json"
+CITES_METHOD_INPUT__fedramp_20x_vdr = "edges/CITES_METHOD_INPUT__fedramp_20x_vdr.edge.json"
+EXPOSES_COMPLIANCE_FINDING__fedramp_20x_vdr = "edges/EXPOSES_COMPLIANCE_FINDING__fedramp_20x_vdr.edge.json"
+AFFECTS_COMPONENT__fedramp_20x_vdr = "edges/AFFECTS_COMPONENT__fedramp_20x_vdr.edge.json"
+RUNS_IN_CONTAINER__fedramp_20x_vdr = "edges/RUNS_IN_CONTAINER__fedramp_20x_vdr.edge.json"
+OWNED_BY_PROGRAM__fedramp_20x_vdr = "edges/OWNED_BY_PROGRAM__fedramp_20x_vdr.edge.json"
 
 [grift]
 dimension = "grift/dimension.grift.json"
@@ -36,8 +42,9 @@ vdr-reach = "tap_plugin.fedramp_20x_vdr.searches.reach.vdr_reach"
 vdr-deadlines = "tap_plugin.fedramp_20x_vdr.searches.clocks.vdr_deadlines"
 vdr-incidents = "tap_plugin.fedramp_20x_vdr.searches.clocks.vdr_incidents"
 vdr-summary = "tap_plugin.fedramp_20x_vdr.searches.clocks.vdr_summary"
+vdr-method-inputs-check = "tap_plugin.fedramp_20x_vdr.methods.vdr_method_inputs_check"
 
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in — depends_on closure + self, offline, credential-free. The consumer flips self to editable."
-sha256 = "637c9fd8f087acd6ed98f43546621781d05df5c8812488bbf40f795f84d61865"
+sha256 = "bf580d7adff47b26d6251b8356eb4110ebc93b1d6996f490c9060eeb1f306839"

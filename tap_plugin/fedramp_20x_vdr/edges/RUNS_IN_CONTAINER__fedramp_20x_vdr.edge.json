@@ -1,0 +1,14 @@
+{
+  "slug": "RUNS_IN_CONTAINER__fedramp_20x_vdr",
+  "name": "Runs In Container",
+  "description": "A VDR exposure runs in this container: the node that runs the image whose host installs the vulnerable package. Open target, because a container is whatever node runs an image (RUNS_IMAGE), of any type. Carried for a program owner too; a container owner gets this edge and no second one.",
+  "sources": [
+    "fedramp_20x_vdr__vdr_exposure"
+  ],
+  "identity": {
+    "discriminators": []
+  },
+  "default_dimensions": {
+    "fedramp.rule": "vdr"
+  }
+}

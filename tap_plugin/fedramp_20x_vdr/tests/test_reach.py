@@ -48,8 +48,15 @@ class World:
     def package(self, name: str, ecosystem: str = "pypi") -> Entity:
         return _node(C + "package", {"ecosystem": ecosystem, "name": name, "version": "1.0"})
 
-    def program(self, name: str) -> Entity:
-        return _node(C + "program", {"program_name": name})
+    def program(self, name: str, runs_on: str | None = None, entry: str = "") -> Entity:
+        """A program. ``runs_on`` is the reference of the node that runs it (computing_core's program key); by default
+        a stand-in host reference unique to this program, since reach follows RUNS_PROGRAM edges, not ``runs_on``."""
+        self.n += 1
+        if runs_on is None:
+            from tap_plugin.computing_core.references import runner_ref
+
+            runs_on = runner_ref(C + "host", {"dimension:tap.computing.host_type": "assert", "stable_id": f"runner-{self.n}"})
+        return _node(C + "program", {"program_name": name, "runs_on": runs_on, "path": f"/usr/bin/{name}", "entry": entry})
 
     def image_host(self, name: str) -> Entity:
         return _node(
@@ -336,8 +343,10 @@ class TestScope:
     def test_the_manifest_depends_on_computing_core(self) -> None:
         from pathlib import Path
 
-        manifest = (Path(reach.__file__).parents[1] / "tap-plugin.toml").read_text()
-        assert 'slug = "computing_core"' in manifest and "v0.10.2" in manifest
+        package = Path(reach.__file__).parents[1]
+        manifest = (package / "tap-plugin.toml").read_text()
+        assert 'slug = "computing_core"' in manifest and "v0.10.2" in manifest and "v0.13.0" in manifest
+        assert '"computing-core-tap>=0.13.0' in (package.parents[1] / "pyproject.toml").read_text()
 
     @pytest.mark.spec("req-fedramp-20x-vdr-reach-12")
     @pytest.mark.parametrize(

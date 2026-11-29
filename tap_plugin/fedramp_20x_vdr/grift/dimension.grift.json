@@ -47,7 +47,7 @@
           },
           "node": {
             "name": "vdr.scheme",
-            "description": "The algorithm or method that made a VDR evaluation: max for the VDR-max collector, another name for another method. Stamped on every vdr_evaluation and its EVALUATES_COMPLIANCE_FINDING edge as a copy of the node's scheme column, for display and filtering."
+            "description": "The algorithm or method that made a VDR evaluation: max for the VDR-max collector, another name for another method. Stamped on every vdr_evaluation and its EVALUATES_EXPOSURE edge as a copy of the node's scheme column, for display and filtering."
           }
         }
       ],

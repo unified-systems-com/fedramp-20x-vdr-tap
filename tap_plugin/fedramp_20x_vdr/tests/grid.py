@@ -1,0 +1,89 @@
+"""Small builders the suite shares: findings, exposures and evaluations written through the service layer.
+
+Every node is written inside the calling test's transaction, where it rolls back and never reaches a real grid.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from tap_grid.models import Entity
+from tap_grid.services import create_edge, create_node
+
+FINDING = "compliance_core__compliance_finding"
+EVIDENCE = "compliance_core__compliance_evidence"
+EXPOSURE = "fedramp_20x_vdr__vdr_exposure"
+EVALUATION = "fedramp_20x_vdr__vdr_evaluation"
+EXPOSES = "EXPOSES_COMPLIANCE_FINDING__fedramp_20x_vdr"
+EVALUATES = "EVALUATES_EXPOSURE__fedramp_20x_vdr"
+CITES_FACTOR = "CITES_FACTOR_EVIDENCE__fedramp_20x_vdr"
+CITES_INPUT = "CITES_METHOD_INPUT__fedramp_20x_vdr"
+CITES_FINDING = "CITES_COMPLIANCE_EVIDENCE__compliance_core"
+KEY_FIELDS = ("finding_source", "finding_source_key", "component_ref", "owner_kind", "owner_ref", "container_ref")
+
+
+def node(type_slug: str, payload: dict[str, Any], dimensions: dict[str, str] | None = None) -> Entity:
+    made = create_node(type_slug, payload, dimensions=dimensions)
+    assert made.success, made.errors
+    return Entity.objects.get(pk=made.entity_id)
+
+
+def finding(key: str, *, source: str = "t", **fields: Any) -> Entity:
+    return node(FINDING, {"source": source, "source_key": key, "name": key, "status": "open", **fields})
+
+
+def exposure_fields(found: Entity, **key: str) -> dict[str, str]:
+    """An exposure key for a finding: no component, owner `none`, no container, unless given."""
+    from tap_plugin.compliance_core.models import ComplianceFinding
+
+    row = ComplianceFinding.objects.get(entity=found)
+    fields = {
+        "finding_source": row.source,
+        "finding_source_key": row.source_key,
+        "component_ref": "",
+        "owner_kind": "none",
+        "owner_ref": "",
+        "container_ref": "",
+    }
+    fields.update(key)
+    return fields
+
+
+OPENED_AT = "2026-10-01T00:00:00+00:00"
+
+
+def exposure(found: Entity, *, status: str = "open", opened_at: str = OPENED_AT, **key: str) -> Entity:
+    """An exposure of the finding, with its EXPOSES_COMPLIANCE_FINDING edge."""
+    made = node(EXPOSURE, {**exposure_fields(found, **key), "status": status, "opened_at": opened_at})
+    create_edge(made, found, EXPOSES)
+    return made
+
+
+def evaluation(of: Entity, scheme: str = "max", *, edge: bool = True, **fields: Any) -> Entity:
+    """An evaluation of the exposure under the scheme, keyed by the exposure's key, with its EVALUATES_EXPOSURE edge."""
+    from tap_plugin.fedramp_20x_vdr.models import VdrExposure
+
+    row = VdrExposure.objects.get(entity=of)
+    made = node(EVALUATION, {**{f: getattr(row, f) for f in KEY_FIELDS}, "scheme": scheme, **fields})
+    if edge:
+        create_edge(made, of, EVALUATES)
+    return made
+
+
+def evidence(key: str) -> Entity:
+    return node(EVIDENCE, {"source": "t", "source_key": key, "name": key, "kind": "screenshot"})
+
+
+def back_with_evidence(evaluated: Entity, found: Entity, factor: str, key: str | None = None) -> Entity:
+    """A person's backing: the evaluation cites evidence for the factor, and the finding cites the same evidence."""
+    proof = evidence(key or f"{evaluated.pk}-{factor}")
+    create_edge(evaluated, proof, CITES_FACTOR, {"factor": factor, "basis": "code_not_reachable"})
+    create_edge(found, proof, CITES_FINDING, {"support_kind": "informational"})
+    return proof
+
+
+def back_with_input(evaluated: Entity, factor: str, target: Entity | None = None) -> Entity:
+    """A method's backing: a CITES_METHOD_INPUT edge for the factor, to the given node or a fresh evidence node."""
+    target = target or evidence(f"input-{evaluated.pk}-{factor}")
+    create_edge(evaluated, target, CITES_INPUT, {"factor": factor})
+    return target

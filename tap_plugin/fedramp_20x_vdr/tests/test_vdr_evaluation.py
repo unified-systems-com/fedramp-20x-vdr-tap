@@ -1,9 +1,9 @@
-"""The VDR evaluation and its two edges (`req-fedramp-20x-vdr-evaluation`, `-evidence`).
+"""The VDR evaluation and its edges (`req-fedramp-20x-vdr-evaluation`, `-evidence`, `-method-2`).
 
-Creation through the service layer, required fields, the null convention (null = unobserved), that
-`pain` cannot be set in v0, the declared natural key proved through `grift_import`, and the two edge
-types: endpoint rules, required properties, the closed factor and basis lists, and the `factor`
-discriminator that lets one evidence node support both factors of one evaluation.
+Creation through the service layer, required fields, the null convention (null = unobserved), the
+values `pain` accepts, the declared natural key proved through `grift_import`, and the edge types:
+endpoint rules, required properties, the closed factor and basis lists, and the `factor`
+discriminator that lets one evidence node (or one method input) back two factors of one evaluation.
 
 The checks that need the evaluation's edges to read back (a factor with no evidence, a key that
 disagrees with its finding) are Searches, shipped with the deadline work; they are not tested here.
@@ -29,8 +29,10 @@ from tap_grid.services import create_edge, create_node
 EVALUATION = "fedramp_20x_vdr__vdr_evaluation"
 FINDING = "compliance_core__compliance_finding"
 EVIDENCE = "compliance_core__compliance_evidence"
-EVALUATES = "EVALUATES_COMPLIANCE_FINDING__fedramp_20x_vdr"
+EXPOSURE = "fedramp_20x_vdr__vdr_exposure"
+EVALUATES = "EVALUATES_EXPOSURE__fedramp_20x_vdr"
 CITES = "CITES_FACTOR_EVIDENCE__fedramp_20x_vdr"
+CITES_INPUT = "CITES_METHOD_INPUT__fedramp_20x_vdr"
 
 FINDING_PAYLOAD = {
     "source": "github_core",
@@ -43,11 +45,16 @@ EVIDENCE_PAYLOAD = {
     "name": "WAF rule blocks the payload",
     "kind": "screenshot",
 }
-EVALUATION_PAYLOAD = {
+EXPOSURE_KEY = {
     "finding_source": FINDING_PAYLOAD["source"],
     "finding_source_key": FINDING_PAYLOAD["source_key"],
-    "scheme": "max",
+    "component_ref": "",
+    "owner_kind": "none",
+    "owner_ref": "",
+    "container_ref": "",
 }
+EXPOSURE_PAYLOAD = {**EXPOSURE_KEY, "status": "open", "opened_at": "2026-11-29T00:00:00+00:00"}
+EVALUATION_PAYLOAD = {**EXPOSURE_KEY, "scheme": "max"}
 
 
 def _create(type_slug: str, payload: dict[str, Any]) -> Any:
@@ -105,11 +112,16 @@ class TestNodes:
         assert node.entity.name == f"VDR {FINDING_PAYLOAD['source_key']}"
         assert dimension_view(node.entity).get("fedramp.rule") == "vdr"
 
-    @pytest.mark.parametrize("missing", ["finding_source", "finding_source_key", "scheme"])
-    def test_the_finding_identity_is_required(self, missing: str) -> None:
+    @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-1")
+    @pytest.mark.parametrize(
+        "missing",
+        ["finding_source", "finding_source_key", "component_ref", "owner_kind", "owner_ref", "container_ref", "scheme"],
+    )
+    def test_the_exposure_identity_is_required(self, missing: str) -> None:
         payload = {k: v for k, v in EVALUATION_PAYLOAD.items() if k != missing}
         assert not create_node(EVALUATION, payload).success
 
+    @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-2")
     def test_an_unwritten_field_is_unobserved(self) -> None:
         """req-fedramp-20x-vdr-evaluation-2: null is "no one has looked", never false, N5 or ""."""
         node = _create(EVALUATION, EVALUATION_PAYLOAD)
@@ -131,30 +143,36 @@ class TestNodes:
         assert node.likely_exploitable is False and node.internet_reachable is True
         assert node.evaluated_at.isoformat() == "2026-10-19T09:00:00+00:00"
 
+    @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-3")
     @pytest.mark.parametrize(
         "bad",
         [
-            {"pain": "N5"},
-            {"pain": "N3"},
             {"pain": "N6"},
+            {"pain": "n5"},
+            {"pain": ""},
+            {"pain": 5},
             {"likely_exploitable": "no"},
             {"internet_reachable": 1},
             {"evaluated_at": "yesterday"},
             {"evaluator": 7},
         ],
     )
-    def test_values_are_checked_and_pain_cannot_be_set(self, bad: dict[str, Any]) -> None:
-        """req-fedramp-20x-vdr-evaluation-3 and -6: in v0 no non-null pain is accepted at all."""
+    def test_values_are_checked(self, bad: dict[str, Any]) -> None:
+        """req-fedramp-20x-vdr-evaluation-3: pain outside N0 to N5, a non-boolean factor, a bad date-time is refused."""
         assert not create_node(EVALUATION, {**EVALUATION_PAYLOAD, **bad}).success
 
-    def test_pain_null_is_accepted(self) -> None:
-        assert create_node(EVALUATION, {**EVALUATION_PAYLOAD, "pain": None}).success
+    @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-6")
+    @pytest.mark.parametrize("pain", [None, "N0", "N1", "N2", "N3", "N4", "N5"])
+    def test_pain_is_accepted(self, pain: str | None) -> None:
+        made = create_node(EVALUATION, {**EVALUATION_PAYLOAD, "pain": pain})
+        assert made.success, made.errors
+        assert get_model_class(EVALUATION).objects.get(entity_id=made.entity_id).pain == pain
 
 
 @pytest.mark.django_db
 class TestIdentity:
-    def test_two_writes_for_one_finding_are_one_node(self) -> None:
-        """req-fedramp-20x-vdr-evaluation-1."""
+    @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-1")
+    def test_two_writes_for_one_exposure_are_one_node(self) -> None:
         name = f"VDR {FINDING_PAYLOAD['source_key']}"
         ids = []
         for fields in (EVALUATION_PAYLOAD, {**EVALUATION_PAYLOAD, "likely_exploitable": False}):
@@ -165,11 +183,20 @@ class TestIdentity:
         assert get_model_class(EVALUATION).objects.live().count() == 1
         assert get_model_class(EVALUATION).objects.live().get().likely_exploitable is False
 
+    @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-1")
     def test_two_findings_are_two_evaluations(self) -> None:
         for key in ("k1", "k2"):
             fields = {**EVALUATION_PAYLOAD, "finding_source_key": key}
             assert grift_import(_doc([_ref_node("n", EVALUATION, fields, name=f"VDR {key}")])).success
         assert get_model_class(EVALUATION).objects.live().count() == 2
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-1")
+    def test_one_finding_in_two_containers_is_two_evaluations_per_scheme(self) -> None:
+        for container in ("c1", "c2"):
+            fields = {**EVALUATION_PAYLOAD, "owner_kind": "container", "owner_ref": container, "container_ref": container}
+            for scheme in ("max", "algo"):
+                assert grift_import(_doc([_ref_node("n", EVALUATION, {**fields, "scheme": scheme}, name="VDR x")])).success
+        assert get_model_class(EVALUATION).objects.live().count() == 4
 
     def test_an_identity_only_write_on_an_existing_row(self) -> None:
         """What an identity-only GRIFT node does to an evaluation a person already filled in.
@@ -206,6 +233,7 @@ class TestEdges:
     def _nodes(self) -> dict[str, Any]:
         return {
             "evaluation": _create(EVALUATION, EVALUATION_PAYLOAD),
+            "exposure": _create(EXPOSURE, EXPOSURE_PAYLOAD),
             "finding": _create(FINDING, FINDING_PAYLOAD),
             "evidence": _create(EVIDENCE, EVIDENCE_PAYLOAD),
             "other": _create(
@@ -213,10 +241,51 @@ class TestEdges:
             ),
         }
 
-    def test_an_evaluation_evaluates_a_finding_and_takes_the_dimension(self) -> None:
+    @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-1")
+    def test_an_evaluation_evaluates_an_exposure_and_takes_the_dimension(self) -> None:
         n = self._nodes()
-        edge = create_edge(n["evaluation"].entity, n["finding"].entity, EVALUATES)
+        edge = create_edge(n["evaluation"].entity, n["exposure"].entity, EVALUATES)
         assert dimension_view(edge.entity).get("fedramp.rule") == "vdr"
+
+    def test_an_evaluation_no_longer_evaluates_a_finding_directly(self) -> None:
+        """EVALUATES_COMPLIANCE_FINDING is removed: the finding is reached through the exposure."""
+        import tomllib
+        from pathlib import Path
+
+        package = Path(__file__).resolve().parents[1]
+        manifest = tomllib.loads((package / "tap-plugin.toml").read_text())
+        assert "EVALUATES_COMPLIANCE_FINDING__fedramp_20x_vdr" not in manifest["edges"]
+        assert not (package / "edges" / "EVALUATES_COMPLIANCE_FINDING__fedramp_20x_vdr.edge.json").exists()
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-2")
+    def test_a_method_input_is_cited_for_one_factor_to_any_node(self) -> None:
+        n = self._nodes()
+        for target in ("evidence", "other", "finding"):
+            edge = create_edge(n["evaluation"].entity, n[target].entity, CITES_INPUT, properties={"factor": "pain"})
+            assert edge.properties == {"factor": "pain"}
+            assert dimension_view(edge.entity).get("fedramp.rule") == "vdr"
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-2")
+    @pytest.mark.parametrize("bad", [{}, {"factor": "severity"}, {"factor": "pain", "basis": "code_not_present"}])
+    def test_a_method_input_without_a_valid_factor_is_refused(self, bad: dict[str, Any]) -> None:
+        n = self._nodes()
+        with pytest.raises(Exception, match=r"(?i)propert|schema|valid|required"):
+            create_edge(n["evaluation"].entity, n["evidence"].entity, CITES_INPUT, properties=bad)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-2")
+    def test_one_input_cited_for_two_factors_is_two_edges(self) -> None:
+        nodes = [
+            _ref_node("e", EVALUATION, EVALUATION_PAYLOAD, name=f"VDR {FINDING_PAYLOAD['source_key']}"),
+            _ref_node("v", EVIDENCE, EVIDENCE_PAYLOAD),
+        ]
+        edges = [
+            _ref_edge("c1", "e", "v", CITES_INPUT, factor="pain"),
+            _ref_edge("c2", "e", "v", CITES_INPUT, factor="likely_exploitable"),
+        ]
+        for _ in range(2):
+            result = grift_import(_doc(nodes, edges))
+            assert result.success, result.errors
+        assert Edge.objects.filter(edge_type=CITES_INPUT).count() == 2
 
     # The grid permits an edge when EITHER endpoint's declaration or the edge type's sources and
     # targets allow it, and an endpoint that declares nothing (compliance_core's finding, evidence
@@ -251,7 +320,7 @@ class TestEdges:
             },
         )
         with pytest.raises(InvalidEdgeError):
-            create_edge(row.entity, n["finding"].entity, EVALUATES)
+            create_edge(row.entity, n["exposure"].entity, EVALUATES)
         with pytest.raises(InvalidEdgeError):
             create_edge(n["evaluation"].entity, row.entity, EVALUATES)
 
@@ -312,7 +381,7 @@ class TestEdges:
     def test_a_resent_evaluates_edge_is_the_same_edge(self) -> None:
         nodes = [
             _ref_node("e", EVALUATION, EVALUATION_PAYLOAD, name=f"VDR {FINDING_PAYLOAD['source_key']}"),
-            _ref_node("f", FINDING, FINDING_PAYLOAD),
+            _ref_node("f", EXPOSURE, EXPOSURE_PAYLOAD, name="x"),
         ]
         edges = [_ref_edge("x", "e", "f", EVALUATES)]
         for _ in range(2):
