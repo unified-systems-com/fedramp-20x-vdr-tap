@@ -199,9 +199,17 @@ class TestMethodBacking:
         assert _all(x, "algo")["pain"] == "N3"
 
     @pytest.mark.spec("req-fedramp-20x-vdr-effective-6")
-    def test_person_evidence_is_not_bound_by_opened_at(self) -> None:
+    @pytest.mark.spec("req-fedramp-20x-vdr-pain-9")
+    def test_person_evidence_on_an_evaluation_made_before_the_exposure_reopened_backs_nothing(self) -> None:
         f = finding("a")
-        x = exposure(f, opened_at="2026-11-29T10:00:00+00:00")
+        x = exposure(f, opened_at="2026-11-29T10:00:00+00:00")  # reopened after the person's evaluation of 2026-10-20
+        back_with_evidence(evaluation(x, likely_exploitable=False, **WHO), f, "likely_exploitable")
+        assert _all(x)["likely_exploitable"] is None
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-effective-6")
+    def test_person_evidence_made_at_or_after_opened_at_backs(self) -> None:
+        f = finding("a")
+        x = exposure(f, opened_at=WHO["evaluated_at"])
         back_with_evidence(evaluation(x, likely_exploitable=False, **WHO), f, "likely_exploitable")
         assert _all(x)["likely_exploitable"] is False
 

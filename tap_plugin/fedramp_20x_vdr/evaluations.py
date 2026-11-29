@@ -6,15 +6,15 @@ under one scheme, `likely_exploitable` and `internet_reachable` as `True`, `Fals
 to `N5`) or `None`, where `None` means nothing backs a value. The effective value is that value with `None` read as the
 worst case (`True` for the two flags, `N5` for `pain`), so the two never disagree.
 
-A set factor is backed in one of two ways:
+A set factor is backed in one of two ways, and either way only by an evaluation whose `evaluated_at` is at or after the
+exposure's `opened_at`: a judgement made before the exposure was last reopened is about an earlier exposure.
 
 - **By a person** (`likely_exploitable` and `internet_reachable` only; never `pain`, which has no basis list yet):
   `evaluator` and `evaluated_at` are set, a `CITES_FACTOR_EVIDENCE` edge for that factor runs from the evaluation, and
   the exposure's finding also cites that evidence through `CITES_COMPLIANCE_EVIDENCE` (`-effective-6`), on a scheme that is
   unregistered or registered with `accepts_evidence=True` (a method's own scheme registered `False` ignores it).
 - **By a method** (any of the three): the evaluation's `scheme` is registered (`methods.register_method`), its
-  `evaluator` equals the registered evaluator, `evaluated_at` is set and not before the exposure's `opened_at` (a judgement
-  made before the exposure last reopened is about an earlier exposure), and a `CITES_METHOD_INPUT` edge for that factor
+  `evaluator` equals the registered evaluator, `evaluated_at` is set, and a `CITES_METHOD_INPUT` edge for that factor
   runs from the evaluation (`-method-3`).
 
 If two evaluations of one scheme ever point at one exposure and disagree, the worst case wins: `True` over `False`, and
@@ -117,9 +117,11 @@ def backed_factors(
         exposure = evaluated[evaluation_id]
         if row.evaluated_at is None:
             continue  # neither a person nor a method backs a value with no time
-        by_person = bool(row.evaluator) and evidence_accepted(row.scheme)
         opened = opened_at.get(exposure)
-        by_method = method_backs(row.scheme, row.evaluator) and opened is not None and row.evaluated_at >= opened
+        if opened is None or row.evaluated_at < opened:
+            continue  # made before the exposure was opened or last reopened: backs nothing, for a person or a method
+        by_person = bool(row.evaluator) and evidence_accepted(row.scheme)
+        by_method = method_backs(row.scheme, row.evaluator)
         cited: set[str] = set()
         for finding in finding_of.get(exposure, ()):
             cited |= cited_by_finding[finding]
