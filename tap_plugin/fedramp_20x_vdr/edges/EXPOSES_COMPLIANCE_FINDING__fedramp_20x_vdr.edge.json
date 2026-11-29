@@ -1,0 +1,17 @@
+{
+  "slug": "EXPOSES_COMPLIANCE_FINDING__fedramp_20x_vdr",
+  "name": "Exposes Compliance Finding",
+  "description": "A VDR exposure is of one compliance finding: the vulnerability finding that runs, on one component, in one container under one owner. The exposure's key repeats the finding's source and source_key. The finding type belongs to compliance_core, which this plugin depends on.",
+  "sources": [
+    "fedramp_20x_vdr__vdr_exposure"
+  ],
+  "targets": [
+    "compliance_core__compliance_finding"
+  ],
+  "identity": {
+    "discriminators": []
+  },
+  "default_dimensions": {
+    "fedramp.rule": "vdr"
+  }
+}

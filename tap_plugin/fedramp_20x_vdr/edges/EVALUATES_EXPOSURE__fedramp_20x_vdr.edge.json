@@ -1,0 +1,17 @@
+{
+  "slug": "EVALUATES_EXPOSURE__fedramp_20x_vdr",
+  "name": "Evaluates Exposure",
+  "description": "A VDR evaluation judges one exposure (a finding on one component in one container under one owner): its likelihood of exploitation, its internet reachability and its potential agency impact under FedRAMP's Vulnerability Detection and Response rules. One evaluation per exposure per scheme; the evaluation's identity repeats the exposure's key plus the scheme. The finding is reached through the exposure (EXPOSES_COMPLIANCE_FINDING). Replaces EVALUATES_COMPLIANCE_FINDING.",
+  "sources": [
+    "fedramp_20x_vdr__vdr_evaluation"
+  ],
+  "targets": [
+    "fedramp_20x_vdr__vdr_exposure"
+  ],
+  "identity": {
+    "discriminators": []
+  },
+  "default_dimensions": {
+    "fedramp.rule": "vdr"
+  }
+}

@@ -1,4 +1,4 @@
-"""The deadline and incident Searches (`req-fedramp-20x-vdr-deadlines`, `-incidents`, `-effective-4/6/8`)."""
+"""The deadline and incident Searches (`req-fedramp-20x-vdr-deadlines`, `-incidents`, `-effective-4/6/8`, `-method-5`)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import tap_plugin.compliance_core.models as compliance  # noqa: F401 - trigger m
 import tap_plugin.fedramp_20x_vdr.models as vdr  # noqa: F401 - trigger model registration
 from tap_plugin.fedramp_20x_vdr import deadlines
 from tap_plugin.fedramp_20x_vdr.searches import clocks
+from tap_plugin.fedramp_20x_vdr.tests.grid import back_with_evidence, back_with_input, evaluation, exposure
 
 from tap_grid.grift import grift_import
 from tap_grid.models import Entity, Search
@@ -43,22 +44,23 @@ def make(
     key: str,
     *,
     ago: timedelta | None = timedelta(hours=1),
-    status: str = "open",
+    exposure_status: str = "open",
     scheme: str = "max",
     backed: tuple[str, ...] = (),
+    inputs: tuple[str, ...] = (),
     **fields: Any,
 ) -> Entity:
-    """A finding detected `ago` before NOW and its evaluation; `backed` names the factors given evidence."""
-    payload: dict[str, Any] = {"source": "t", "source_key": key, "name": key, "status": status}
+    """A finding detected `ago` before NOW, one exposure of it and that exposure's evaluation. `backed` names the
+    factors given a person's evidence, `inputs` those given a method's CITES_METHOD_INPUT edge."""
+    payload: dict[str, Any] = {"source": "t", "source_key": key, "name": key, "status": "open"}
     if ago is not None:
         payload["first_detected_at"] = (NOW - ago).isoformat()
     finding = _node(FINDING, payload)
-    evaluation = _node(EVALUATION, {"finding_source": "t", "finding_source_key": key, "scheme": scheme, **fields})
-    create_edge(evaluation, finding, "EVALUATES_COMPLIANCE_FINDING__fedramp_20x_vdr")
+    evaluated = evaluation(exposure(finding, status=exposure_status), scheme, **fields)
     for factor in backed:
-        evidence = _node(EVIDENCE, {"source": "t", "source_key": f"{key}-{factor}", "name": factor, "kind": "screenshot"})
-        create_edge(evaluation, evidence, "CITES_FACTOR_EVIDENCE__fedramp_20x_vdr", {"factor": factor, "basis": "code_not_reachable"})
-        create_edge(finding, evidence, "CITES_COMPLIANCE_EVIDENCE__compliance_core", {"support_kind": "informational"})
+        back_with_evidence(evaluated, finding, factor)
+    for factor in inputs:
+        back_with_input(evaluated, factor)
     return finding
 
 
@@ -137,10 +139,10 @@ class TestDeadlines:
         assert row["first_detected_at"] == (NOW - timedelta(hours=13)).isoformat()  # not evaluated_at
 
     @pytest.mark.spec("req-fedramp-20x-vdr-effective-8")
-    def test_only_the_requested_scheme_and_only_open_findings_are_read(self) -> None:
+    def test_only_the_requested_scheme_and_only_open_exposures_are_read(self) -> None:
         make("a")
         make("other", scheme="algo2")
-        make("closed", status="resolved")
+        make("closed", exposure_status="closed")
         assert keys(due("remediation_due")) == ["a"]
         assert keys(due("remediation_due", scheme="algo2")) == ["other"]
 
@@ -236,12 +238,96 @@ class TestIncidents:
             clocks.vdr_incidents(None, bad, db_alias="default")  # type: ignore[arg-type]
 
     @pytest.mark.spec("req-fedramp-20x-vdr-effective-8")
-    def test_only_the_requested_scheme_and_open_findings_are_read(self) -> None:
+    def test_only_the_requested_scheme_and_open_exposures_are_read(self) -> None:
         make("a")
         make("other", scheme="algo2")
-        make("closed", status="resolved")
+        make("closed", exposure_status="closed")
         assert keys(incidents("internet_reachable")) == ["a"]
         assert keys(incidents("internet_reachable", scheme="algo2")) == ["other"]
+
+
+METHOD = {"evaluator": "algo", "evaluated_at": "2026-10-20T09:00:00+00:00"}
+
+
+@pytest.fixture
+def algo(method_registry: Any) -> Any:
+    method_registry.register_method(scheme="algo", evaluator="algo", collector=("tests", "algo"))
+    return method_registry
+
+
+class TestMethodResults:
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-5")
+    @pytest.mark.spec("req-fedramp-20x-vdr-incidents-2")
+    @pytest.mark.parametrize(("pain", "iri"), [("N2", False), ("N3", False), ("N4", True), ("N5", True)])
+    def test_a_backed_pain_places_the_internet_reachable_incident(self, algo: Any, pain: str, iri: bool) -> None:
+        make("a", scheme="algo", pain=pain, inputs=("pain",), **METHOD)
+        rows = incidents("internet_reachable", scheme="algo")["rows"]
+        assert bool(rows) is iri
+        if rows:
+            assert (rows[0]["pain"], rows[0]["pain_source"]) == (pain, "backed")
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-5")
+    @pytest.mark.parametrize(("pain", "nri"), [("N4", False), ("N5", True)])
+    def test_a_backed_pain_below_n5_leaves_the_non_internet_reachable_incident(self, algo: Any, pain: str, nri: bool) -> None:
+        make("a", scheme="algo", pain=pain, internet_reachable=False, inputs=("pain", "internet_reachable"), **METHOD)
+        assert bool(incidents("non_internet_reachable", scheme="algo")["rows"]) is nri
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-incidents-5")
+    @pytest.mark.spec("req-fedramp-20x-vdr-effective-6")
+    def test_an_unbacked_pain_reads_as_n5(self, algo: Any) -> None:
+        make("a", scheme="algo", pain="N2", **METHOD)  # no input edge
+        (row,) = incidents("internet_reachable", scheme="algo")["rows"]
+        assert (row["pain"], row["pain_source"], row["unsupported"]) == ("N5", "assumed", ["pain"])
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-effective-6")
+    @pytest.mark.spec("req-fedramp-20x-vdr-incidents-6")
+    def test_an_unregistered_scheme_backs_nothing_in_the_incident_search(self, method_registry: Any) -> None:
+        make("a", scheme="algo", pain="N2", internet_reachable=False, inputs=("pain", "internet_reachable"), **METHOD)
+        (row,) = incidents("internet_reachable", scheme="algo")["rows"]
+        assert (row["pain"], row["internet_reachable"]) == ("N5", True)
+        assert sorted(row["unsupported"]) == ["internet_reachable", "pain"]
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-effective-6")
+    @pytest.mark.spec("req-fedramp-20x-vdr-incidents-6")
+    def test_another_evaluator_backs_nothing_in_the_incident_search(self, algo: Any) -> None:
+        make(
+            "a", scheme="algo", pain="N2", likely_exploitable=False, inputs=("pain", "likely_exploitable"),
+            evaluator="not.algo", evaluated_at=METHOD["evaluated_at"],
+        )  # fmt: skip
+        (row,) = incidents("internet_reachable", scheme="algo")["rows"]
+        assert (row["pain"], row["likely_exploitable"]) == ("N5", True)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-incidents-4")
+    def test_a_method_backed_not_likely_exploitable_leaves_both(self, algo: Any) -> None:
+        make("a", scheme="algo", likely_exploitable=False, inputs=("likely_exploitable",), **METHOD)
+        assert incidents("internet_reachable", scheme="algo")["rows"] == []
+        assert incidents("non_internet_reachable", scheme="algo")["rows"] == []
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-deadlines-6")
+    @pytest.mark.spec("req-fedramp-20x-vdr-effective-4")
+    def test_a_fully_backed_evaluation_is_complete_and_still_has_its_worst_case_deadline(self, algo: Any) -> None:
+        make(
+            "a", ago=timedelta(hours=60), scheme="algo", likely_exploitable=False, internet_reachable=False, pain="N2",
+            inputs=("likely_exploitable", "internet_reachable", "pain"), **METHOD,
+        )  # fmt: skip
+        assert keys(due("evaluation_overdue", scheme="algo")) == []
+        (row,) = due("remediation_overdue", scheme="algo")["rows"]
+        assert (row["complete"], row["hours"], row["bound"]) == (True, 12, True)
+
+
+class TestOneRowPerExposure:
+    @pytest.mark.spec("req-fedramp-20x-vdr-deadlines-8")
+    def test_each_exposure_of_a_finding_is_its_own_row_naming_what_it_is_about(self) -> None:
+        f = _node(FINDING, {"source": "t", "source_key": "f", "name": "f", "status": "open", "first_detected_at": (NOW - timedelta(hours=1)).isoformat()})
+        for container in ("c1", "c2"):
+            evaluation(exposure(f, owner_kind="container", owner_ref=container, container_ref=container))
+        for which in (due("remediation_due"), incidents("internet_reachable")):
+            rows = which["rows"]
+            assert len(rows) == 2 and len({r["exposure_id"] for r in rows}) == 2
+            assert {r["container_ref"] for r in rows} == {"c1", "c2"}
+            for r in rows:
+                assert {"finding_id", "component_ref", "component", "owner_kind", "owner_ref", "owner", "container", "exposure"} <= set(r)
+                assert r["finding_id"] == str(f.pk)
 
 
 class TestOneFinding:
@@ -251,6 +337,14 @@ class TestOneFinding:
         make("other", ago=timedelta(hours=3))
         assert keys(due("remediation_due")) == ["keep", "other"]
         assert keys(due("remediation_due", entity_id=str(keep.pk))) == ["keep"]
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-deadlines-7")
+    def test_entity_id_gives_every_exposure_of_that_finding(self) -> None:
+        keep = make("keep", ago=timedelta(hours=3))
+        evaluation(exposure(keep, owner_kind="container", owner_ref="c2", container_ref="c2"))
+        make("other", ago=timedelta(hours=3))
+        assert keys(due("remediation_due", entity_id=str(keep.pk))) == ["keep", "keep"]
+        assert keys(incidents("internet_reachable", entity_id=str(keep.pk))) == ["keep", "keep"]
 
     @pytest.mark.spec("req-fedramp-20x-vdr-deadlines-7")
     def test_entity_id_limits_the_incident_rows_to_one_finding(self) -> None:

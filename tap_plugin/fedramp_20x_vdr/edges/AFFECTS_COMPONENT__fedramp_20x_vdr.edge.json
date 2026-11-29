@@ -1,0 +1,14 @@
+{
+  "slug": "AFFECTS_COMPONENT__fedramp_20x_vdr",
+  "name": "Affects Component",
+  "description": "A VDR exposure is on this component: the carrier of its finding, a package or a library. Open target, because the carrier is whatever node carries the finding (CARRIES_COMPLIANCE_FINDING), and the exposure's component_ref names it by type and natural key. Absent when the finding has no carrier or the carrier cannot be referenced.",
+  "sources": [
+    "fedramp_20x_vdr__vdr_exposure"
+  ],
+  "identity": {
+    "discriminators": []
+  },
+  "default_dimensions": {
+    "fedramp.rule": "vdr"
+  }
+}

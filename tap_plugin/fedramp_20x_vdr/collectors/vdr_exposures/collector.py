@@ -1,0 +1,320 @@
+"""The exposure collector: keeps the `vdr_exposure` nodes equal to the reach, run after run.
+
+A derived collector (``req-fedramp-20x-vdr-exposure-collector``). Its input is the grid: it reads the open,
+vulnerability-linked findings itself, calls ``reach_rows`` for them, turns each row into an exposure key by reading the
+natural keys of the nodes it names (``tap_plugin.fedramp_20x_vdr.exposures``), and compares the result with the exposures
+held. In one GRIFT batch it writes each new exposure as ``open`` with its edges, each held ``open`` exposure the reach no
+longer has as ``closed``, and each held ``closed`` exposure the reach has again as ``open``; a new or reopened exposure
+carries ``opened_at`` the run time, after which a method's evaluation of it counts. It sends nothing for an
+exposure whose status is already right, so a second run with nothing changed emits nothing.
+
+**It closes only on positive evidence** (``-exposure-collector-6``), because a closed exposure is what an emitter reports
+as remediated. An exposure is closed only when
+
+- its finding is not in the open linked set, and a direct read of that one finding confirms it (no live finding under the
+  key, a status other than ``open``, or no ``CONCERNS_COMPLIANCE_VULNERABILITY`` edge); or
+- the reach returned rows for its finding, none of them is this exposure, and a second reach read scoped to that finding
+  (``entity_id``) gives the same exposures.
+
+A finding in the set with no reach row, or a second read that disagrees with the first, means the reads disagree: the run
+records ``INCONSISTENT_READ``, fails and submits nothing. A read that raises fails the run likewise. A finding that the
+set misses but the direct read finds open and linked closes nothing.
+
+It is the only writer of ``vdr_exposure``, so re-sending a node under its key loses nothing. It calls no outside service,
+so it needs no credential and has no network call to bound.
+
+Spec: specs/spec-fedramp-20x-vdr-v0.md (req-fedramp-20x-vdr-exposure-collector, req-fedramp-20x-vdr-exposure).
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from tap_cares import NOT_CONFIGURABLE
+from tap_cares.collectors import CollectorBase
+from tap_grid.grift.upgrade import build_header
+from tap_grid.gryphon import read_scope
+from tap_grid.gryphon.executor import execute_gryphon_raw
+
+from ...exposures import (
+    AFFECTS_EDGE,
+    EXPOSES_EDGE,
+    EXPOSURE_KEY_FIELDS,
+    EXPOSURE_TYPE,
+    OWNED_BY_EDGE,
+    RUNS_IN_EDGE,
+    ExposureRow,
+    Key,
+    exposure_key,
+    exposure_rows,
+)
+from ...models.vdr_exposure import VdrExposure
+from ...searches.reach import CONCERNS_EDGE, reach_rows
+
+BATCH_SOURCE = "plugins.fedramp_20x_vdr.collectors.vdr_exposures"
+DIMENSIONS = {"fedramp.rule": "vdr"}
+
+#: Open findings that concern a vulnerability: the set the reach covers, read apart from it. One row per finding and
+#: vulnerability edge; de-duplicated below.
+OPEN_LINKED_FINDINGS = (
+    "MATCH (f:compliance_core__compliance_finding)"
+    "-[:CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core]->"
+    "(v:compliance_core__compliance_vulnerability) "
+    'WHERE f.data.status = "open" '
+    "RETURN f.entity_id AS id, f.data.source AS source, f.data.source_key AS source_key"
+)
+
+_SITE_RUN_STARTED = "a1e0"
+_SITE_READ_SHAPE = "a1e1"
+_SITE_INCONSISTENT_READ = "a1e2"
+_SITE_DEGRADED = "a1e3"
+_SITE_MERGED = "a1e4"
+_SITE_UNKEYED = "a1e5"
+_SITE_NOTHING_TO_DO = "a1e6"
+_SITE_BATCH_SUBMITTED = "a1e7"
+
+
+class VdrExposuresCollectorError(RuntimeError):
+    """The grid answered in a shape this collector does not understand, or two reads disagreed; the run stops."""
+
+
+class VdrExposuresCollector(CollectorBase):
+    """Keeps one ``vdr_exposure`` per reach row, open while the reach holds it and closed after."""
+
+    # No settings and no secret: its plugin seeds its one configuration (grift/run-configuration.grift.json).
+    RUN_CONFIGURATION = NOT_CONFIGURABLE
+    # One run at a time (req-tap-cares-runconfig-concurrency-1): overlapping runs would race the same grid writes.
+    OVERLAP_WITHIN_CONFIGURATION = False
+    OVERLAP_ACROSS_CONFIGURATIONS = False
+
+    db_alias = "default"
+
+    def run(self) -> None:
+        self.record_info(_SITE_RUN_STARTED, "RUN_STARTED", "Reading open findings that concern a vulnerability, and their reach.")
+        self.declare_no_surfaces()
+
+        linked = self._open_linked_findings()  # finding id -> (source, source_key)
+        rows = reach_rows({}, db_alias=self.db_alias)
+        implied = exposure_rows(rows, db_alias=self.db_alias)
+
+        rows_by_finding: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            rows_by_finding.setdefault(str(row["finding_id"]), []).append(row)
+        missing_rows = sorted(f for f in linked if f not in rows_by_finding)
+        if missing_rows:
+            self._inconsistent(
+                f"{len(missing_rows)} open linked finding(s) have no reach row; every such finding has at least one, "
+                "so the reads disagree and nothing was submitted.",
+                len(missing_rows),
+            )
+
+        # The exposures the reach implies, for the findings in the set only.
+        desired: dict[Key, ExposureRow] = {k: x for k, x in implied.exposures.items() if x.finding_id in linked}
+        keyed_findings = {key: fid for fid, key in linked.items()}
+        reach_keys_of: dict[str, set[Key]] = {}
+        for key, exposure in desired.items():
+            reach_keys_of.setdefault(exposure.finding_id, set()).add(key)
+
+        held = {exposure_key(x): x for x in read_scope.node_relation(read_scope.DEFAULT_SCOPE, VdrExposure, db_alias=self.db_alias)}
+
+        new = sorted(k for k in desired if k not in held)
+        reopen = sorted(k for k, x in held.items() if k in desired and x.status != "open")
+        close: list[Key] = []
+        confirmed: dict[str, set[Key]] = {}
+        direct: dict[tuple[str, str], bool] = {}
+        for key, exposure in sorted(held.items()):
+            if exposure.status != "open" or key in desired:
+                continue
+            finding_key = (key[0], key[1])
+            finding_id = keyed_findings.get(finding_key)
+            if finding_id is None:
+                # Not in the open linked set: close only when a direct read of the finding says it left.
+                if finding_key not in direct:
+                    direct[finding_key] = self._finding_left(finding_key)
+                if direct[finding_key]:
+                    close.append(key)
+                continue
+            # In the set, with reach rows, none of them this exposure: a second read scoped to the finding must agree.
+            if finding_id not in confirmed:
+                again = exposure_rows(reach_rows({"entity_id": finding_id}, db_alias=self.db_alias), db_alias=self.db_alias)
+                confirmed[finding_id] = {k for k, x in again.exposures.items() if x.finding_id == finding_id}
+            if confirmed[finding_id] != reach_keys_of.get(finding_id, set()):
+                self._inconsistent(
+                    "A second reach read scoped to one finding disagrees with the first; nothing was submitted.", 1
+                )
+            close.append(key)
+
+        self._warn(implied)
+        open_count = len(desired)
+        if not new and not reopen and not close:
+            self.summary = f"No changes: {open_count} open exposure(s) for {len(linked)} open linked finding(s)."
+            self.record_info(_SITE_NOTHING_TO_DO, "NOTHING_TO_DO", self.summary)
+            return
+
+        self.submit_grift(self._document(desired, held, new, reopen, close, opened_at=datetime.now(UTC).isoformat()))
+        self.summary = (
+            f"Submitted {len(new)} new exposure(s), closed {len(close)} and reopened {len(reopen)}; "
+            f"{open_count} open exposure(s) for {len(linked)} open linked finding(s)."
+        )
+        self.record_info(
+            _SITE_BATCH_SUBMITTED,
+            "BATCH_SUBMITTED",
+            self.summary,
+            message_data={"new": len(new), "closed": len(close), "reopened": len(reopen), "open": open_count},
+        )
+
+    # --- reads -------------------------------------------------------------------------------------------------------
+
+    def _open_linked_findings(self) -> dict[str, tuple[str, str]]:
+        envelope = execute_gryphon_raw(OPEN_LINKED_FINDINGS, {})
+        rows = envelope.get("rows")
+        if rows is None and envelope.get("nodes") == [] and envelope.get("edges") == []:
+            rows = []  # a query that matches nothing returns the bare empty envelope (observed 2026-10-19)
+        if not isinstance(rows, list):
+            self.record_error(
+                _SITE_READ_SHAPE,
+                "READ_SHAPE",
+                "The Gryphon read did not return a list of rows.",
+                message_data={"keys": sorted(envelope)},
+            )
+            raise VdrExposuresCollectorError("The Gryphon read did not return rows.")
+        out: dict[str, tuple[str, str]] = {}
+        for row in rows:
+            if row.get("id"):
+                out[str(row["id"])] = (str(row.get("source") or ""), str(row.get("source_key") or ""))
+        return out
+
+    def _finding_left(self, finding_key: tuple[str, str]) -> bool:
+        """The direct read: True only when no live finding has the key, or it is not open, or it concerns no vulnerability."""
+        from tap_plugin.compliance_core.models.compliance_finding import ComplianceFinding
+
+        scope = read_scope.DEFAULT_SCOPE
+        found = list(
+            read_scope.node_relation(scope, ComplianceFinding, db_alias=self.db_alias)
+            .filter(source=finding_key[0], source_key=finding_key[1])
+            .values_list("entity_id", "status")
+        )
+        if not found:
+            return True  # tombstoned, or gone
+        for entity_id, status in found:
+            if status != "open":
+                continue
+            if (
+                read_scope.edge_relation(scope, db_alias=self.db_alias)
+                .filter(edge_type=CONCERNS_EDGE, from_entity_id=entity_id)
+                .exists()
+            ):
+                return False  # still open and linked: the set read missed it, so nothing closes
+        return True
+
+    def _inconsistent(self, message: str, count: int) -> None:
+        self.record_error(_SITE_INCONSISTENT_READ, "INCONSISTENT_READ", message, message_data={"count": count})
+        raise VdrExposuresCollectorError("The reads are inconsistent; nothing was submitted.")
+
+    def _warn(self, implied: Any) -> None:
+        if implied.degraded:
+            by_type = ", ".join(f"{n} to {t}" for t, n in sorted(implied.degraded.items()))
+            self.record_warn(
+                _SITE_DEGRADED,
+                "UNREFERENCEABLE_NODES",
+                f"{sum(implied.degraded.values())} reference(s) could not be made, because the type declares no natural "
+                f"key or the node's key has a hole ({by_type}); those rows were kept with the reference empty, an owner "
+                "or container then reading as none (req-fedramp-20x-vdr-exposure-4).",
+                message_data={"by_type": dict(sorted(implied.degraded.items()))},
+            )
+        if implied.merged:
+            by_type = ", ".join(f"{n} because of {t}" for t, n in sorted(implied.merged.items()))
+            self.record_warn(
+                _SITE_MERGED,
+                "DEGRADED_ROWS_MERGED",
+                f"{sum(implied.merged.values())} reach row(s) degraded to the key of another row of the same finding and "
+                f"were kept as one exposure ({by_type}); declaring the type's natural key in the plugin that owns it "
+                "removes the loss.",
+                message_data={"by_type": dict(sorted(implied.merged.items()))},
+            )
+        if implied.unkeyed_findings:
+            self.record_warn(
+                _SITE_UNKEYED,
+                "UNKEYED_FINDINGS",
+                f"{len(implied.unkeyed_findings)} finding(s) have no source or source_key, so no exposure can name them; "
+                "they were skipped, not defaulted.",
+                message_data={"count": len(implied.unkeyed_findings)},
+            )
+
+    # --- the batch ---------------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _node(ref: str, fields: dict[str, str], status: str, name: str, opened_at: str) -> dict[str, Any]:
+        return {
+            "entity": {"ref": ref, "entity_type": EXPOSURE_TYPE, "name": name, "dimensions": dict(DIMENSIONS)},
+            "node": {**fields, "status": status, "name": name, "opened_at": opened_at},
+        }
+
+    @staticmethod
+    def _edge(ref: str, from_ref: str, edge_type: str, to_id: str) -> dict[str, Any]:
+        return {
+            "entity": {"ref": ref, "entity_type": "edge", "name": edge_type, "dimensions": dict(DIMENSIONS)},
+            "edge": {"from_ref": from_ref, "to_entity_id": to_id, "edge_type": edge_type, "properties": {}},
+        }
+
+    def _document(
+        self,
+        desired: dict[Key, ExposureRow],
+        held: dict[Key, Any],
+        new: list[Key],
+        reopen: list[Key],
+        close: list[Key],
+        *,
+        opened_at: str,
+    ) -> dict[str, Any]:
+        """One batch. A new exposure and a reopened one carry ``opened_at`` the run time; a closed one keeps its own."""
+        nodes: list[dict[str, Any]] = []
+        edges: list[dict[str, Any]] = []
+        for index, key in enumerate(new):
+            exposure = desired[key]
+            ref = f"exposure-{index}"
+            nodes.append(self._node(ref, exposure.fields, "open", exposure.name, opened_at))
+            edges.append(self._edge(f"exposes-{index}", ref, EXPOSES_EDGE, exposure.finding_id))
+            if exposure.component_id:
+                edges.append(self._edge(f"affects-{index}", ref, AFFECTS_EDGE, exposure.component_id))
+            if exposure.container_id:
+                edges.append(self._edge(f"runs-in-{index}", ref, RUNS_IN_EDGE, exposure.container_id))
+            if exposure.key[3] == "program" and exposure.owner_id:
+                edges.append(self._edge(f"owned-by-{index}", ref, OWNED_BY_EDGE, exposure.owner_id))
+        # A status change re-sends the node under its key with every field it holds; its edges are kept as they are.
+        for prefix, keys, status in (("reopen", reopen, "open"), ("close", close, "closed")):
+            for index, key in enumerate(keys):
+                row = held[key]
+                fields = dict(zip(EXPOSURE_KEY_FIELDS, key, strict=True))
+                when = opened_at if status == "open" else row.opened_at.isoformat()
+                nodes.append(self._node(f"{prefix}-{index}", fields, status, row.name or row.finding_source_key, when))
+        title = f"FedRAMP 20x VDR exposures ({len(new)} new, {len(close)} closed, {len(reopen)} reopened)"
+        document: dict[str, Any] = {
+            "_reserved": {},
+            "batches": [
+                {
+                    "batch_entity": {
+                        "entity_id": str(uuid.uuid4()),
+                        "entity_type": "batch",
+                        "name": title,
+                        "dimensions": {},
+                    },
+                    "batch_node": {
+                        "source": BATCH_SOURCE,
+                        "name": title,
+                        "description": "The exposures the reach implies: each new one open with its edges, each one the "
+                        "reach no longer has closed, each returned one reopened.",
+                        "description_json": {
+                            "format": "tap.fedramp_20x_vdr.exposures-v0",
+                            "data": {"new": len(new), "closed": len(close), "reopened": len(reopen)},
+                        },
+                    },
+                    "nodes": nodes,
+                    "edges": edges,
+                }
+            ],
+        }
+        document["metadata"] = build_header(document)
+        return document

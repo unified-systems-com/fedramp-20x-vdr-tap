@@ -1,0 +1,37 @@
+{
+  "slug": "CITES_METHOD_INPUT__fedramp_20x_vdr",
+  "name": "Cites Method Input",
+  "description": "A VDR evaluation written by a method relies on this node for one factor (likely_exploitable, internet_reachable or pain): a record the method computed from, a vulnerability fact it used, or the method's own seeded policy or calibration record when the value is its documented default. Open target. A method-set factor counts only when the evaluation's scheme is registered, its evaluator equals the registered evaluator, evaluated_at is set and an edge for that factor exists. That the inputs support the value is attested by the method and is not re-computed here.",
+  "sources": [
+    "fedramp_20x_vdr__vdr_evaluation"
+  ],
+  "property_schema": {
+    "type": "object",
+    "required": [
+      "factor"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "factor": {
+        "type": "string",
+        "enum": [
+          "likely_exploitable",
+          "internet_reachable",
+          "pain"
+        ],
+        "description": "The factor this input backs."
+      }
+    }
+  },
+  "identity": {
+    "discriminators": [
+      {
+        "path": "factor",
+        "description": "The factor the input backs. In the key because one input can back several factors of one evaluation, and those are separate relationships."
+      }
+    ]
+  },
+  "default_dimensions": {
+    "fedramp.rule": "vdr"
+  }
+}
