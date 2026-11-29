@@ -16,6 +16,7 @@ Spec: specs/spec-fedramp-20x-vdr-v0.md (req-fedramp-20x-vdr-coverage-snapshot).
 
 from __future__ import annotations
 
+from tap_cares import NOT_CONFIGURABLE
 from tap_plugin.compliance_core.collectors.search_snapshot import SearchSnapshotCollector
 
 #: The playground's classification-mapping summary Search (``dimension-mapping-summary``).
@@ -27,5 +28,11 @@ RESPONSIBILITY_COVERAGE_SEARCH_ID = "01a15fdf-61ef-710d-b5d3-e3a7ae238a40"
 class CoverageSnapshotCollector(SearchSnapshotCollector):
     """Records each coverage summary as a ``compliance_search_snapshot`` per run."""
 
+    # No settings and no secret: its plugin seeds its one configuration (grift/run-configuration.grift.json).
+    RUN_CONFIGURATION = NOT_CONFIGURABLE
+    # One run at a time (req-tap-cares-runconfig-concurrency-1): overlapping runs would race the same
+    # grid writes. Across configurations is moot with one configuration, and declared all the same.
+    OVERLAP_WITHIN_CONFIGURATION = False
+    OVERLAP_ACROSS_CONFIGURATIONS = False
     SOURCE = "fedramp_20x_vdr"
     SEARCH_ENTITY_IDS = (COVERAGE_SUMMARY_SEARCH_ID, RESPONSIBILITY_COVERAGE_SEARCH_ID)

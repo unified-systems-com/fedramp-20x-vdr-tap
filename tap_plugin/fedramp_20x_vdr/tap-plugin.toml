@@ -1,6 +1,6 @@
 manifest_version = "0"
 plugin_version = "0.1.9" # x-release-please-version
-requires_tap = ">=0.5.0"  # 0004_history_event_time depends on tap_grid 0024 (core v0.5.0: event time on history rows)
+requires_tap = ">=0.6.0"  # the 0.6.0 reset: 0001_baseline depends on tap_grid 0001_baseline (COMPAT_FLOOR)
 slug = "fedramp_20x_vdr"
 name = "TAP FedRAMP 20x VDR"
 description = "Per-finding FedRAMP 20x Vulnerability Detection and Response evaluation (LEV, IRV, PAIN), the remediation timeframe tables as data, and the deadlines they imply."
@@ -27,6 +27,8 @@ CITES_FACTOR_EVIDENCE__fedramp_20x_vdr = "edges/CITES_FACTOR_EVIDENCE__fedramp_2
 [grift]
 dimension = "grift/dimension.grift.json"
 timeframes = "grift/timeframes.grift.json"
+# Each collector's one not-configurable run configuration; the playground's schedules target them.
+run_configuration = "grift/run-configuration.grift.json"
 
 # Module Search runners (req-fedramp-20x-vdr-reach). Registered under the runner's module scope.
 [searches]
@@ -38,4 +40,4 @@ vdr-summary = "tap_plugin.fedramp_20x_vdr.searches.clocks.vdr_summary"
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in — depends_on closure + self, offline, credential-free. The consumer flips self to editable."
-sha256 = "28cb80692b8ee80acc027cb040d896c174cf1d0b46c1fff08fcba6c82e98b89d"
+sha256 = "db6d296b77d2763469531b02a31a85319e55a4097c2246f67a9654c4b30d05bc"

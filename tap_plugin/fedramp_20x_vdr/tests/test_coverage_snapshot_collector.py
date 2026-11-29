@@ -27,6 +27,7 @@ from tap.pytest_harness import isolated_registry
 from tap_cares.models import CollectionJobStatus, Collector
 from tap_cares.registry import collector_registry, reconcile_collector_nodes, register_collector
 from tap_cares.services import run_collection
+from tap_cares.tests.fakes import seed_test_configurations
 from tap_grid.models import Edge, Entity
 from tap_grid.registry import get_model_class
 from tap_grid.services import create_node
@@ -83,6 +84,7 @@ def _register_fixture(key: str = "coverage-snapshot") -> Collector:
         description="fixture",
     )
     reconcile_collector_nodes()
+    seed_test_configurations()  # its one not-configurable run configuration, as the plugin seed ships it
     return Collector.objects.get(collector_registry=f"tap_plugin.fedramp_20x_vdr.tests:{key}")
 
 

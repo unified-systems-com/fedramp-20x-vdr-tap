@@ -7,7 +7,9 @@ name = "fedramp-20x-vdr-tap"
 description = "TAP FedRAMP 20x VDR plugin — per-finding vulnerability evaluation (LEV, IRV, PAIN), the remediation timeframe tables as data, and the deadlines they imply."
 requires-python = ">=3.14"
 dynamic = ["version"]
-dependencies = ["compliance-core-tap"]
+# Floor 0.9.0: compliance_core's TAP 0.6.0 reset release. computing_core is a declared
+# depends_on (tap-plugin.toml) the stack installs; nothing here imports it.
+dependencies = ["compliance-core-tap>=0.9.0,<0.10"]
 
 [project.entry-points."tap.plugins"]
 fedramp_20x_vdr = "tap_plugin.fedramp_20x_vdr.apps:FedrampVdrConfig"
