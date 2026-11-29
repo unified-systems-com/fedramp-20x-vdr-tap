@@ -6,6 +6,31 @@ from django.conf import settings
 from django.db import migrations, models
 
 
+class OldShapeEvaluationsPresent(RuntimeError):
+    """The database holds vdr_evaluation rows written under the finding key; this migration will not run over them."""
+
+
+def refuse_old_shape_evaluations(apps, schema_editor):
+    """Refuse to migrate a database that holds any vdr_evaluation (req-fedramp-20x-vdr-evaluation).
+
+    Every evaluation that exists before this migration is keyed by the finding; the exposure key it adds cannot be
+    filled in for one. Pre-users, the grid is reloaded rather than migrated (ruled 2026-11-13), and the grid's
+    deletion path cannot be used here yet: a migration runs as the bootloader actor, which does not hold grid.delete
+    (George, Q152, 2026-11-29). So the migration stops, changing nothing, and says what to do. An empty table (every
+    fresh install, and the from-zero replay) passes. Runs first, before any schema change.
+    """
+    alias = schema_editor.connection.alias if schema_editor is not None else "default"
+    evaluation = apps.get_model("fedramp_20x_vdr", "VdrEvaluation")
+    count = evaluation.objects.using(alias).count()  # every row, tombstoned ones too: all are old-shape
+    if count:
+        raise OldShapeEvaluationsPresent(
+            f"fedramp_20x_vdr 0002_exposures refuses to run: the database holds {count} vdr_evaluation row(s) keyed by "
+            "the finding, which the new exposure key cannot describe. Reload the grid instead of migrating it "
+            "(pre-users ruling, 2026-11-13): stand the database up fresh and re-import. Cleanup by deletion in this "
+            "migration follows once the bootloader actor holds grid.delete."
+        )
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -15,6 +40,8 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        # First: refuse a database holding old-shape evaluations before any schema change (req-fedramp-20x-vdr-evaluation).
+        migrations.RunPython(refuse_old_shape_evaluations, migrations.RunPython.noop),
         migrations.CreateModel(
             name="HistoricalVdrExposure",
             fields=[

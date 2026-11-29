@@ -164,7 +164,7 @@ Entity type `fedramp_20x_vdr__vdr_evaluation`. Default dimensions `{"fedramp.rul
 
 `NATURAL_KEY = ("finding_source", "finding_source_key", "component_ref", "owner_kind", "owner_ref", "container_ref", "scheme")`. The identity is the exposure's, plus the scheme, so an evaluation is found again on any grid the exposure is. A dimension cannot be part of an identity (`req-grid-entity-natural-key-10`), which is why the scheme is a column and the dimension a copy. Display name is the exposure's prefixed `VDR `.
 
-`EVALUATES_EXPOSURE` runs from a `vdr_evaluation` to a `vdr_exposure`, declares the plain identity `{"discriminators": []}` and carries the default dimension. The finding is reached through the exposure (`EXPOSES_COMPLIANCE_FINDING`). `EVALUATES_COMPLIANCE_FINDING` is removed: pre-users, the grid is reloaded rather than migrated (ruled 2026-11-13).
+`EVALUATES_EXPOSURE` runs from a `vdr_evaluation` to a `vdr_exposure`, declares the plain identity `{"discriminators": []}` and carries the default dimension. The finding is reached through the exposure (`EXPOSES_COMPLIANCE_FINDING`). `EVALUATES_COMPLIANCE_FINDING` is removed: pre-users, the grid is reloaded rather than migrated (ruled 2026-11-13). The schema migration that re-keys the evaluation (`0002_exposures`) therefore refuses to run, changing nothing, on a database that holds any `vdr_evaluation` row, with an error telling the operator to reload the grid; on an empty table it does nothing. Removing old-shape evaluations by deletion in the migration follows once the bootloader actor holds `grid.delete` (George, Q152, 2026-11-29).
 
 #### Acceptance Criteria
 
