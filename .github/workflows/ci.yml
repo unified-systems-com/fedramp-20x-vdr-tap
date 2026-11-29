@@ -28,7 +28,8 @@ jobs:
     # Pinned to unified-systems-com/tap v0.6.0 (9006ac12107c406fbf12a650dd4e8eb6492e86c9), the reset release this plugin's
     # 0001_baseline targets (COMPAT_FLOOR); plugin-ci's harness is the floor and runs `makemigrations --check`
     # over the plugin's models. Renovate does not track this pin: move it on purpose. The release-sbom and
-    # nightly callers stay on v0.4.7 (2338a593): neither reusable workflow is part of the floor.
+    # nightly callers move with it to v0.6.0: at that commit release-sbom runs the compatibility-floor gate
+    # (python -m tap.compat_floor) on the built wheel, which an older caller would skip.
     uses: unified-systems-com/tap/.github/workflows/plugin-ci.yml@9006ac12107c406fbf12a650dd4e8eb6492e86c9
     with:
       plugin_slug: fedramp_20x_vdr

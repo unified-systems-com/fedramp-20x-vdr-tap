@@ -200,7 +200,9 @@ def reach_rows(inputs: dict[str, Any] | None = None, *, db_alias: str = "default
                         owners = [p for p in programs if carrier in closure(p)]
                         if owners:
                             for program in owners:
-                                rows.append(_row(base, "program", program, names, container, [program_ref(program)]))
+                                rows.append(
+                                    _row(base, "program", program, names, container, [program_ref(program)])
+                                )
                         else:
                             rows.append(
                                 _row(base, "container", container, names, container, [program_ref(p) for p in programs])
@@ -282,9 +284,7 @@ def vdr_reach(search: Search, inputs: dict[str, Any], *, db_alias: str, layer: s
     rows = everything[:limit]
     warnings: dict[str, Any] = {}
     if len(everything) > len(rows):
-        warnings["rows_omitted"] = [
-            f"{len(everything) - len(rows)} of {len(everything)} rows were left out; max_results is {limit}"
-        ]
+        warnings["rows_omitted"] = [f"{len(everything) - len(rows)} of {len(everything)} rows were left out; max_results is {limit}"]
     return {
         "nodes": [],
         "edges": [],

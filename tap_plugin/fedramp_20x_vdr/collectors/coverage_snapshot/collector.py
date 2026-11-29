@@ -16,9 +16,8 @@ Spec: specs/spec-fedramp-20x-vdr-v0.md (req-fedramp-20x-vdr-coverage-snapshot).
 
 from __future__ import annotations
 
-from tap_plugin.compliance_core.collectors.search_snapshot import SearchSnapshotCollector
-
 from tap_cares import NOT_CONFIGURABLE
+from tap_plugin.compliance_core.collectors.search_snapshot import SearchSnapshotCollector
 
 #: The playground's classification-mapping summary Search (``dimension-mapping-summary``).
 COVERAGE_SUMMARY_SEARCH_ID = "01a15b2f-df3b-7569-bf22-9ead3f816b84"

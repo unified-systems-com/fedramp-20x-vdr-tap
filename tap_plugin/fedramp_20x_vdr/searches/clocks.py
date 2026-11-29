@@ -51,12 +51,7 @@ DEFAULT_MAX_RESULTS = 1000
 MAX_RESULTS = 5000
 
 _COMMON: dict[str, Any] = {
-    "fedramp_class": {
-        "type": "string",
-        "enum": ["a", "b", "c", "d"],
-        "default": "d",
-        "description": "Assumed system class.",
-    },
+    "fedramp_class": {"type": "string", "enum": ["a", "b", "c", "d"], "default": "d", "description": "Assumed system class."},
     "scheme": {"type": "string", "minLength": 1, "default": "max", "description": "Evaluation scheme to read."},
     "max_results": {"type": "integer", "minimum": 1, "maximum": MAX_RESULTS, "default": DEFAULT_MAX_RESULTS},
 }
@@ -67,11 +62,7 @@ DEADLINES_INPUT_SCHEMA: dict[str, Any] = {
     "properties": {
         "entity_id": _ENTITY,
         "view": {"type": "string", "enum": list(DEADLINE_VIEWS), "default": "remediation_due"},
-        "now": {
-            "type": "string",
-            "format": "date-time",
-            "description": "The instant to compare with; default is the present.",
-        },
+        "now": {"type": "string", "format": "date-time", "description": "The instant to compare with; default is the present."},
         **_COMMON,
     },
 }
@@ -147,9 +138,7 @@ def _open_evaluations(scheme: str, *, db_alias: str, finding_id: str | None = No
         finding = findings.get(finding_id)
         if finding is None:
             continue
-        out.append(
-            {"id": evaluation_id, "row": evaluations[evaluation_id], "finding_id": finding_id, "finding": finding}
-        )
+        out.append({"id": evaluation_id, "row": evaluations[evaluation_id], "finding_id": finding_id, "finding": finding})
     return sorted(out, key=lambda e: (e["row"].finding_source, e["row"].finding_source_key, e["id"]))
 
 
@@ -175,9 +164,7 @@ def _envelope(everything: list[dict[str, Any]], limit: int) -> dict[str, Any]:
     rows = everything[:limit]
     warnings: dict[str, Any] = {}
     if len(everything) > len(rows):
-        warnings["rows_omitted"] = [
-            f"{len(everything) - len(rows)} of {len(everything)} rows were left out; max_results is {limit}"
-        ]
+        warnings["rows_omitted"] = [f"{len(everything) - len(rows)} of {len(everything)} rows were left out; max_results is {limit}"]
     return {
         "nodes": [],
         "edges": [],
@@ -216,11 +203,7 @@ def vdr_deadlines(
         "evaluated": remediation,
     }
     rows: list[dict[str, Any]] = []
-    for e in (
-        _evaluations
-        if _evaluations is not None
-        else _open_evaluations(p["scheme"], db_alias=db_alias, finding_id=p.get("entity_id"))
-    ):
+    for e in (_evaluations if _evaluations is not None else _open_evaluations(p["scheme"], db_alias=db_alias, finding_id=p.get("entity_id"))):
         row = _base(e, p)
         detected = e["finding"].first_detected_at
         if view == "detection_unobserved":
@@ -252,9 +235,7 @@ def vdr_deadlines(
                 "overdue": overdue,
             }
         )
-    rows.sort(
-        key=lambda r: (r["due_at"] is None, r["due_at"] or "")
-    )  # earliest deadline first; a stable sort keeps key order
+    rows.sort(key=lambda r: (r["due_at"] is None, r["due_at"] or ""))  # earliest deadline first; a stable sort keeps key order
     return _envelope(rows, p["max_results"])
 
 
@@ -281,9 +262,7 @@ def vdr_incidents(
     rule = "VER-TFR-IRI" if p["view"] == "internet_reachable" else "VER-TFR-NRI"
     modal = "SHOULD" if p["fedramp_class"] in _SHOULD[rule] else "MAY"
     evaluations = (
-        _evaluations
-        if _evaluations is not None
-        else _open_evaluations(p["scheme"], db_alias=db_alias, finding_id=p.get("entity_id"))
+        _evaluations if _evaluations is not None else _open_evaluations(p["scheme"], db_alias=db_alias, finding_id=p.get("entity_id"))
     )
     backed = backed_factors([e["finding_id"] for e in evaluations], scheme=p["scheme"], db_alias=db_alias)
     rows: list[dict[str, Any]] = []
@@ -357,26 +336,14 @@ def vdr_summary(search: Search, inputs: dict[str, Any], *, db_alias: str, layer:
     def total(runner: Any, which: str) -> int:
         # `now` belongs to the deadline Searches only; the incident Searches need no clock.
         given = shared if runner is vdr_deadlines else {k: v for k, v in shared.items() if k != "now"}
-        return int(
-            runner(search, {**given, "view": which}, db_alias=db_alias, _evaluations=loaded)["info"]["total_rows"]
-        )
+        return int(runner(search, {**given, "view": which}, db_alias=db_alias, _evaluations=loaded)["info"]["total_rows"])
 
     scheme = shared.get("scheme", _COMMON["scheme"]["default"])
     loaded = _open_evaluations(scheme, db_alias=db_alias)  # read once and shared by every count below
     counts = {"evaluations": len(loaded)}
-    for which in (
-        "evaluation_overdue",
-        "remediation_overdue",
-        "acceptance_reached",
-        "evaluated",
-        "detection_unobserved",
-    ):
+    for which in ("evaluation_overdue", "remediation_overdue", "acceptance_reached", "evaluated", "detection_unobserved"):
         counts[which] = total(vdr_deadlines, which)
     for which in INCIDENT_VIEWS:
         counts[f"incidents_{which}"] = total(vdr_incidents, which)
-    rows = (
-        [counts]
-        if view == "counts"
-        else [{"view": k, "label": label, "count": counts[k]} for k, label in _SUMMARY_LABELS]
-    )
+    rows = [counts] if view == "counts" else [{"view": k, "label": label, "count": counts[k]} for k, label in _SUMMARY_LABELS]
     return {"nodes": [], "edges": [], "rows": rows, "info": {"row_count": len(rows)}, "warnings": {}}
