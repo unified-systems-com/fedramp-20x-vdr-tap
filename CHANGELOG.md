@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.3.0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.2.0...v0.3.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* vdr_evaluation's natural key and its edge change (EVALUATES_COMPLIANCE_FINDING is removed), and backed_factors takes exposure ids and returns pain. Pre-users: the grid is reloaded, not migrated.
+
+### Features
+
+* evaluate per exposure; methods register their scheme and back what they set ([bc04f81](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/bc04f818287a2481a3dfa8179842a8463c0a59a9))
+* register_method requires accepts_evidence; evidence backs nothing on a scheme that refuses it ([7a50e94](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/7a50e94e33961f696550166dd14e5b2b6061eb1b))
+
+
+### Bug Fixes
+
+* a person's evidence counts only on an evaluation made since the exposure opened ([1234e33](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/1234e33ce043229fe917c1a39c0592bef67d96b7))
+* depend on computing_core v0.13.0, the first release that keys program ([e4f3245](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/e4f3245794a38acf81ff9581784df16755a08c15))
+* migration 0002 refuses a database that holds old-shape evaluations ([60235ab](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/60235ab2336d03819c6e2f93706333a0bf4ff647))
+* programs are referenceable under computing_core's program key ([ae138d1](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/ae138d187cf4832bbd8852bee0f93c2671099be7))
+
+
+### Documentation
+
+* **spec:** a method's default cites its policy record; shared system facts stay with their substrate; class is never on an evaluation ([05d4cac](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/05d4cac70f0026d2d1182b12891f852b1f976bd5))
+* **spec:** an exposure records opened_at; a method's judgement counts only if made since (PR# 47 - fedramp-20x-vdr-tap review 4) ([329175f](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/329175fa4b6459509e624ffdcadb965f1a5bb268))
+* **spec:** backing ACs agree with method-3; closing needs a confirming read; degraded keys merge visibly (PR# 47 - fedramp-20x-vdr-tap review 2) ([e5db5b6](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/e5db5b670e8ee3898f53588c7150317452e04efa))
+* **spec:** closing from the finding read needs a direct confirming read; redefined incident criteria await the build (PR# 47 - fedramp-20x-vdr-tap review 3) ([cda792b](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/cda792bb898dfce4f126362159c00c5b10f19f41))
+* **spec:** exposures close only on evidence; a registered method binds its scheme; unreferenceable rows degrade (PR# 47 - fedramp-20x-vdr-tap review 1) ([60a1c0b](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/60a1c0bf80fffc2585da249eb1dbefeca46f3bf3))
+* **spec:** grid write access is the v0 trust boundary for method results; authenticated method writes are Backlog ([0700eed](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/0700eed2d3f344e9e3b277c9ab47f72630cd5628))
+* **spec:** mark the criteria the normalized-results build now tests as Implemented ([e928637](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/e928637dd5a070acbc65b497196869256692f850))
+* **spec:** register_method declares accepts_evidence; a person's evidence backs nothing on a method's own scheme (PR# 47 - fedramp-20x-vdr-tap review 5) ([bd00f85](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/bd00f85d6d32690046aa737fc63f48f873328585))
+* **spec:** VDR results are normalized per exposure; methods write their scheme's evaluation ([630b524](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/630b5241b4d14f29db76e53d5124ba4c8e6cb01a))
+
 ## [0.2.0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.1.9...v0.2.0) (2026-11-29)
 
 
