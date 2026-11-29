@@ -35,7 +35,9 @@ def deadline_hours(fedramp_class: str, pain: str, column: str, *, db_alias: str 
         .first()
     )
     if row is None:
-        raise LookupError(f"no {RULE} timeframe row for class {fedramp_class}, {pain}, {column}; the seed is incomplete")
+        raise LookupError(
+            f"no {RULE} timeframe row for class {fedramp_class}, {pain}, {column}; the seed is incomplete"
+        )
     return int(row.hours)
 
 
