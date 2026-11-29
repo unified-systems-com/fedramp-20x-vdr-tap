@@ -10,7 +10,8 @@ A set factor is backed in one of two ways:
 
 - **By a person** (`likely_exploitable` and `internet_reachable` only; never `pain`, which has no basis list yet):
   `evaluator` and `evaluated_at` are set, a `CITES_FACTOR_EVIDENCE` edge for that factor runs from the evaluation, and
-  the exposure's finding also cites that evidence through `CITES_COMPLIANCE_EVIDENCE` (`-effective-6`).
+  the exposure's finding also cites that evidence through `CITES_COMPLIANCE_EVIDENCE` (`-effective-6`), on a scheme that is
+  unregistered or registered with `accepts_evidence=True` (a method's own scheme registered `False` ignores it).
 - **By a method** (any of the three): the evaluation's `scheme` is registered (`methods.register_method`), its
   `evaluator` equals the registered evaluator, `evaluated_at` is set and not before the exposure's `opened_at` (a judgement
   made before the exposure last reopened is about an earlier exposure), and a `CITES_METHOD_INPUT` edge for that factor
@@ -28,7 +29,7 @@ from typing import Any
 
 from tap_grid.gryphon import read_scope
 
-from .methods import METHOD_INPUT_EDGE, method_backs
+from .methods import METHOD_INPUT_EDGE, evidence_accepted, method_backs
 from .models.vdr_evaluation import VdrEvaluation
 from .models.vdr_exposure import VdrExposure
 
@@ -116,7 +117,7 @@ def backed_factors(
         exposure = evaluated[evaluation_id]
         if row.evaluated_at is None:
             continue  # neither a person nor a method backs a value with no time
-        by_person = bool(row.evaluator)
+        by_person = bool(row.evaluator) and evidence_accepted(row.scheme)
         opened = opened_at.get(exposure)
         by_method = method_backs(row.scheme, row.evaluator) and opened is not None and row.evaluated_at >= opened
         cited: set[str] = set()

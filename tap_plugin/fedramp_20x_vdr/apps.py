@@ -41,8 +41,11 @@ class FedrampVdrConfig(TapPluginConfig):
                 "credential. Never touches an evaluation that already exists."
             ),
         )
-        # The on-board method's scheme (req-fedramp-20x-vdr-method). It sets no factor, so it backs nothing.
-        register_method(scheme="max", evaluator="vdr_max", collector=("fedramp_20x_vdr", "vdr_max"))
+        # The on-board method's scheme (req-fedramp-20x-vdr-method). It sets no factor, so it backs nothing; `max` is
+        # where people evidence factors, so a person's evidence counts on it.
+        register_method(
+            scheme="max", evaluator="vdr_max", collector=("fedramp_20x_vdr", "vdr_max"), accepts_evidence=True
+        )
 
         register_collector(
             key="coverage_snapshot",

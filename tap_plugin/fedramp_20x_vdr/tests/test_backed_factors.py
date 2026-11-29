@@ -35,7 +35,7 @@ def _all(x: Entity, scheme: str = "max") -> dict[str, Any]:
 
 @pytest.fixture
 def algo(method_registry: Any) -> Any:
-    method_registry.register_method(scheme="algo", evaluator="algo", collector=("tests", "algo"))
+    method_registry.register_method(scheme="algo", evaluator="algo", collector=("tests", "algo"), accepts_evidence=False)
     return method_registry
 
 
@@ -99,9 +99,10 @@ def test_an_evaluation_without_a_who_or_a_when_backs_nothing(missing: str) -> No
 def test_only_the_asked_scheme_is_read() -> None:
     f = finding("a")
     x = exposure(f)
-    back_with_evidence(evaluation(x, scheme="stackarmor", internet_reachable=False, **WHO), f, "internet_reachable")
+    # An unregistered scheme accepts a person's evidence (a method plugin installed here may register its own).
+    back_with_evidence(evaluation(x, scheme="by-hand", internet_reachable=False, **WHO), f, "internet_reachable")
     assert _all(x)["internet_reachable"] is None  # default scheme max
-    assert _all(x, "stackarmor")["internet_reachable"] is False
+    assert _all(x, "by-hand")["internet_reachable"] is False
 
 
 @pytest.mark.spec("req-fedramp-20x-vdr-pain-9")
@@ -211,6 +212,22 @@ class TestMethodBacking:
         policy = evidence("algo-policy-default")  # stands in for the method's seeded policy or calibration record
         back_with_input(evaluation(x, "algo", pain="N5", **METHOD), "pain", target=policy)
         assert _all(x, "algo")["pain"] == "N5"
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-7")
+    @pytest.mark.spec("req-fedramp-20x-vdr-effective-6")
+    def test_evidence_on_a_scheme_registered_without_accepts_evidence_backs_nothing(self, algo: Any) -> None:
+        f = finding("a")
+        x = exposure(f)
+        back_with_evidence(evaluation(x, "algo", likely_exploitable=False, **WHO), f, "likely_exploitable")
+        assert _all(x, "algo") == NONE
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-effective-6")
+    def test_evidence_on_a_scheme_registered_with_accepts_evidence_backs(self, method_registry: Any) -> None:
+        method_registry.register_method(scheme="open", evaluator="open", collector=("t", "o"), accepts_evidence=True)
+        f = finding("a")
+        x = exposure(f)
+        back_with_evidence(evaluation(x, "open", likely_exploitable=False, **WHO), f, "likely_exploitable")
+        assert _all(x, "open")["likely_exploitable"] is False
 
     @pytest.mark.spec("req-fedramp-20x-vdr-method-4")
     def test_a_method_backing_is_read_only_under_its_own_scheme(self, algo: Any) -> None:
