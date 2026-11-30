@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.4.0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.3.1...v0.4.0) (2026-11-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* register_method requires documented_defaults; a method cites inputs with CITES_INPUT and names defaults in method_defaults; CITES_METHOD_INPUT backs nothing.
+
+### Features
+
+* method defaults and the run configuration are columns; one CITES_INPUT edge per input ([9ed38f4](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/9ed38f4d34bec765cf4ba217750088e89397173c))
+
+
+### Bug Fixes
+
+* a run configuration is recorded as its id and version, or neither ([12fa275](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/12fa2755ec19cc9d7fc98ffc9a8a4c51a40e01bc))
+
 ## [0.3.1](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.3.0...v0.3.1) (2026-11-30)
 
 
