@@ -58,6 +58,7 @@ FedRAMP's rules ask a provider to evaluate each detected vulnerability and then 
 | req-fedramp-20x-vdr-timeframe | [Timeframe Rows](#timeframe-rows) | Implemented | `vdr_timeframe` and the seeded rows of the PVR tables, the evaluation deadlines and the acceptance limit. |
 | req-fedramp-20x-vdr-effective | [Worst-Case Semantics](#worst-case-semantics) | Proposed | What an unset factor and an unset class mean; computed, never stored. |
 | req-fedramp-20x-vdr-collector | [VDR-Max Collector](#vdr-max-collector) | Implemented | The on-board method: an all-null evaluation of scheme `max` for every open exposure. Was per finding. |
+| req-fedramp-20x-vdr-chunked-write | [Chunked Write](#chunked-write) | Implemented | The exposure and VDR-max collectors write a run in bounded batches, one GRIFT document each, so a large grid never exhausts Postgres's lock table; closes go last. |
 | req-fedramp-20x-vdr-coverage-snapshot | [Coverage Snapshot Collector](#coverage-snapshot-collector) | Implemented | One derived collector, a subclass of compliance_core's `SearchSnapshotCollector`, that records the classification-mapping summary hourly as a `compliance_search_snapshot`. |
 | req-fedramp-20x-vdr-reach | [Finding Reach](#finding-reach) | Implemented | The owner of each open finding (its program by the `RUNS_PACKAGE` closure, else its container) and the programs involved, with the fail-safe reduction of profiles. Importable and a `module` Search runner; computed on read; reads no profile. |
 | req-fedramp-20x-vdr-pain | [PAIN Levels And Deadlines](#pain-levels-and-deadlines) | Implemented | The ordered levels N1 to N5, the exposure column and `deadline_hours` from the timeframe rows, for any method plugin that supplies a level. |
@@ -351,6 +352,43 @@ The collector needs no credentials and makes no external call.
 | req-fedramp-20x-vdr-collector-9 | Other Schemes Are Not Its Business | Implemented | An evaluation of another scheme for the same exposure is not counted, reconnected or touched. | |
 | req-fedramp-20x-vdr-collector-6 | Reconnects An Edge-Less Evaluation | Implemented | A `max` evaluation of an open exposure that has no `EVALUATES_EXPOSURE` edge gets that edge and nothing else. | Every Search traverses the edge. |
 | req-fedramp-20x-vdr-collector-4 | Unlinked Findings Skipped | Retired | An open finding with no vulnerability edge receives no evaluation. | Now a property of the reach (`reach-9`): such a finding has no exposure. |
+
+### Chunked Write
+----
+RID: `req-fedramp-20x-vdr-chunked-write`
+
+Status: `Implemented`
+
+Core takes an advisory lock for every natural key a batch writes and holds them all until the batch commits, in a table of
+about `max_locks_per_transaction × max_connections` slots. A run written as one batch therefore fails once the grid is big
+enough, which the field met on `vdr_max` and on stackarmor_vdr's method writer. So `vdr_exposures` and `vdr_max` write a run
+in batches of at most `CHUNK_ROWS` (2,000) rows (nodes, edges and edge deletions), packed in order, each in its own GRIFT
+document. GRIFT validates a whole document before it writes, so batches sharing one document would still be refused
+together. The bound is the one George ruled for qualys's chunked write (qualys Q36b) and for stackarmor_vdr's (Q161a).
+`WORKAROUND(unified-systems-com/tap#1348)` until core offers a chunked submit.
+
+#### Implementation
+
+`tap_plugin/fedramp_20x_vdr/chunking.py`: `pack` and `documents`. A group is the rows that must land together: a node and
+the edges naming it by a batch-local ref (a new exposure and its edges; a `max` evaluation and its `EVALUATES_EXPOSURE`
+edge). A reconnected edge, or a reopened or closed exposure node, is a group of one. A group is never split, so one over
+the bound is a batch alone.
+
+Every read and every closing decision is made before the first batch is sent, exactly as before. Only the writes are
+split. `vdr_exposures` sends new exposures first, then reopened ones, then closed ones, packing the closes apart so no batch holds both. A refused batch raises and stops
+the run. What committed stays, since each batch holds true statements, and the next run's comparison with the held exposures
+sends the rest. Because closes go last, a run that fails part-way leaves an exposure open (the worst case) rather than one
+closed, which an emitter would report as remediated. For a while, new exposures may be open beside ones the reach no
+longer holds; the next complete run closes those.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-chunked-write-1 | Bounded, Ordered, Never Split | Implemented | `pack` keeps every group exactly once and in order, never puts more than the bound in a chunk unless one group is bigger, and never splits a group, so every ref an edge names is in its own batch. | `tests/test_chunked_write.py::TestPacking`. |
+| req-fedramp-20x-vdr-chunked-write-2 | One Document A Batch | Implemented | A run whose writes exceed the bound submits several GRIFT documents of one batch each, lands the same result as one batch would, and names the batch count in its summary; a second run with nothing changed emits nothing. | Against v0.3.0's collectors the end-to-end tests fail `assert 1 == 3`. |
+| req-fedramp-20x-vdr-chunked-write-3 | Closes Last | Implemented | `vdr_exposures` sends its new and reopened exposures before any closed one, and no batch holds both a close and an opening, so a close is written only after every opening batch has committed. | A failure fails toward open, the worst case. The sections are packed apart (Grok on PR #49). |
+| req-fedramp-20x-vdr-chunked-write-4 | A Refused Batch Stops The Run And Keeps What Committed | Implemented | A batch refused at validation or while writing fails the run; the batches before it stay on the grid, and the next run sends only what is still missing. | Each document is validated and applied on its own. |
 
 ### Coverage Snapshot Collector
 ----
