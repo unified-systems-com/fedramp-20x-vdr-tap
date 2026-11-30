@@ -137,6 +137,22 @@ class TestNodes:
         result = create_node(EVALUATION, {**EVALUATION_PAYLOAD, **bad})
         assert not result.success
 
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-8")
+    @pytest.mark.parametrize(
+        "half",
+        [{"run_configuration_id": "01a22858-762f-7149-aab4-9e27434921ba"}, {"run_configuration_version": 2}],
+    )
+    def test_a_half_written_configuration_is_refused(self, half: dict[str, Any]) -> None:
+        """Both the id and the version, or neither: the database refuses one without the other."""
+        from django.db import IntegrityError, transaction
+
+        try:
+            with transaction.atomic():
+                result = create_node(EVALUATION, {**EVALUATION_PAYLOAD, **half})
+        except IntegrityError:
+            return
+        assert not result.success, "a configuration id without its version (or the reverse) was stored"
+
     def test_create_display_and_dimension(self) -> None:
         node = _create(EVALUATION, EVALUATION_PAYLOAD)
         node.entity.refresh_from_db()

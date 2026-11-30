@@ -234,6 +234,18 @@ class VdrEvaluation(BaseModel):
 
     class Meta(BaseModel.Meta):
         db_table = "fedramp_20x_vdr__vdr_evaluation"
+        # The configuration is both its id and its version, or neither (req-fedramp-20x-vdr-method-8): a half-written
+        # reference names a configuration without the revision used, or a revision of nothing. The database holds it,
+        # for every writer, as core holds a collection window's two bounds.
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(run_configuration_id__isnull=True, run_configuration_version__isnull=True)
+                    | models.Q(run_configuration_id__isnull=False, run_configuration_version__isnull=False)
+                ),
+                name="vdr_evaluation_run_configuration_pair",
+            )
+        ]
 
     def get_name(self) -> str:
         return f"VDR {self.finding_source_key}"
