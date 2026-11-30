@@ -3,7 +3,7 @@
 The on-board method (``req-fedramp-20x-vdr-method``, ``req-fedramp-20x-vdr-collector``): the worst case every other method
 is compared with. A derived collector. Its input is the grid, not an outside system: it reads the open exposures (kept
 equal to the reach by the ``vdr_exposures`` collector, which the instance schedules first) and the evaluations of scheme
-``max`` that already exist, and submits one GRIFT batch holding an evaluation, with every factor unset, for each open
+``max`` that already exist, and submits bounded GRIFT batches, one document each (``chunking``), holding an evaluation, with every factor unset, for each open
 exposure that has none. An unset factor reads as the worst case in every Search (``req-fedramp-20x-vdr-effective``).
 
 What it will not do is as much the contract as what it does. Unlike other methods it never re-sends an existing ``max``
@@ -25,8 +25,9 @@ from typing import Any
 
 from tap_cares import NOT_CONFIGURABLE
 from tap_cares.collectors import CollectorBase
-from tap_grid.grift.upgrade import build_header
 from tap_grid.gryphon.executor import execute_gryphon_raw
+
+from ...chunking import Group, documents
 
 EXPOSURE_TYPE = "fedramp_20x_vdr__vdr_exposure"
 EVALUATION_TYPE = "fedramp_20x_vdr__vdr_evaluation"
@@ -139,10 +140,13 @@ class VdrMaxCollector(CollectorBase):
             self.record_info(_SITE_NOTHING_TO_DO, "NOTHING_TO_DO", self.summary)
             return
 
-        self.submit_grift(self._document(missing, unconnected))
+        docs = self._documents(missing, unconnected)
+        for document in docs:
+            # In order; a refused batch raises and stops the run. What committed stays, and the next run sends the rest.
+            self.submit_grift(document)
         self.summary = (
             f"Submitted {len(missing)} new evaluation(s) and reconnected {len(unconnected)} for "
-            f"{len(exposures)} open exposure(s){skipped}"
+            f"{len(exposures)} open exposure(s) in {len(docs)} batch(es){skipped}"
         )
         self.record_info(
             _SITE_BATCH_SUBMITTED,
@@ -152,6 +156,7 @@ class VdrMaxCollector(CollectorBase):
                 "new_evaluations": len(missing),
                 "reconnected": len(unconnected),
                 "open_exposures": len(exposures),
+                "batches": len(docs),
             },
         )
 
@@ -182,91 +187,88 @@ class VdrMaxCollector(CollectorBase):
             keys.add(key)
         return keys, unkeyed
 
-    @staticmethod
-    def _document(missing: list[Key], unconnected: list[Key]) -> dict[str, Any]:
-        """One batch: an evaluation per open exposure without one, each with the edge that names its exposure.
+    @classmethod
+    def _documents(cls, missing: list[Key], unconnected: list[Key]) -> list[dict[str, Any]]:
+        """Bounded batches, one document each: an evaluation per open exposure without one, each with the edge that names
+        its exposure (one group, so they land together).
 
         An evaluation that exists but has no edge gets the edge alone, naming both ends by natural
         key; its node is not in the batch.
         """
-        nodes: list[dict[str, Any]] = []
-        edges: list[dict[str, Any]] = []
+        groups: list[Group] = []
         for index, key in enumerate(unconnected):
             fields = dict(zip(KEY_FIELDS, key, strict=True))
-            edges.append(
-                {
-                    "entity": {
-                        "ref": f"reconnects-{index}",
-                        "entity_type": "edge",
-                        "name": EVALUATES_EDGE,
-                        "dimensions": dict(DIMENSIONS),
-                    },
-                    "edge": {
-                        "from_key": {"entity_type": EVALUATION_TYPE, "key": {**fields, "scheme": SCHEME}},
-                        "to_key": {"entity_type": EXPOSURE_TYPE, "key": fields},
-                        "edge_type": EVALUATES_EDGE,
-                        "properties": {},
-                    },
-                }
+            groups.append(
+                (
+                    [],
+                    [
+                        {
+                            "entity": {
+                                "ref": f"reconnects-{index}",
+                                "entity_type": "edge",
+                                "name": EVALUATES_EDGE,
+                                "dimensions": dict(DIMENSIONS),
+                            },
+                            "edge": {
+                                "from_key": {"entity_type": EVALUATION_TYPE, "key": {**fields, "scheme": SCHEME}},
+                                "to_key": {"entity_type": EXPOSURE_TYPE, "key": fields},
+                                "edge_type": EVALUATES_EDGE,
+                                "properties": {},
+                            },
+                        }
+                    ],
+                )
             )
         for index, key in enumerate(missing):
             fields = dict(zip(KEY_FIELDS, key, strict=True))
             ref = f"evaluation-{index}"
-            nodes.append(
-                {
-                    "entity": {
-                        "ref": ref,
-                        "entity_type": EVALUATION_TYPE,
-                        "name": f"VDR {fields['finding_source_key']}",
-                        "dimensions": dict(DIMENSIONS),
-                    },
-                    # Only the identity. Every factor, the evaluator, the time and the rationale are
-                    # left out so they stay null: unobserved, which every Search reads as the worst case.
-                    "node": {**fields, "scheme": SCHEME},
-                }
-            )
-            edges.append(
-                {
-                    "entity": {
-                        "ref": f"evaluates-{index}",
-                        "entity_type": "edge",
-                        "name": EVALUATES_EDGE,
-                        "dimensions": dict(DIMENSIONS),
-                    },
-                    "edge": {
-                        "from_ref": ref,
-                        "to_key": {"entity_type": EXPOSURE_TYPE, "key": fields},
-                        "edge_type": EVALUATES_EDGE,
-                        "properties": {},
-                    },
-                }
-            )
-        document: dict[str, Any] = {
-            "_reserved": {},
-            "batches": [
-                {
-                    "batch_entity": {
-                        "entity_id": str(uuid.uuid4()),
-                        "entity_type": "batch",
-                        "name": f"FedRAMP 20x VDR max evaluations ({len(missing)} new, {len(unconnected)} reconnected)",
-                        "dimensions": {},
-                    },
-                    "batch_node": {
-                        "source": BATCH_SOURCE,
-                        "name": f"FedRAMP 20x VDR max evaluations ({len(missing)} new, {len(unconnected)} reconnected)",
-                        "description": "An evaluation of scheme max with every factor unset for each open "
-                        "exposure that has none, and the missing edge for an evaluation that exists without one.",
-                        "description_json": {
-                            "format": "tap.fedramp_20x_vdr.collection-v0",
-                            "data": {"new_evaluations": len(missing), "reconnected": len(unconnected)},
-                        },
-                    },
-                    "nodes": nodes,
-                    "edges": edges,
-                }
-            ],
+            node = {
+                "entity": {
+                    "ref": ref,
+                    "entity_type": EVALUATION_TYPE,
+                    "name": f"VDR {fields['finding_source_key']}",
+                    "dimensions": dict(DIMENSIONS),
+                },
+                # Only the identity. Every factor, the evaluator, the time and the rationale are
+                # left out so they stay null: unobserved, which every Search reads as the worst case.
+                "node": {**fields, "scheme": SCHEME},
+            }
+            edge = {
+                "entity": {
+                    "ref": f"evaluates-{index}",
+                    "entity_type": "edge",
+                    "name": EVALUATES_EDGE,
+                    "dimensions": dict(DIMENSIONS),
+                },
+                "edge": {
+                    "from_ref": ref,
+                    "to_key": {"entity_type": EXPOSURE_TYPE, "key": fields},
+                    "edge_type": EVALUATES_EDGE,
+                    "properties": {},
+                },
+            }
+            groups.append(([node], [edge]))
+        counts = {"new_evaluations": len(missing), "reconnected": len(unconnected)}
+        # Format "1" header on each document: core refuses format "0" documents from 0.5.0.
+        return documents(groups, lambda nodes, edges, part, parts: cls._batch(nodes, edges, part, parts, counts))
+
+    @staticmethod
+    def _batch(nodes: list[dict[str, Any]], edges: list[dict[str, Any]], part: int, parts: int, counts: dict[str, int]) -> dict[str, Any]:
+        part_text = f", part {part} of {parts}" if parts > 1 else ""
+        title = f"FedRAMP 20x VDR max evaluations ({counts['new_evaluations']} new, {counts['reconnected']} reconnected{part_text})"
+        return {
+            "batch_entity": {"entity_id": str(uuid.uuid4()), "entity_type": "batch", "name": title, "dimensions": {}},
+            "batch_node": {
+                "source": BATCH_SOURCE,
+                "name": title,
+                "description": "An evaluation of scheme max with every factor unset for each open "
+                "exposure that has none, and the missing edge for an evaluation that exists without one. A large run "
+                "is written in several batches.",
+                "description_json": {
+                    "format": "tap.fedramp_20x_vdr.collection-v0",
+                    "data": {**counts, "part": part, "parts": parts, "nodes": len(nodes), "edges": len(edges)},
+                },
+            },
+            "nodes": nodes,
+            "edges": edges,
         }
-        # Format "1" header: the spine version and every carried type's version, read from this
-        # grid's catalog once the batch is complete. Core refuses format "0" documents from 0.5.0.
-        document["metadata"] = build_header(document)
-        return document

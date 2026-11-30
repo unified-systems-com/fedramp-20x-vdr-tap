@@ -3,7 +3,7 @@
 A derived collector (``req-fedramp-20x-vdr-exposure-collector``). Its input is the grid: it reads the open,
 vulnerability-linked findings itself, calls ``reach_rows`` for them, turns each row into an exposure key by reading the
 natural keys of the nodes it names (``tap_plugin.fedramp_20x_vdr.exposures``), and compares the result with the exposures
-held. In one GRIFT batch it writes each new exposure as ``open`` with its edges, each held ``open`` exposure the reach no
+held. In bounded batches, one GRIFT document each (``tap_plugin.fedramp_20x_vdr.chunking``), it writes each new exposure as ``open`` with its edges, each held ``open`` exposure the reach no
 longer has as ``closed``, and each held ``closed`` exposure the reach has again as ``open``; a new or reopened exposure
 carries ``opened_at`` the run time, after which a method's evaluation of it counts. It sends nothing for an
 exposure whose status is already right, so a second run with nothing changed emits nothing.
@@ -34,10 +34,10 @@ from typing import Any
 
 from tap_cares import NOT_CONFIGURABLE
 from tap_cares.collectors import CollectorBase
-from tap_grid.grift.upgrade import build_header
 from tap_grid.gryphon import read_scope
 from tap_grid.gryphon.executor import execute_gryphon_raw
 
+from ...chunking import Group, documents
 from ...exposures import (
     AFFECTS_EDGE,
     EXPOSES_EDGE,
@@ -153,16 +153,26 @@ class VdrExposuresCollector(CollectorBase):
             self.record_info(_SITE_NOTHING_TO_DO, "NOTHING_TO_DO", self.summary)
             return
 
-        self.submit_grift(self._document(desired, held, new, reopen, close, opened_at=datetime.now(UTC).isoformat()))
+        docs = self._documents(desired, held, new, reopen, close, opened_at=datetime.now(UTC).isoformat())
+        for document in docs:
+            # In order, closes last: a refused batch raises and stops the run, so a failure leaves an exposure open
+            # (the worst case) rather than closed (reported remediated). What committed stays; the next run sends the rest.
+            self.submit_grift(document)
         self.summary = (
-            f"Submitted {len(new)} new exposure(s), closed {len(close)} and reopened {len(reopen)}; "
-            f"{open_count} open exposure(s) for {len(linked)} open linked finding(s)."
+            f"Submitted {len(new)} new exposure(s), closed {len(close)} and reopened {len(reopen)} in {len(docs)} "
+            f"batch(es); {open_count} open exposure(s) for {len(linked)} open linked finding(s)."
         )
         self.record_info(
             _SITE_BATCH_SUBMITTED,
             "BATCH_SUBMITTED",
             self.summary,
-            message_data={"new": len(new), "closed": len(close), "reopened": len(reopen), "open": open_count},
+            message_data={
+                "new": len(new),
+                "closed": len(close),
+                "reopened": len(reopen),
+                "open": open_count,
+                "batches": len(docs),
+            },
         )
 
     # --- reads -------------------------------------------------------------------------------------------------------
@@ -259,7 +269,7 @@ class VdrExposuresCollector(CollectorBase):
             "edge": {"from_ref": from_ref, "to_entity_id": to_id, "edge_type": edge_type, "properties": {}},
         }
 
-    def _document(
+    def _documents(
         self,
         desired: dict[Key, ExposureRow],
         held: dict[Key, Any],
@@ -268,53 +278,54 @@ class VdrExposuresCollector(CollectorBase):
         close: list[Key],
         *,
         opened_at: str,
-    ) -> dict[str, Any]:
-        """One batch. A new exposure and a reopened one carry ``opened_at`` the run time; a closed one keeps its own."""
-        nodes: list[dict[str, Any]] = []
-        edges: list[dict[str, Any]] = []
+    ) -> list[dict[str, Any]]:
+        """The run's writes as bounded batches, one document each: new exposures, then reopened, then closed.
+
+        A new exposure and a reopened one carry ``opened_at`` the run time; a closed one keeps its own. A new exposure and
+        its edges are one group, so they always land together.
+        """
+        groups: list[Group] = []
         for index, key in enumerate(new):
             exposure = desired[key]
             ref = f"exposure-{index}"
-            nodes.append(self._node(ref, exposure.fields, "open", exposure.name, opened_at))
-            edges.append(self._edge(f"exposes-{index}", ref, EXPOSES_EDGE, exposure.finding_id))
+            edges = [self._edge(f"exposes-{index}", ref, EXPOSES_EDGE, exposure.finding_id)]
             if exposure.component_id:
                 edges.append(self._edge(f"affects-{index}", ref, AFFECTS_EDGE, exposure.component_id))
             if exposure.container_id:
                 edges.append(self._edge(f"runs-in-{index}", ref, RUNS_IN_EDGE, exposure.container_id))
             if exposure.key[3] == "program" and exposure.owner_id:
                 edges.append(self._edge(f"owned-by-{index}", ref, OWNED_BY_EDGE, exposure.owner_id))
+            groups.append(([self._node(ref, exposure.fields, "open", exposure.name, opened_at)], edges))
         # A status change re-sends the node under its key with every field it holds; its edges are kept as they are.
         for prefix, keys, status in (("reopen", reopen, "open"), ("close", close, "closed")):
             for index, key in enumerate(keys):
                 row = held[key]
                 fields = dict(zip(EXPOSURE_KEY_FIELDS, key, strict=True))
                 when = opened_at if status == "open" else row.opened_at.isoformat()
-                nodes.append(self._node(f"{prefix}-{index}", fields, status, row.name or row.finding_source_key, when))
-        title = f"FedRAMP 20x VDR exposures ({len(new)} new, {len(close)} closed, {len(reopen)} reopened)"
-        document: dict[str, Any] = {
-            "_reserved": {},
-            "batches": [
-                {
-                    "batch_entity": {
-                        "entity_id": str(uuid.uuid4()),
-                        "entity_type": "batch",
-                        "name": title,
-                        "dimensions": {},
-                    },
-                    "batch_node": {
-                        "source": BATCH_SOURCE,
-                        "name": title,
-                        "description": "The exposures the reach implies: each new one open with its edges, each one the "
-                        "reach no longer has closed, each returned one reopened.",
-                        "description_json": {
-                            "format": "tap.fedramp_20x_vdr.exposures-v0",
-                            "data": {"new": len(new), "closed": len(close), "reopened": len(reopen)},
-                        },
-                    },
-                    "nodes": nodes,
-                    "edges": edges,
-                }
-            ],
+                groups.append(([self._node(f"{prefix}-{index}", fields, status, row.name or row.finding_source_key, when)], []))
+        counts = {"new": len(new), "closed": len(close), "reopened": len(reopen)}
+        return documents(groups, lambda nodes, edges, part, parts: self._batch(nodes, edges, part, parts, counts))
+
+    @staticmethod
+    def _batch(nodes: list[dict[str, Any]], edges: list[dict[str, Any]], part: int, parts: int, counts: dict[str, int]) -> dict[str, Any]:
+        part_text = f", part {part} of {parts}" if parts > 1 else ""
+        title = (
+            f"FedRAMP 20x VDR exposures ({counts['new']} new, {counts['closed']} closed, {counts['reopened']} reopened"
+            f"{part_text})"
+        )
+        return {
+            "batch_entity": {"entity_id": str(uuid.uuid4()), "entity_type": "batch", "name": title, "dimensions": {}},
+            "batch_node": {
+                "source": BATCH_SOURCE,
+                "name": title,
+                "description": "The exposures the reach implies: each new one open with its edges, each one the "
+                "reach no longer has closed, each returned one reopened. A large run is written in several batches, "
+                "closes last.",
+                "description_json": {
+                    "format": "tap.fedramp_20x_vdr.exposures-v0",
+                    "data": {**counts, "part": part, "parts": parts, "nodes": len(nodes), "edges": len(edges)},
+                },
+            },
+            "nodes": nodes,
+            "edges": edges,
         }
-        document["metadata"] = build_header(document)
-        return document
