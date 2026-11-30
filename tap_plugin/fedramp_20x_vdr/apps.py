@@ -44,7 +44,11 @@ class FedrampVdrConfig(TapPluginConfig):
         # The on-board method's scheme (req-fedramp-20x-vdr-method). It sets no factor, so it backs nothing; `max` is
         # where people evidence factors, so a person's evidence counts on it.
         register_method(
-            scheme="max", evaluator="vdr_max", collector=("fedramp_20x_vdr", "vdr_max"), accepts_evidence=True
+            scheme="max",
+            evaluator="vdr_max",
+            collector=("fedramp_20x_vdr", "vdr_max"),
+            accepts_evidence=True,
+            documented_defaults=(),  # it sets no factor, so it rests on no default
         )
 
         register_collector(

@@ -14,8 +14,9 @@ exposure's `opened_at`: a judgement made before the exposure was last reopened i
   the exposure's finding also cites that evidence through `CITES_COMPLIANCE_EVIDENCE` (`-effective-6`), on a scheme that is
   unregistered or registered with `accepts_evidence=True` (a method's own scheme registered `False` ignores it).
 - **By a method** (any of the three): the evaluation's `scheme` is registered (`methods.register_method`), its
-  `evaluator` equals the registered evaluator, `evaluated_at` is set, and a `CITES_METHOD_INPUT` edge for that factor
-  runs from the evaluation (`-method-3`).
+  `evaluator` equals the registered evaluator, `evaluated_at` is set, and either a `CITES_INPUT` edge from the
+  evaluation lists that factor in `factors`, or the evaluation's `method_defaults` names, for that factor, only defaults
+  the method declared (`-method-3`, `-method-6`). The retired `CITES_METHOD_INPUT` backs nothing (`-method-9`).
 
 If two evaluations of one scheme ever point at one exposure and disagree, the worst case wins: `True` over `False`, and
 the higher PAIN level. Reads go through `tap_grid.gryphon.read_scope` with the caller's `db_alias`.
@@ -29,7 +30,7 @@ from typing import Any
 
 from tap_grid.gryphon import read_scope
 
-from .methods import METHOD_INPUT_EDGE, evidence_accepted, method_backs
+from .methods import METHOD_INPUT_EDGE, declared_defaults_back, evidence_accepted, method_backs
 from .models.vdr_evaluation import VdrEvaluation
 from .models.vdr_exposure import VdrExposure
 
@@ -100,11 +101,15 @@ def backed_factors(
     for evaluation, target, edge_type, properties in edges.filter(
         edge_type__in=[FACTOR_EVIDENCE_EDGE, METHOD_INPUT_EDGE], from_entity_id__in=sorted(rows)
     ).values_list("from_entity_id", "to_entity_id", "edge_type", "properties"):
-        factor = (properties or {}).get("factor")
-        if edge_type == FACTOR_EVIDENCE_EDGE and factor in FACTORS:
-            factor_evidence[(str(evaluation), factor)].add(str(target))
-        elif edge_type == METHOD_INPUT_EDGE and factor in ALL_FACTORS:
-            method_input.add((str(evaluation), factor))
+        if edge_type == FACTOR_EVIDENCE_EDGE:
+            factor = (properties or {}).get("factor")
+            if factor in FACTORS:
+                factor_evidence[(str(evaluation), factor)].add(str(target))
+        else:
+            listed = (properties or {}).get("factors")
+            for factor in listed if isinstance(listed, list) else ():
+                if factor in ALL_FACTORS:
+                    method_input.add((str(evaluation), factor))
     cited_by_finding: dict[str, set[str]] = defaultdict(set)
     all_findings = sorted({f for fs in finding_of.values() for f in fs})
     for finding, evidence in edges.filter(edge_type=FINDING_EVIDENCE_EDGE, from_entity_id__in=all_findings).values_list(
@@ -122,6 +127,7 @@ def backed_factors(
             continue  # made before the exposure was opened or last reopened: backs nothing, for a person or a method
         by_person = bool(row.evaluator) and evidence_accepted(row.scheme)
         by_method = method_backs(row.scheme, row.evaluator)
+        defaults = row.method_defaults if isinstance(row.method_defaults, dict) else {}
         cited: set[str] = set()
         for finding in finding_of.get(exposure, ()):
             cited |= cited_by_finding[finding]
@@ -129,7 +135,10 @@ def backed_factors(
             value = getattr(row, factor)
             if value is None:
                 continue
-            backed = by_method and (evaluation_id, factor) in method_input
+            backed = by_method and (
+                (evaluation_id, factor) in method_input
+                or declared_defaults_back(row.scheme, defaults.get(factor))
+            )
             if not backed and by_person and factor in FACTORS:
                 backed = bool(factor_evidence[(evaluation_id, factor)] & cited)
             if not backed:

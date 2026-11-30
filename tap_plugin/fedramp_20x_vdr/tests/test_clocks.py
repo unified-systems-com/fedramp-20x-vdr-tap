@@ -251,7 +251,7 @@ METHOD = {"evaluator": "algo", "evaluated_at": "2026-10-20T09:00:00+00:00"}
 
 @pytest.fixture
 def algo(method_registry: Any) -> Any:
-    method_registry.register_method(scheme="algo", evaluator="algo", collector=("tests", "algo"), accepts_evidence=False)
+    method_registry.register_method(scheme="algo", evaluator="algo", collector=("tests", "algo"), accepts_evidence=False, documented_defaults=())
     return method_registry
 
 

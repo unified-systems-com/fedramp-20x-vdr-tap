@@ -17,7 +17,8 @@ EVALUATION = "fedramp_20x_vdr__vdr_evaluation"
 EXPOSES = "EXPOSES_COMPLIANCE_FINDING__fedramp_20x_vdr"
 EVALUATES = "EVALUATES_EXPOSURE__fedramp_20x_vdr"
 CITES_FACTOR = "CITES_FACTOR_EVIDENCE__fedramp_20x_vdr"
-CITES_INPUT = "CITES_METHOD_INPUT__fedramp_20x_vdr"
+CITES_INPUT = "CITES_INPUT__fedramp_20x_vdr"
+RETIRED_INPUT = "CITES_METHOD_INPUT__fedramp_20x_vdr"
 CITES_FINDING = "CITES_COMPLIANCE_EVIDENCE__compliance_core"
 KEY_FIELDS = ("finding_source", "finding_source_key", "component_ref", "owner_kind", "owner_ref", "container_ref")
 
@@ -82,8 +83,9 @@ def back_with_evidence(evaluated: Entity, found: Entity, factor: str, key: str |
     return proof
 
 
-def back_with_input(evaluated: Entity, factor: str, target: Entity | None = None) -> Entity:
-    """A method's backing: a CITES_METHOD_INPUT edge for the factor, to the given node or a fresh evidence node."""
-    target = target or evidence(f"input-{evaluated.pk}-{factor}")
-    create_edge(evaluated, target, CITES_INPUT, {"factor": factor})
+def back_with_input(evaluated: Entity, factor: str | list[str], target: Entity | None = None) -> Entity:
+    """A method's backing: one CITES_INPUT edge listing the factor(s), to the given node or a fresh evidence node."""
+    factors = [factor] if isinstance(factor, str) else list(factor)
+    target = target or evidence(f"input-{evaluated.pk}-{'-'.join(factors)}")
+    create_edge(evaluated, target, CITES_INPUT, {"factors": factors})
     return target

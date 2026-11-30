@@ -23,7 +23,8 @@ class VdrEvaluation(BaseModel):
     Every factor is `null` until observed, and `null` is the worst case: every shipped Search
     reads an unset factor as likely exploitable, internet-reachable, N5, and counts a set factor
     only when it is backed: by a person's evidence (`CITES_FACTOR_EVIDENCE`, never for `pain`) or by
-    a registered method's inputs (`CITES_METHOD_INPUT`). The stored fields are raw inputs, never
+    a registered method, through its inputs (`CITES_INPUT`) or the documented defaults it names in
+    `method_defaults`. The stored fields are raw inputs, never
     answers. A `pain` is accepted (`req-fedramp-20x-vdr-evaluation-6`) and counts only when a method
     backs it (`req-fedramp-20x-vdr-method-3`).
 
@@ -67,7 +68,9 @@ class VdrEvaluation(BaseModel):
             "nodes": [{"type": "compliance_core__compliance_evidence"}],
             "edges": [{"type": "CITES_FACTOR_EVIDENCE__fedramp_20x_vdr"}],
         },
-        # Open target: what a method computed a factor from (req-fedramp-20x-vdr-method).
+        # Open target: what a method computed its factors from (req-fedramp-20x-vdr-method).
+        {"edges": [{"type": "CITES_INPUT__fedramp_20x_vdr"}]},
+        # Retired in v0.4.0 (req-fedramp-20x-vdr-method-9): kept declared so rows written before it can be deleted.
         {"edges": [{"type": "CITES_METHOD_INPUT__fedramp_20x_vdr"}]},
     ]
     INBOUND_EDGES: ClassVar[list[dict[str, Any]]] = []
@@ -88,6 +91,25 @@ class VdrEvaluation(BaseModel):
         "evaluator": {"type": ["string", "null"], "maxLength": 255},
         "evaluated_at": {"type": ["string", "null"], "format": "date-time"},
         "rationale": _NULLABLE_STRING,
+        # Which of its documented defaults the method's value rests on, per factor (req-fedramp-20x-vdr-method-6):
+        # `{factor: [name, ...]}`, names the method declared at `register_method`. Null = it rests on none.
+        "method_defaults": {
+            "type": ["object", "null"],
+            "additionalProperties": False,
+            "properties": {
+                factor: {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": True,
+                    "items": {"type": "string", "minLength": 1, "maxLength": 128},
+                }
+                for factor in ("likely_exploitable", "internet_reachable", "pain")
+            },
+        },
+        # The run configuration that produced the values (req-fedramp-20x-vdr-method-8): its entity id and the
+        # version of its spine row when the run started. Null for a method with no configuration.
+        "run_configuration_id": {"type": ["string", "null"], "format": "uuid"},
+        "run_configuration_version": {"type": ["integer", "null"], "minimum": 1},
     }
 
     FIELD_VALIDATION_SCHEMA: ClassVar[dict[str, Any]] = {
@@ -186,8 +208,44 @@ class VdrEvaluation(BaseModel):
         help_text="Why, in the evaluator's words. Null = unobserved.",
     )
 
+    method_defaults = models.JSONField(
+        null=True,
+        blank=True,
+        default=None,
+        help_text=(
+            "The documented defaults a method's value rests on, per factor: {factor: [name, ...]}, names its method "
+            "declared. A column, not edges to the policy records, because every row would point at the same few nodes "
+            "(George, Q162a). Null = no default."
+        ),
+    )
+    run_configuration_id = models.UUIDField(
+        null=True,
+        blank=True,
+        default=None,
+        db_index=True,
+        help_text="The run configuration that produced the values (Q162b). Null = the method has none.",
+    )
+    run_configuration_version = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        default=None,
+        help_text="That configuration's version when the run started.",
+    )
+
     class Meta(BaseModel.Meta):
         db_table = "fedramp_20x_vdr__vdr_evaluation"
+        # The configuration is both its id and its version, or neither (req-fedramp-20x-vdr-method-8): a half-written
+        # reference names a configuration without the revision used, or a revision of nothing. The database holds it,
+        # for every writer, as core holds a collection window's two bounds.
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(run_configuration_id__isnull=True, run_configuration_version__isnull=True)
+                    | models.Q(run_configuration_id__isnull=False, run_configuration_version__isnull=False)
+                ),
+                name="vdr_evaluation_run_configuration_pair",
+            )
+        ]
 
     def get_name(self) -> str:
         return f"VDR {self.finding_source_key}"

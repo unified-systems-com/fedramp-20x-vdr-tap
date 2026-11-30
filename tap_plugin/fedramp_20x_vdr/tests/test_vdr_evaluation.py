@@ -32,7 +32,8 @@ EVIDENCE = "compliance_core__compliance_evidence"
 EXPOSURE = "fedramp_20x_vdr__vdr_exposure"
 EVALUATES = "EVALUATES_EXPOSURE__fedramp_20x_vdr"
 CITES = "CITES_FACTOR_EVIDENCE__fedramp_20x_vdr"
-CITES_INPUT = "CITES_METHOD_INPUT__fedramp_20x_vdr"
+CITES_INPUT = "CITES_INPUT__fedramp_20x_vdr"
+RETIRED_INPUT = "CITES_METHOD_INPUT__fedramp_20x_vdr"
 
 FINDING_PAYLOAD = {
     "source": "github_core",
@@ -106,6 +107,52 @@ def _ref_edge(ref: str, from_ref: str, to_ref: str, edge_type: str, **props: Any
 
 @pytest.mark.django_db
 class TestNodes:
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-6")
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-8")
+    def test_the_method_columns_store_defaults_and_the_configuration(self) -> None:
+        payload = {
+            **EVALUATION_PAYLOAD,
+            "method_defaults": {"pain": ["a_default"], "likely_exploitable": ["b_default"]},
+            "run_configuration_id": "01a22858-762f-7149-aab4-9e27434921ba",
+            "run_configuration_version": 3,
+        }
+        row = _create(EVALUATION, payload)
+        assert row.method_defaults == {"pain": ["a_default"], "likely_exploitable": ["b_default"]}
+        assert (str(row.run_configuration_id), row.run_configuration_version) == ("01a22858-762f-7149-aab4-9e27434921ba", 3)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-6")
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            {"method_defaults": {"severity": ["x"]}},
+            {"method_defaults": {"pain": []}},
+            {"method_defaults": {"pain": ["x", "x"]}},
+            {"method_defaults": {"pain": "x"}},
+            {"method_defaults": ["x"]},
+            {"run_configuration_version": 0},
+            {"run_configuration_id": "not-a-uuid"},
+        ],
+    )
+    def test_a_malformed_method_column_is_refused(self, bad: dict[str, Any]) -> None:
+        result = create_node(EVALUATION, {**EVALUATION_PAYLOAD, **bad})
+        assert not result.success
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-8")
+    @pytest.mark.parametrize(
+        "half",
+        [{"run_configuration_id": "01a22858-762f-7149-aab4-9e27434921ba"}, {"run_configuration_version": 2}],
+    )
+    def test_a_half_written_configuration_is_refused(self, half: dict[str, Any]) -> None:
+        """Both the id and the version, or neither: the database refuses one without the other."""
+        from django.db import IntegrityError, transaction
+
+        try:
+            with transaction.atomic():
+                result = create_node(EVALUATION, {**EVALUATION_PAYLOAD, **half})
+        except IntegrityError:
+            return
+        assert not result.success, "a configuration id without its version (or the reverse) was stored"
+
     def test_create_display_and_dimension(self) -> None:
         node = _create(EVALUATION, EVALUATION_PAYLOAD)
         node.entity.refresh_from_db()
@@ -258,34 +305,51 @@ class TestEdges:
         assert not (package / "edges" / "EVALUATES_COMPLIANCE_FINDING__fedramp_20x_vdr.edge.json").exists()
 
     @pytest.mark.spec("req-fedramp-20x-vdr-method-2")
-    def test_a_method_input_is_cited_for_one_factor_to_any_node(self) -> None:
+    def test_a_method_input_is_cited_for_its_factors_to_any_node(self) -> None:
         n = self._nodes()
         for target in ("evidence", "other", "finding"):
-            edge = create_edge(n["evaluation"].entity, n[target].entity, CITES_INPUT, properties={"factor": "pain"})
-            assert edge.properties == {"factor": "pain"}
+            factors = ["pain", "likely_exploitable"]
+            edge = create_edge(n["evaluation"].entity, n[target].entity, CITES_INPUT, properties={"factors": factors})
+            assert edge.properties == {"factors": factors}
             assert dimension_view(edge.entity).get("fedramp.rule") == "vdr"
 
     @pytest.mark.spec("req-fedramp-20x-vdr-method-2")
-    @pytest.mark.parametrize("bad", [{}, {"factor": "severity"}, {"factor": "pain", "basis": "code_not_present"}])
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            {},
+            {"factor": "pain"},
+            {"factors": []},
+            {"factors": "pain"},
+            {"factors": ["severity"]},
+            {"factors": ["pain", "pain"]},
+            {"factors": ["pain"], "basis": "code_not_present"},
+        ],
+    )
     def test_a_method_input_without_a_valid_factor_is_refused(self, bad: dict[str, Any]) -> None:
         n = self._nodes()
         with pytest.raises(Exception, match=r"(?i)propert|schema|valid|required"):
             create_edge(n["evaluation"].entity, n["evidence"].entity, CITES_INPUT, properties=bad)
 
     @pytest.mark.spec("req-fedramp-20x-vdr-method-2")
-    def test_one_input_cited_for_two_factors_is_two_edges(self) -> None:
+    def test_one_input_cited_for_two_factors_is_one_edge(self) -> None:
         nodes = [
             _ref_node("e", EVALUATION, EVALUATION_PAYLOAD, name=f"VDR {FINDING_PAYLOAD['source_key']}"),
             _ref_node("v", EVIDENCE, EVIDENCE_PAYLOAD),
         ]
-        edges = [
-            _ref_edge("c1", "e", "v", CITES_INPUT, factor="pain"),
-            _ref_edge("c2", "e", "v", CITES_INPUT, factor="likely_exploitable"),
-        ]
-        for _ in range(2):
+        edges = [_ref_edge("c1", "e", "v", CITES_INPUT, factors=["pain", "likely_exploitable"])]
+        for _ in range(2):  # re-sent, it is found again by (type, evaluation, input): one edge, not two
             result = grift_import(_doc(nodes, edges))
             assert result.success, result.errors
-        assert Edge.objects.filter(edge_type=CITES_INPUT).count() == 2
+        (edge,) = Edge.objects.filter(edge_type=CITES_INPUT)
+        assert edge.properties == {"factors": ["pain", "likely_exploitable"]}
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-9")
+    def test_the_retired_type_still_reads_its_old_shape(self) -> None:
+        """Rows written before v0.4.0 stay readable and deletable by their discriminator."""
+        n = self._nodes()
+        edge = create_edge(n["evaluation"].entity, n["evidence"].entity, RETIRED_INPUT, properties={"factor": "pain"})
+        assert edge.properties == {"factor": "pain"}
 
     # The grid permits an edge when EITHER endpoint's declaration or the edge type's sources and
     # targets allow it, and an endpoint that declares nothing (compliance_core's finding, evidence

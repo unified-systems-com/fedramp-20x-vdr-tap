@@ -25,6 +25,7 @@ fedramp_20x_vdr__vdr_timeframe = "tap_plugin.fedramp_20x_vdr.models.vdr_timefram
 EVALUATES_EXPOSURE__fedramp_20x_vdr = "edges/EVALUATES_EXPOSURE__fedramp_20x_vdr.edge.json"
 CITES_FACTOR_EVIDENCE__fedramp_20x_vdr = "edges/CITES_FACTOR_EVIDENCE__fedramp_20x_vdr.edge.json"
 CITES_METHOD_INPUT__fedramp_20x_vdr = "edges/CITES_METHOD_INPUT__fedramp_20x_vdr.edge.json"
+CITES_INPUT__fedramp_20x_vdr = "edges/CITES_INPUT__fedramp_20x_vdr.edge.json"
 EXPOSES_COMPLIANCE_FINDING__fedramp_20x_vdr = "edges/EXPOSES_COMPLIANCE_FINDING__fedramp_20x_vdr.edge.json"
 AFFECTS_COMPONENT__fedramp_20x_vdr = "edges/AFFECTS_COMPONENT__fedramp_20x_vdr.edge.json"
 RUNS_IN_CONTAINER__fedramp_20x_vdr = "edges/RUNS_IN_CONTAINER__fedramp_20x_vdr.edge.json"
