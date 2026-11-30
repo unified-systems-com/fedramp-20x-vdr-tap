@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.1](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.3.0...v0.3.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* pack closes apart, so a close commits only after every opening batch ([319e763](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/319e7630130a35404651334372016dde4a084af5))
+* write vdr_exposures and vdr_max runs in bounded batches, one document each ([1797e4a](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/1797e4ada869b1f573f03f74ade0d4ddee0218ff))
+* write vdr_exposures and vdr_max runs in bounded batches, one document each ([31b0ecc](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/31b0ecca348045fab2f76ace7fd5af4177e2fe14))
+
 ## [0.3.0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.2.0...v0.3.0) (2026-11-29)
 
 
