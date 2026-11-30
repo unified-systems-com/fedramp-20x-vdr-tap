@@ -113,6 +113,38 @@ class TestExposuresWriteInParts:
         run_exposures(collector)
         assert sent == ["open", "open", "closed"]  # a failure part-way leaves an exposure open, never one closed early
 
+    @pytest.mark.spec("req-fedramp-20x-vdr-chunked-write-3")
+    def test_with_room_to_spare_the_close_still_gets_its_own_document(
+        self, isolate_collector_registry: Any, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+    ) -> None:
+        w = World()
+        package = w.package("openssl")
+        w.container("a", w.image_with(package))
+        gone = w.finding(package, "gone")
+        collector = _collector()
+        run_exposures(collector)
+        patch_node(gone.pk, {"status": "resolved"})
+        w.finding(package, "new1")
+        per_document: list[set[str]] = []
+        original = exposures_module.VdrExposuresCollector.submit_grift
+
+        def spy(self: Any, document: Any, **kwargs: Any) -> Any:
+            per_document.append({n["node"]["status"] for b in document["batches"] for n in b["nodes"]})
+            return original(self, document, **kwargs)
+
+        monkeypatch.setattr(exposures_module.VdrExposuresCollector, "submit_grift", spy)
+        run_exposures(collector)  # the default bound: both fit in one batch, and still are not put in one
+        assert per_document == [{"open"}, {"closed"}]
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-chunked-write-3")
+    def test_a_close_never_shares_a_batch_with_an_opening(self) -> None:
+        """Grok on PR #49: greedy packing put a close in the last opening batch, which could commit before a later
+        opening batch failed. Sections are packed apart, so the closes start a batch of their own."""
+        opening = [_group(n, 0) for n in range(3)]  # one row each
+        closing = [_group(n, 0) for n in range(10, 12)]
+        chunks = [c for section in (opening, closing) for c in chunking.pack(section, max_rows=4)]
+        assert chunks == [opening, closing]  # the opening batch has room for both closes, and takes neither
+
     @pytest.mark.spec("req-fedramp-20x-vdr-chunked-write-4")
     def test_a_refused_batch_leaves_the_earlier_ones_and_the_next_run_sends_the_rest(
         self, isolate_collector_registry: Any, monkeypatch: pytest.MonkeyPatch  # noqa: F811
@@ -121,8 +153,8 @@ class TestExposuresWriteInParts:
         monkeypatch.setattr(chunking, "CHUNK_ROWS", 1)
         build = exposures_module.documents
 
-        def refuse_the_second(groups: Any, batch_of: Any) -> list[dict[str, Any]]:
-            docs = build(groups, batch_of)
+        def refuse_the_second(sections: Any, batch_of: Any) -> list[dict[str, Any]]:
+            docs = build(sections, batch_of)
             # An edge to an entity that does not exist: core refuses that document at validation.
             docs[1]["batches"][0]["edges"][0]["edge"]["to_entity_id"] = "00000000-0000-7000-8000-0000000000ff"
             return docs
@@ -159,8 +191,8 @@ class TestMaxWritesInParts:
         monkeypatch.setattr(chunking, "CHUNK_ROWS", 1)
         build = max_module.documents
 
-        def refuse_the_second(groups: Any, batch_of: Any) -> list[dict[str, Any]]:
-            docs = build(groups, batch_of)
+        def refuse_the_second(sections: Any, batch_of: Any) -> list[dict[str, Any]]:
+            docs = build(sections, batch_of)
             # The edge names an exposure that does not exist: core refuses that document at validation.
             docs[1]["batches"][0]["edges"][0]["edge"]["to_key"]["key"]["finding_source_key"] = "no-such-finding"
             return docs

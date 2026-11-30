@@ -250,7 +250,7 @@ class VdrMaxCollector(CollectorBase):
             groups.append(([node], [edge]))
         counts = {"new_evaluations": len(missing), "reconnected": len(unconnected)}
         # Format "1" header on each document: core refuses format "0" documents from 0.5.0.
-        return documents(groups, lambda nodes, edges, part, parts: cls._batch(nodes, edges, part, parts, counts))
+        return documents([groups], lambda nodes, edges, part, parts: cls._batch(nodes, edges, part, parts, counts))
 
     @staticmethod
     def _batch(nodes: list[dict[str, Any]], edges: list[dict[str, Any]], part: int, parts: int, counts: dict[str, int]) -> dict[str, Any]:

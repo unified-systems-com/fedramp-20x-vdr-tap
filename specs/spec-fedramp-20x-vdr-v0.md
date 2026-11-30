@@ -375,7 +375,7 @@ edge). A reconnected edge, or a reopened or closed exposure node, is a group of 
 the bound is a batch alone.
 
 Every read and every closing decision is made before the first batch is sent, exactly as before. Only the writes are
-split. `vdr_exposures` sends new exposures first, then reopened ones, then closed ones. A refused batch raises and stops
+split. `vdr_exposures` sends new exposures first, then reopened ones, then closed ones, packing the closes apart so no batch holds both. A refused batch raises and stops
 the run. What committed stays, since each batch holds true statements, and the next run's comparison with the held exposures
 sends the rest. Because closes go last, a run that fails part-way leaves an exposure open (the worst case) rather than one
 closed, which an emitter would report as remediated. For a while, new exposures may be open beside ones the reach no
@@ -387,7 +387,7 @@ longer holds; the next complete run closes those.
 | --- | --- | :---: | --- | --- |
 | req-fedramp-20x-vdr-chunked-write-1 | Bounded, Ordered, Never Split | Implemented | `pack` keeps every group exactly once and in order, never puts more than the bound in a chunk unless one group is bigger, and never splits a group, so every ref an edge names is in its own batch. | `tests/test_chunked_write.py::TestPacking`. |
 | req-fedramp-20x-vdr-chunked-write-2 | One Document A Batch | Implemented | A run whose writes exceed the bound submits several GRIFT documents of one batch each, lands the same result as one batch would, and names the batch count in its summary; a second run with nothing changed emits nothing. | Against v0.3.0's collectors the end-to-end tests fail `assert 1 == 3`. |
-| req-fedramp-20x-vdr-chunked-write-3 | Closes Last | Implemented | `vdr_exposures` sends its new and reopened exposures before any closed one. | A failure fails toward open, the worst case. |
+| req-fedramp-20x-vdr-chunked-write-3 | Closes Last | Implemented | `vdr_exposures` sends its new and reopened exposures before any closed one, and no batch holds both a close and an opening, so a close is written only after every opening batch has committed. | A failure fails toward open, the worst case. The sections are packed apart (Grok on PR #49). |
 | req-fedramp-20x-vdr-chunked-write-4 | A Refused Batch Stops The Run And Keeps What Committed | Implemented | A batch refused at validation or while writing fails the run; the batches before it stay on the grid, and the next run sends only what is still missing. | Each document is validated and applied on its own. |
 
 ### Coverage Snapshot Collector

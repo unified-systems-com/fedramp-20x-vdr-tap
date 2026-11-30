@@ -49,11 +49,15 @@ def pack(groups: Sequence[Group], max_rows: int | None = None) -> list[list[Grou
     return chunks
 
 
-def documents(groups: Sequence[Group], batch_of: BatchOf) -> list[Row]:
-    """One GRIFT document per chunk, in order, each with core's format header."""
+def documents(sections: Sequence[Sequence[Group]], batch_of: BatchOf) -> list[Row]:
+    """One GRIFT document per chunk, in order, each with core's format header.
+
+    ``sections`` are packed one after another and never share a chunk, so every row of an earlier section is written
+    before any row of a later one: a later section's first batch is sent only once every earlier batch has committed.
+    """
     from tap_grid.grift.upgrade import build_header
 
-    chunks = pack(groups)
+    chunks = [chunk for section in sections for chunk in pack(section)]
     out: list[Row] = []
     for part, chunk in enumerate(chunks, start=1):
         nodes = [node for group in chunk for node in group[0]]

@@ -279,12 +279,14 @@ class VdrExposuresCollector(CollectorBase):
         *,
         opened_at: str,
     ) -> list[dict[str, Any]]:
-        """The run's writes as bounded batches, one document each: new exposures, then reopened, then closed.
+        """The run's writes as bounded batches, one document each: new exposures, then reopened, then closed, with no batch
+        holding both a close and an opening, so a close is written only after every opening has committed.
 
         A new exposure and a reopened one carry ``opened_at`` the run time; a closed one keeps its own. A new exposure and
         its edges are one group, so they always land together.
         """
-        groups: list[Group] = []
+        opening: list[Group] = []  # new and reopened exposures
+        closing: list[Group] = []  # closed exposures: their own batches, after every opening one has committed
         for index, key in enumerate(new):
             exposure = desired[key]
             ref = f"exposure-{index}"
@@ -295,16 +297,17 @@ class VdrExposuresCollector(CollectorBase):
                 edges.append(self._edge(f"runs-in-{index}", ref, RUNS_IN_EDGE, exposure.container_id))
             if exposure.key[3] == "program" and exposure.owner_id:
                 edges.append(self._edge(f"owned-by-{index}", ref, OWNED_BY_EDGE, exposure.owner_id))
-            groups.append(([self._node(ref, exposure.fields, "open", exposure.name, opened_at)], edges))
+            opening.append(([self._node(ref, exposure.fields, "open", exposure.name, opened_at)], edges))
         # A status change re-sends the node under its key with every field it holds; its edges are kept as they are.
         for prefix, keys, status in (("reopen", reopen, "open"), ("close", close, "closed")):
             for index, key in enumerate(keys):
                 row = held[key]
                 fields = dict(zip(EXPOSURE_KEY_FIELDS, key, strict=True))
                 when = opened_at if status == "open" else row.opened_at.isoformat()
-                groups.append(([self._node(f"{prefix}-{index}", fields, status, row.name or row.finding_source_key, when)], []))
+                section = opening if status == "open" else closing
+                section.append(([self._node(f"{prefix}-{index}", fields, status, row.name or row.finding_source_key, when)], []))
         counts = {"new": len(new), "closed": len(close), "reopened": len(reopen)}
-        return documents(groups, lambda nodes, edges, part, parts: self._batch(nodes, edges, part, parts, counts))
+        return documents([opening, closing], lambda nodes, edges, part, parts: self._batch(nodes, edges, part, parts, counts))
 
     @staticmethod
     def _batch(nodes: list[dict[str, Any]], edges: list[dict[str, Any]], part: int, parts: int, counts: dict[str, int]) -> dict[str, Any]:
