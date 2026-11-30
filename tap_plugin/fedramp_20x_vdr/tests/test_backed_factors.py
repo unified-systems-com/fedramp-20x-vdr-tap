@@ -11,6 +11,7 @@ from tap_plugin.fedramp_20x_vdr.evaluations import backed_factors
 from tap_plugin.fedramp_20x_vdr.tests.grid import (
     CITES_FACTOR,
     EVALUATES,
+    RETIRED_INPUT,
     back_with_evidence,
     back_with_input,
     evaluation,
@@ -35,7 +36,7 @@ def _all(x: Entity, scheme: str = "max") -> dict[str, Any]:
 
 @pytest.fixture
 def algo(method_registry: Any) -> Any:
-    method_registry.register_method(scheme="algo", evaluator="algo", collector=("tests", "algo"), accepts_evidence=False)
+    method_registry.register_method(scheme="algo", evaluator="algo", collector=("tests", "algo"), accepts_evidence=False, documented_defaults=())
     return method_registry
 
 
@@ -231,7 +232,7 @@ class TestMethodBacking:
 
     @pytest.mark.spec("req-fedramp-20x-vdr-effective-6")
     def test_evidence_on_a_scheme_registered_with_accepts_evidence_backs(self, method_registry: Any) -> None:
-        method_registry.register_method(scheme="open", evaluator="open", collector=("t", "o"), accepts_evidence=True)
+        method_registry.register_method(scheme="open", evaluator="open", collector=("t", "o"), accepts_evidence=True, documented_defaults=())
         f = finding("a")
         x = exposure(f)
         back_with_evidence(evaluation(x, "open", likely_exploitable=False, **WHO), f, "likely_exploitable")
@@ -242,3 +243,77 @@ class TestMethodBacking:
         x = exposure(finding("a"))
         back_with_input(evaluation(x, "algo", pain="N2", **METHOD), "pain")
         assert _all(x, "max") == NONE
+
+
+@pytest.fixture
+def documented(method_registry: Any) -> Any:
+    """A method that documents two defaults."""
+    method_registry.register_method(
+        scheme="algo",
+        evaluator="algo",
+        collector=("tests", "algo"),
+        accepts_evidence=False,
+        documented_defaults=("missing_is_high", "unobserved_is_likely"),
+    )
+    return method_registry
+
+
+class TestDocumentedDefaults:
+    """req-fedramp-20x-vdr-method-6: a value resting on a documented default is backed by the column, with no edge."""
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-6")
+    def test_a_declared_default_in_the_column_backs_its_factor(self, documented: Any) -> None:
+        x = exposure(finding("a"))
+        evaluation(
+            x,
+            "algo",
+            pain="N5",
+            likely_exploitable=True,
+            method_defaults={"pain": ["missing_is_high"], "likely_exploitable": ["unobserved_is_likely"]},
+            **METHOD,
+        )
+        assert _all(x, "algo") == {**NONE, "pain": "N5", "likely_exploitable": True}
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-6")
+    def test_an_undeclared_name_backs_nothing(self, documented: Any) -> None:
+        x = exposure(finding("a"))
+        evaluation(x, "algo", pain="N5", method_defaults={"pain": ["missing_is_high", "invented"]}, **METHOD)
+        assert _all(x, "algo") == NONE  # fail closed: one undeclared name and the factor is unbacked
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-6")
+    def test_a_default_named_for_one_factor_backs_only_that_factor(self, documented: Any) -> None:
+        x = exposure(finding("a"))
+        evaluation(x, "algo", pain="N5", likely_exploitable=True, method_defaults={"pain": ["missing_is_high"]}, **METHOD)
+        assert _all(x, "algo") == {**NONE, "pain": "N5"}
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-6")
+    def test_the_column_obeys_the_same_bounds_as_an_edge(self, documented: Any) -> None:
+        names = {"pain": ["missing_is_high"]}
+        late = exposure(finding("a"), opened_at="2026-11-29T10:00:00+00:00")  # reopened after the run
+        evaluation(late, "algo", pain="N5", method_defaults=names, **METHOD)
+        stranger = exposure(finding("b"))
+        evaluation(stranger, "algo", pain="N5", method_defaults=names, evaluator="someone.else", evaluated_at=METHOD["evaluated_at"])
+        assert _all(late, "algo") == NONE and _all(stranger, "algo") == NONE
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-6")
+    def test_a_method_declaring_no_defaults_cannot_be_backed_by_the_column(self, algo: Any) -> None:
+        x = exposure(finding("a"))
+        evaluation(x, "algo", pain="N5", method_defaults={"pain": ["missing_is_high"]}, **METHOD)
+        assert _all(x, "algo") == NONE
+
+
+class TestOneInputManyFactors:
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-2")
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-3")
+    def test_one_edge_listing_two_factors_backs_both(self, algo: Any) -> None:
+        x = exposure(finding("a"))
+        back_with_input(evaluation(x, "algo", pain="N3", likely_exploitable=False, **METHOD), ["pain", "likely_exploitable"])
+        assert _all(x, "algo") == {**NONE, "pain": "N3", "likely_exploitable": False}
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-method-9")
+    def test_a_retired_per_factor_edge_backs_nothing(self, algo: Any) -> None:
+        """Negative control on v0.3: this edge backed `pain` then; from v0.4.0 it backs nothing."""
+        x = exposure(finding("a"))
+        e = evaluation(x, "algo", pain="N3", **METHOD)
+        create_edge(e, evidence("old-input"), RETIRED_INPUT, {"factor": "pain"})
+        assert _all(x, "algo") == NONE

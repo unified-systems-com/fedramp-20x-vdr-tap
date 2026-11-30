@@ -1,0 +1,37 @@
+{
+  "slug": "CITES_INPUT__fedramp_20x_vdr",
+  "name": "Cites Input",
+  "description": "A VDR evaluation written by a method relies on this node for the factors listed in `factors` (likely_exploitable, internet_reachable, pain): a record the method computed from, or a vulnerability fact it used. Open target. One edge per evaluation and input: an input that backs two factors is one edge listing both. A method's documented defaults are not cited here; the evaluation names them in its `method_defaults` column. A listed factor counts only when the evaluation's scheme is registered, its evaluator equals the registered evaluator and evaluated_at is set and not before the exposure's opened_at. That the inputs support the value is attested by the method and is not re-computed here. Replaces CITES_METHOD_INPUT in v0.4.0.",
+  "sources": [
+    "fedramp_20x_vdr__vdr_evaluation"
+  ],
+  "property_schema": {
+    "type": "object",
+    "required": [
+      "factors"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "factors": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "enum": [
+            "likely_exploitable",
+            "internet_reachable",
+            "pain"
+          ]
+        },
+        "description": "The factors this input backs."
+      }
+    }
+  },
+  "identity": {
+    "discriminators": []
+  },
+  "default_dimensions": {
+    "fedramp.rule": "vdr"
+  }
+}
