@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from tap_cares import NOT_CONFIGURABLE
 from tap_cares.collectors import CollectorBase
@@ -52,6 +52,9 @@ from ...exposures import (
 )
 from ...models.vdr_exposure import VdrExposure
 from ...searches.reach import CONCERNS_EDGE, reach_rows
+
+if TYPE_CHECKING:
+    from tap_cares.run_context import CollectionContext
 
 BATCH_SOURCE = "plugins.fedramp_20x_vdr.collectors.vdr_exposures"
 DIMENSIONS = {"fedramp.rule": "vdr"}
@@ -91,11 +94,16 @@ class VdrExposuresCollector(CollectorBase):
 
     db_alias = "default"
 
-    def run(self) -> None:
-        self.record_info(_SITE_RUN_STARTED, "RUN_STARTED", "Reading open findings that concern a vulnerability, and their reach.")
-        self.declare_no_surfaces()
+    def run(self, ctx: CollectionContext) -> None:
+        report = ctx.report
+        # A derived run: it reads the grid, not an account, surface or stream of a source system, so it
+        # declares no scopes (req-tap-cares-run-conclusion-2). A run that stops raises, and closes
+        # failed / error with its diagnostics kept.
+        report.declare_no_scopes()
+        report.info(_SITE_RUN_STARTED, "RUN_STARTED", "Reading open findings that concern a vulnerability, and their reach.")
+        ctx.declare_no_surfaces()
 
-        linked = self._open_linked_findings()  # finding id -> (source, source_key)
+        linked = self._open_linked_findings(ctx)  # finding id -> (source, source_key)
         rows = reach_rows({}, db_alias=self.db_alias)
         implied = exposure_rows(rows, db_alias=self.db_alias)
 
@@ -105,6 +113,7 @@ class VdrExposuresCollector(CollectorBase):
         missing_rows = sorted(f for f in linked if f not in rows_by_finding)
         if missing_rows:
             self._inconsistent(
+                ctx,
                 f"{len(missing_rows)} open linked finding(s) have no reach row; every such finding has at least one, "
                 "so the reads disagree and nothing was submitted.",
                 len(missing_rows),
@@ -142,30 +151,35 @@ class VdrExposuresCollector(CollectorBase):
                 confirmed[finding_id] = {k for k, x in again.exposures.items() if x.finding_id == finding_id}
             if confirmed[finding_id] != reach_keys_of.get(finding_id, set()):
                 self._inconsistent(
+                    ctx,
                     "A second reach read scoped to one finding disagrees with the first; nothing was submitted.", 1
                 )
             close.append(key)
 
-        self._warn(implied)
+        self._warn(ctx, implied)
         open_count = len(desired)
         if not new and not reopen and not close:
-            self.summary = f"No changes: {open_count} open exposure(s) for {len(linked)} open linked finding(s)."
-            self.record_info(_SITE_NOTHING_TO_DO, "NOTHING_TO_DO", self.summary)
+            summary = f"No changes: {open_count} open exposure(s) for {len(linked)} open linked finding(s)."
+            report.set_summary(summary)
+            report.info(_SITE_NOTHING_TO_DO, "NOTHING_TO_DO", summary)
             return
 
         docs = self._documents(desired, held, new, reopen, close, opened_at=datetime.now(UTC).isoformat())
         for document in docs:
             # In order, closes last: a refused batch raises and stops the run, so a failure leaves an exposure open
             # (the worst case) rather than closed (reported remediated). What committed stays; the next run sends the rest.
-            self.submit_grift(document)
-        self.summary = (
+            ctx.submit_grift(document)
+        summary = (
             f"Submitted {len(new)} new exposure(s), closed {len(close)} and reopened {len(reopen)} in {len(docs)} "
             f"batch(es); {open_count} open exposure(s) for {len(linked)} open linked finding(s)."
         )
-        self.record_info(
+        report.set_summary(summary)
+        for label, value in (("new", len(new)), ("closed", len(close)), ("reopened", len(reopen)), ("open", open_count)):
+            report.count(label, value)
+        report.info(
             _SITE_BATCH_SUBMITTED,
             "BATCH_SUBMITTED",
-            self.summary,
+            summary,
             message_data={
                 "new": len(new),
                 "closed": len(close),
@@ -177,13 +191,13 @@ class VdrExposuresCollector(CollectorBase):
 
     # --- reads -------------------------------------------------------------------------------------------------------
 
-    def _open_linked_findings(self) -> dict[str, tuple[str, str]]:
+    def _open_linked_findings(self, ctx: CollectionContext) -> dict[str, tuple[str, str]]:
         envelope = execute_gryphon_raw(OPEN_LINKED_FINDINGS, {})
         rows = envelope.get("rows")
         if rows is None and envelope.get("nodes") == [] and envelope.get("edges") == []:
             rows = []  # a query that matches nothing returns the bare empty envelope (observed 2026-10-19)
         if not isinstance(rows, list):
-            self.record_error(
+            ctx.report.error(
                 _SITE_READ_SHAPE,
                 "READ_SHAPE",
                 "The Gryphon read did not return a list of rows.",
@@ -219,14 +233,14 @@ class VdrExposuresCollector(CollectorBase):
                 return False  # still open and linked: the set read missed it, so nothing closes
         return True
 
-    def _inconsistent(self, message: str, count: int) -> None:
-        self.record_error(_SITE_INCONSISTENT_READ, "INCONSISTENT_READ", message, message_data={"count": count})
+    def _inconsistent(self, ctx: CollectionContext, message: str, count: int) -> None:
+        ctx.report.error(_SITE_INCONSISTENT_READ, "INCONSISTENT_READ", message, message_data={"count": count})
         raise VdrExposuresCollectorError("The reads are inconsistent; nothing was submitted.")
 
-    def _warn(self, implied: Any) -> None:
+    def _warn(self, ctx: CollectionContext, implied: Any) -> None:
         if implied.degraded:
             by_type = ", ".join(f"{n} to {t}" for t, n in sorted(implied.degraded.items()))
-            self.record_warn(
+            ctx.report.warn(
                 _SITE_DEGRADED,
                 "UNREFERENCEABLE_NODES",
                 f"{sum(implied.degraded.values())} reference(s) could not be made, because the type declares no natural "
@@ -236,7 +250,7 @@ class VdrExposuresCollector(CollectorBase):
             )
         if implied.merged:
             by_type = ", ".join(f"{n} because of {t}" for t, n in sorted(implied.merged.items()))
-            self.record_warn(
+            ctx.report.warn(
                 _SITE_MERGED,
                 "DEGRADED_ROWS_MERGED",
                 f"{sum(implied.merged.values())} reach row(s) degraded to the key of another row of the same finding and "
@@ -245,7 +259,7 @@ class VdrExposuresCollector(CollectorBase):
                 message_data={"by_type": dict(sorted(implied.merged.items()))},
             )
         if implied.unkeyed_findings:
-            self.record_warn(
+            ctx.report.warn(
                 _SITE_UNKEYED,
                 "UNKEYED_FINDINGS",
                 f"{len(implied.unkeyed_findings)} finding(s) have no source or source_key, so no exposure can name them; "

@@ -14,6 +14,7 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
+from tap_cares.run_context import CollectionContext
 import tap_plugin.compliance_core.models as compliance  # noqa: F401 - trigger model registration
 import tap_plugin.computing_core.models as computing  # noqa: F401 - trigger model registration
 import tap_plugin.fedramp_20x_vdr.models as vdr  # noqa: F401 - trigger model registration
@@ -24,7 +25,8 @@ from tap_plugin.fedramp_20x_vdr.exposures import node_ref, open_exposure_rows
 from tap_plugin.fedramp_20x_vdr.searches import reach
 
 from tap.pytest_harness import isolated_registry
-from tap_cares.models import CollectionJobStatus, Collector
+from tap_cares.models import Collector
+from tap_plugin.fedramp_20x_vdr.tests._report import entries, summary_of
 from tap_cares.registry import collector_registry, reconcile_collector_nodes, register_collector
 from tap_cares.services import run_collection
 from tap_cares.tests.fakes import seed_test_configurations
@@ -128,8 +130,8 @@ def _collector() -> Collector:
 def _run(collector: Collector, *, ok: bool = True) -> Any:
     job = run_collection(collector)
     job.refresh_from_db()
-    expected = CollectionJobStatus.SUCCESSFUL.value if ok else CollectionJobStatus.FAILED.value
-    assert job.status == expected, (job.status, job.summary, job.results)
+    expected = ("complete", "complete") if ok else ("failed", "failed")
+    assert (job.status, job.conclusion) == expected, (job.status, job.conclusion, job.report)
     return job
 
 
@@ -143,7 +145,7 @@ def _targets(x: Any, edge_type: str) -> list[str]:
 
 
 def _codes(job: Any, level: str) -> list[str]:
-    return [m.get("message_code") for m in job.results.get(level, [])]
+    return [m.get("message_code") for m in entries(job, level)]
 
 
 class TestNodeReference:
@@ -206,6 +208,7 @@ class TestModel:
 class TestEqualsTheReach:
     @pytest.mark.spec("req-fedramp-20x-vdr-exposure-1")
     @pytest.mark.spec("req-fedramp-20x-vdr-exposure-3")
+    @pytest.mark.spec("req-fedramp-20x-vdr-collector-10")
     @pytest.mark.spec("req-fedramp-20x-vdr-exposure-collector-1")
     def test_a_finding_in_an_image_three_containers_run_is_three_exposures_with_their_edges(
         self, isolate_collector_registry: Any
@@ -227,7 +230,10 @@ class TestEqualsTheReach:
             assert _targets(x, exposures.RUNS_IN_EDGE) == [str(container.pk)]
             assert _targets(x, exposures.OWNED_BY_EDGE) == [], "a container owner gets no second edge"
             assert Entity.objects.get(pk=x.entity_id).name == f"f1 on {container.name}"
-        assert "3 new exposure" in job.summary
+        assert "3 new exposure" in summary_of(job)
+        # req-fedramp-20x-vdr-collector-10: no scopes, and the run's own counts on the report.
+        assert job.report["scopes_declared"] == "none"
+        assert job.report["counts"]["component"] == {"new": 3, "closed": 0, "reopened": 0, "open": 3}
 
     @pytest.mark.spec("req-fedramp-20x-vdr-exposure-3")
     def test_a_finding_with_no_carrier_is_one_none_exposure_with_only_its_finding_edge(
@@ -255,9 +261,9 @@ class TestEqualsTheReach:
         _run(collector)
         before = {k: Entity.objects.get(pk=x.entity_id).version for k, x in _exposures().items()}
         submitted: list[Any] = []
-        monkeypatch.setattr(VdrExposuresCollector, "submit_grift", lambda self, doc, **kw: submitted.append(doc))
+        monkeypatch.setattr(CollectionContext, "submit_grift", lambda self, doc, **kw: submitted.append(doc))
         job = _run(collector)
-        assert submitted == [] and "No changes" in job.summary
+        assert submitted == [] and "No changes" in summary_of(job)
         assert {k: Entity.objects.get(pk=x.entity_id).version for k, x in _exposures().items()} == before
 
     @pytest.mark.spec("req-fedramp-20x-vdr-exposure-collector-5")
@@ -269,13 +275,13 @@ class TestEqualsTheReach:
         w.container("a", w.image_with(package))
         w.finding(package, "f1")
         calls: list[Any] = []
-        original = VdrExposuresCollector.submit_grift
+        original = CollectionContext.submit_grift
 
         def spy(self: Any, document: Any, **kwargs: Any) -> Any:
             calls.append((len(document["batches"]), document["metadata"] == build_header(document), kwargs))
             return original(self, document, **kwargs)
 
-        monkeypatch.setattr(VdrExposuresCollector, "submit_grift", spy)
+        monkeypatch.setattr(CollectionContext, "submit_grift", spy)
         _run(_collector())
         assert calls == [(1, True, {})]
 
@@ -323,7 +329,7 @@ class TestDegradation:
         assert x.component_ref == package_ref("openssl")
         assert _targets(x, exposures.RUNS_IN_EDGE) == [] and _targets(x, exposures.OWNED_BY_EDGE) == []
         assert _targets(x, exposures.EXPOSES_EDGE) == [str(finding.pk)], "the finding stays visible"
-        (warning,) = [m for m in job.results["warn"] if m.get("message_code") == "UNREFERENCEABLE_NODES"]
+        (warning,) = [m for m in entries(job, "warn") if m.get("message_code") == "UNREFERENCEABLE_NODES"]
         assert C + "application_flow" in warning["message"]
 
     @pytest.mark.spec("req-fedramp-20x-vdr-exposure-4")
@@ -354,7 +360,7 @@ class TestDegradation:
         assert len(reach.reach_rows()) == 2, "two containers run the image: two reach rows"
         job = _run(_collector())
         assert len(_exposures()) == 1
-        (warning,) = [m for m in job.results["warn"] if m.get("message_code") == "DEGRADED_ROWS_MERGED"]
+        (warning,) = [m for m in entries(job, "warn") if m.get("message_code") == "DEGRADED_ROWS_MERGED"]
         assert C + "application_flow" in warning["message"]
         (row,) = open_exposure_rows()
         assert row["merged"] == 2 and row["container_id"] is None
@@ -382,7 +388,7 @@ class TestOpenAndClose:
         after = _exposures()
         assert {k: (x.entity_id, _targets(x, exposures.RUNS_IN_EDGE)) for k, x in after.items()} == before
         assert {x.status for x in after.values()} == {"closed"}
-        assert "closed 2" in job.summary
+        assert "closed 2" in summary_of(job)
 
     @pytest.mark.spec("req-fedramp-20x-vdr-exposure-collector-3")
     def test_a_container_that_stops_running_the_image_closes_only_its_exposure(self, isolate_collector_registry: Any) -> None:
@@ -411,7 +417,7 @@ class TestOpenAndClose:
         assert patch_node(finding_id, {"status": "open"}).success
         job = _run(collector)
         again = _exposures()
-        assert {x.status for x in again.values()} == {"open"} and "reopened 2" in job.summary
+        assert {x.status for x in again.values()} == {"open"} and "reopened 2" in summary_of(job)
         assert {k: x.entity_id for k, x in again.items()} == {k: v[0] for k, v in first.items()}
         assert all(again[k].opened_at > first[k][1] for k in first)
         assert vdr.VdrExposure.objects.live().count() == 2

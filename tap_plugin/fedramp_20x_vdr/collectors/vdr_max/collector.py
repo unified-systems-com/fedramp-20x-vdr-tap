@@ -21,13 +21,16 @@ Spec: specs/spec-fedramp-20x-vdr-v0.md (req-fedramp-20x-vdr-collector).
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from tap_cares import NOT_CONFIGURABLE
 from tap_cares.collectors import CollectorBase
 from tap_grid.gryphon.executor import execute_gryphon_raw
 
 from ...chunking import Group, documents
+
+if TYPE_CHECKING:
+    from tap_cares.run_context import CollectionContext
 
 EXPOSURE_TYPE = "fedramp_20x_vdr__vdr_exposure"
 EVALUATION_TYPE = "fedramp_20x_vdr__vdr_evaluation"
@@ -91,26 +94,31 @@ class VdrMaxCollector(CollectorBase):
     OVERLAP_WITHIN_CONFIGURATION = False
     OVERLAP_ACROSS_CONFIGURATIONS = False
 
-    def run(self) -> None:
-        self.record_info(_SITE_RUN_STARTED, "RUN_STARTED", "Reading open exposures.")
+    def run(self, ctx: CollectionContext) -> None:
+        report = ctx.report
+        # A derived run: it reads the grid, not an account, surface or stream of a source system, so it
+        # declares no scopes (req-tap-cares-run-conclusion-2). A run that stops raises, and closes
+        # failed / error with its diagnostics kept (req-fedramp-20x-vdr-collector-10).
+        report.declare_no_scopes()
+        report.info(_SITE_RUN_STARTED, "RUN_STARTED", "Reading open exposures.")
         # The run reads the grid, not a listing surface in a source system, so there is no
         # completeness to claim; say so on the record rather than leave it silent.
-        self.declare_no_surfaces()
+        ctx.declare_no_surfaces()
 
-        exposures, unkeyed = self._read_keys(OPEN_EXPOSURES)
+        exposures, unkeyed = self._read_keys(ctx, OPEN_EXPOSURES)
         # The existing set is read last, directly before the batch is built and submitted, to keep
         # the window as short as it can be. It cannot be closed: a GRIFT node under an existing key
         # REPLACES the row (pinned by tests/test_vdr_evaluation.py), so an evaluation a person wrote
         # between this read and the submit would be blanked. The window is milliseconds, the collector
         # is the step-0 bootstrap, and the old values stay in the node's history.
-        connected, _ = self._read_keys(CONNECTED_EVALUATIONS)
-        existing, _ = self._read_keys(EXISTING_EVALUATIONS)
+        connected, _ = self._read_keys(ctx, CONNECTED_EVALUATIONS)
+        existing, _ = self._read_keys(ctx, EXISTING_EVALUATIONS)
         if connected - existing:
             # Every connected evaluation is an evaluation, so the connected set can never hold a key
             # the existing set lacks. If it does, one of the two reads was wrong (an empty or partial
             # answer taken for the whole), and sending identity-only nodes on that basis would blank
             # evaluations people wrote. Stop; submit nothing.
-            self.record_error(
+            report.error(
                 _SITE_INCONSISTENT_READ,
                 "INCONSISTENT_READ",
                 f"{len(connected - existing)} connected evaluation(s) are missing from the existing set; "
@@ -120,7 +128,7 @@ class VdrMaxCollector(CollectorBase):
             raise VdrMaxCollectorError("The evaluation reads are inconsistent; nothing was submitted.")
 
         if unkeyed:
-            self.record_warn(
+            report.warn(
                 _SITE_UNKEYED_EXPOSURES,
                 "UNKEYED_EXPOSURES",
                 f"{unkeyed} open exposure(s) have no finding source, source_key or owner_kind, so no evaluation can "
@@ -136,22 +144,26 @@ class VdrMaxCollector(CollectorBase):
         unconnected = sorted((existing - connected) & exposures)
         skipped = f"; {unkeyed} skipped for want of a key." if unkeyed else "."
         if not missing and not unconnected:
-            self.summary = f"No new evaluations: {len(exposures)} open exposure(s), all already evaluated{skipped}"
-            self.record_info(_SITE_NOTHING_TO_DO, "NOTHING_TO_DO", self.summary)
+            summary = f"No new evaluations: {len(exposures)} open exposure(s), all already evaluated{skipped}"
+            report.set_summary(summary)
+            report.info(_SITE_NOTHING_TO_DO, "NOTHING_TO_DO", summary)
             return
 
         docs = self._documents(missing, unconnected)
         for document in docs:
             # In order; a refused batch raises and stops the run. What committed stays, and the next run sends the rest.
-            self.submit_grift(document)
-        self.summary = (
+            ctx.submit_grift(document)
+        summary = (
             f"Submitted {len(missing)} new evaluation(s) and reconnected {len(unconnected)} for "
             f"{len(exposures)} open exposure(s) in {len(docs)} batch(es){skipped}"
         )
-        self.record_info(
+        report.set_summary(summary)
+        report.count("new_evaluations", len(missing))
+        report.count("reconnected", len(unconnected))
+        report.info(
             _SITE_BATCH_SUBMITTED,
             "BATCH_SUBMITTED",
-            self.summary,
+            summary,
             message_data={
                 "new_evaluations": len(missing),
                 "reconnected": len(unconnected),
@@ -160,7 +172,7 @@ class VdrMaxCollector(CollectorBase):
             },
         )
 
-    def _read_keys(self, query: str) -> tuple[set[Key], int]:
+    def _read_keys(self, ctx: CollectionContext, query: str) -> tuple[set[Key], int]:
         """Run a Gryphon query that returns exposure-key rows; split off the ones with no usable key."""
         envelope = execute_gryphon_raw(query, {})
         rows = envelope.get("rows")
@@ -169,7 +181,7 @@ class VdrMaxCollector(CollectorBase):
             # no "rows" key at all. That is an answer (zero rows), not a malformed reply.
             rows = []
         if not isinstance(rows, list):
-            self.record_error(
+            ctx.report.error(
                 _SITE_READ_SHAPE,
                 "READ_SHAPE",
                 "The Gryphon read did not return a list of rows.",

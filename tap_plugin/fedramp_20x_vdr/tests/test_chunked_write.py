@@ -9,12 +9,14 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from tap_cares.run_context import CollectionContext
 import tap_plugin.compliance_core.models as compliance  # noqa: F401 - trigger model registration
 import tap_plugin.computing_core.models as computing  # noqa: F401 - trigger model registration
 import tap_plugin.fedramp_20x_vdr.models as vdr
 from tap_plugin.fedramp_20x_vdr import chunking
 from tap_plugin.fedramp_20x_vdr.collectors.vdr_exposures import collector as exposures_module
 from tap_plugin.fedramp_20x_vdr.collectors.vdr_max import collector as max_module
+from tap_plugin.fedramp_20x_vdr.tests._report import summary_of
 from tap_plugin.fedramp_20x_vdr.tests.grid import exposure, finding
 
 from tap_grid.models import Batch
@@ -85,8 +87,8 @@ class TestExposuresWriteInParts:
         job = run_exposures(collector)
         assert _batches(exposures_module.BATCH_SOURCE) == 3
         assert len(vdr.VdrExposure.objects.live().filter(status="open")) == 3
-        assert "in 3 batch(es)" in job.summary
-        assert "No changes" in run_exposures(collector).summary
+        assert "in 3 batch(es)" in summary_of(job)
+        assert "No changes" in summary_of(run_exposures(collector))
 
     @pytest.mark.spec("req-fedramp-20x-vdr-chunked-write-3")
     def test_closes_are_written_after_new_exposures(
@@ -103,13 +105,13 @@ class TestExposuresWriteInParts:
         w.finding(package, "new2")
         monkeypatch.setattr(chunking, "CHUNK_ROWS", 1)
         sent: list[str] = []
-        original = exposures_module.VdrExposuresCollector.submit_grift
+        original = CollectionContext.submit_grift
 
         def spy(self: Any, document: Any, **kwargs: Any) -> Any:
             sent.extend(n["node"]["status"] for b in document["batches"] for n in b["nodes"])
             return original(self, document, **kwargs)
 
-        monkeypatch.setattr(exposures_module.VdrExposuresCollector, "submit_grift", spy)
+        monkeypatch.setattr(CollectionContext, "submit_grift", spy)
         run_exposures(collector)
         assert sent == ["open", "open", "closed"]  # a failure part-way leaves an exposure open, never one closed early
 
@@ -126,13 +128,13 @@ class TestExposuresWriteInParts:
         patch_node(gone.pk, {"status": "resolved"})
         w.finding(package, "new1")
         per_document: list[set[str]] = []
-        original = exposures_module.VdrExposuresCollector.submit_grift
+        original = CollectionContext.submit_grift
 
         def spy(self: Any, document: Any, **kwargs: Any) -> Any:
             per_document.append({n["node"]["status"] for b in document["batches"] for n in b["nodes"]})
             return original(self, document, **kwargs)
 
-        monkeypatch.setattr(exposures_module.VdrExposuresCollector, "submit_grift", spy)
+        monkeypatch.setattr(CollectionContext, "submit_grift", spy)
         run_exposures(collector)  # the default bound: both fit in one batch, and still are not put in one
         assert per_document == [{"open"}, {"closed"}]
 
@@ -165,7 +167,7 @@ class TestExposuresWriteInParts:
         assert len(vdr.VdrExposure.objects.live()) == 1  # the first batch committed on its own
         monkeypatch.setattr(exposures_module, "documents", build)
         job = run_exposures(collector)
-        assert "Submitted 1 new exposure" in job.summary and len(vdr.VdrExposure.objects.live()) == 2
+        assert "Submitted 1 new exposure" in summary_of(job) and len(vdr.VdrExposure.objects.live()) == 2
 
 
 @pytestmark_db
@@ -180,7 +182,7 @@ class TestMaxWritesInParts:
         job = run_max(_register())
         assert _batches(max_module.BATCH_SOURCE) == 3
         assert len(_evaluations()) == 3
-        assert "in 3 batch(es)" in job.summary
+        assert "in 3 batch(es)" in summary_of(job)
 
     @pytest.mark.spec("req-fedramp-20x-vdr-chunked-write-4")
     def test_a_refused_batch_leaves_the_earlier_ones_and_the_next_run_sends_the_rest(
@@ -199,13 +201,13 @@ class TestMaxWritesInParts:
 
         monkeypatch.setattr(max_module, "documents", refuse_the_second)
         collector = _register()
-        from tap_cares.models import CollectionJobStatus
+        from tap_cares.runs import RunStatus
         from tap_cares.services import run_collection
 
         job = run_collection(collector)
         job.refresh_from_db()
-        assert job.status == CollectionJobStatus.FAILED.value
+        assert job.status == RunStatus.FAILED.value
         assert len(_evaluations()) == 1
         monkeypatch.setattr(max_module, "documents", build)
-        assert "Submitted 1 new evaluation" in run_max(collector).summary
+        assert "Submitted 1 new evaluation" in summary_of(run_max(collector))
         assert len(_evaluations()) == 2
