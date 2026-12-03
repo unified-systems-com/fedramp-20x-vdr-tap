@@ -12,13 +12,16 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
+from tap_cares.run_context import CollectionContext
 import tap_plugin.compliance_core.models as compliance  # noqa: F401 - trigger model registration
 import tap_plugin.fedramp_20x_vdr.models as vdr  # noqa: F401 - trigger model registration
 from tap_plugin.fedramp_20x_vdr.collectors.vdr_max.collector import VdrMaxCollector
 from tap_plugin.fedramp_20x_vdr.tests.grid import KEY_FIELDS, evaluation, exposure, finding
 
 from tap.pytest_harness import isolated_registry
-from tap_cares.models import CollectionJobStatus, Collector
+from tap_cares.models import Collector
+from tap_plugin.fedramp_20x_vdr.tests._report import entries, summary_of
+from tap_cares.runs import RunStatus
 from tap_cares.registry import collector_registry, reconcile_collector_nodes, register_collector
 from tap_cares.services import run_collection
 from tap_cares.tests.fakes import seed_test_configurations
@@ -62,7 +65,7 @@ def _register(key: str = "vdr-max") -> Collector:
 def _run(collector: Collector) -> Any:
     job = run_collection(collector)
     job.refresh_from_db()
-    assert job.status == CollectionJobStatus.SUCCESSFUL.value, (job.summary, job.results)
+    assert (job.status, job.conclusion) == ("complete", "complete"), job.report
     return job
 
 
@@ -89,7 +92,15 @@ class TestDefinitionOfDone:
         for e in evaluations.values():
             assert all(getattr(e, f) is None for f in FACTORS), "every factor is unobserved"
             assert e.scheme == "max"
-        assert "3 new evaluation" in job.summary
+        assert "3 new evaluation" in summary_of(job)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-collector-10")
+    def test_the_run_reports_no_scopes_and_its_counts(self, isolate_collector_registry: Any) -> None:
+        exposure(finding("a"))
+        job = _run(_register())
+        assert job.report["scopes_declared"] == "none" and job.report["scopes"] == []
+        assert job.report["counts"]["component"] == {"new_evaluations": 1, "reconnected": 0}
+        assert job.report["counts"]["diagnostics"]["info"]["by_code"]["BATCH_SUBMITTED"] == 1
 
     @pytest.mark.spec("req-fedramp-20x-vdr-collector-1")
     def test_each_evaluation_is_tied_to_its_own_exposure_and_copies_its_key(self, isolate_collector_registry: Any) -> None:
@@ -143,11 +154,11 @@ class TestWhatItLeavesAlone:
         assert not Edge.objects.filter(edge_type=EVALUATES).exists()
         collector = _register()
         job = _run(collector)
-        assert "reconnected 1" in job.summary and "0 new evaluation" in job.summary
+        assert "reconnected 1" in summary_of(job) and "0 new evaluation" in summary_of(job)
         assert [str(e.to_entity_id) for e in Edge.objects.filter(edge_type=EVALUATES)] == [str(x.pk)]
         assert _evaluations()[("orphan", "")].rationale == "typed by hand"
         assert len(_evaluations()) == 1, "no second evaluation was made"
-        assert "No new evaluations" in _run(collector).summary, "and the next run has nothing left to do"
+        assert "No new evaluations" in summary_of(_run(collector)), "and the next run has nothing left to do"
 
     def test_a_closed_exposure_keeps_its_evaluation(self, isolate_collector_registry: Any) -> None:
         x = exposure(finding("will-close"))
@@ -173,7 +184,7 @@ class TestIdempotence:
         after = {k: (e.entity_id, _entity(e.entity_id).version) for k, e in _evaluations().items()}
         assert before == after
         assert Edge.objects.filter(edge_type=EVALUATES).count() == edges_before == 2
-        assert "No new evaluations" in second.summary
+        assert "No new evaluations" in summary_of(second)
 
     def test_a_new_exposure_is_picked_up_on_the_next_run(self, isolate_collector_registry: Any) -> None:
         exposure(finding("old"))
@@ -190,7 +201,7 @@ class TestReadsThatDisagree:
     def _failing_run(self, collector: Collector) -> Any:
         job = run_collection(collector)
         job.refresh_from_db()
-        assert job.status == CollectionJobStatus.FAILED.value, (job.status, job.summary)
+        assert job.status == RunStatus.FAILED.value, (job.status, job.report)
         return job
 
     @pytest.mark.spec("req-fedramp-20x-vdr-collector-7")
@@ -214,7 +225,8 @@ class TestReadsThatDisagree:
 
         monkeypatch.setattr(module, "execute_gryphon_raw", _flaky)
         job = self._failing_run(collector)
-        assert any(e.get("message_code") == "INCONSISTENT_READ" for e in job.results["error"])
+        assert (job.conclusion, job.conclusion_reason) == ("failed", "error")  # req-fedramp-20x-vdr-collector-10
+        assert any(e.get("message_code") == "INCONSISTENT_READ" for e in entries(job, "error"))
         monkeypatch.undo()
         assert sorted(_evaluations()) == [("a", "")], "nothing was submitted, not even the legitimate new one"
         assert {k: _entity(e.entity_id).version for k, e in _evaluations().items()} == before
@@ -244,7 +256,7 @@ class TestWriteSurface:
         """One GRIFT batch through submit_grift, abort-on-rejection kept, under core's format "1" header."""
         exposure(finding("a"))
         calls: list[dict[str, Any]] = []
-        original = VdrMaxCollector.submit_grift
+        original = CollectionContext.submit_grift
 
         def _spy(self: Any, document: Any, **kwargs: Any) -> Any:
             calls.append(
@@ -257,6 +269,6 @@ class TestWriteSurface:
             )
             return original(self, document, **kwargs)
 
-        monkeypatch.setattr(VdrMaxCollector, "submit_grift", _spy)
+        monkeypatch.setattr(CollectionContext, "submit_grift", _spy)
         _run(_register())
         assert calls == [{"batches": 1, "header": "1", "header_from_core": True, "kwargs": {}}]

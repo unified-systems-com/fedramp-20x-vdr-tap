@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "fedramp_20x_vdr CI record (req-boot-bootstrap-ci-record, tap#365) — the stack this plugin's own tests run in, and the one claim per-plugin CI is allowed to make: that fedramp_20x_vdr is correct against the dependencies it DECLARES and nothing else. Install set is exactly the depends_on closure (compliance_core, pinned at its released tag v0.9.0, and computing_core, pinned at v0.13.0, the first release that keys program) plus fedramp_20x_vdr itself, pinned at its release tag (the placeholder v0.0.0 until the first release, which release-please then advances); the consumer flips the self entry to editable so the CHECKOUT under test runs, not the pinned revision. Population seeds fedramp_20x_vdr (seed-only, offline). DELIBERATELY EXCLUDED: every other plugin, all credentials, all required_secrets, and any population step that reaches the network — so a fork can run this lane and a nightly cannot flake on a third party (req-boot-bootstrap-ci-record-5). Reproduce CI exactly: spawn --from 'git+https://github.com/unified-systems-com/fedramp-20x-vdr-tap@<release tag>#ci' --dev-plugins fedramp_20x_vdr",
+  "description": "fedramp_20x_vdr CI record (req-boot-bootstrap-ci-record, tap#365) — the stack this plugin's own tests run in, and the one claim per-plugin CI is allowed to make: that fedramp_20x_vdr is correct against the dependencies it DECLARES and nothing else. Install set is exactly the depends_on closure (compliance_core, pinned at its released tag v0.9.1, the run-report release, and computing_core, pinned at v0.13.0, the first release that keys program) plus fedramp_20x_vdr itself, pinned at its release tag (the placeholder v0.0.0 until the first release, which release-please then advances); the consumer flips the self entry to editable so the CHECKOUT under test runs, not the pinned revision. Population seeds fedramp_20x_vdr (seed-only, offline). DELIBERATELY EXCLUDED: every other plugin, all credentials, all required_secrets, and any population step that reaches the network — so a fork can run this lane and a nightly cannot flake on a third party (req-boot-bootstrap-ci-record-5). Reproduce CI exactly: spawn --from 'git+https://github.com/unified-systems-com/fedramp-20x-vdr-tap@<release tag>#ci' --dev-plugins fedramp_20x_vdr",
   "install": {
     "plugins": [
       {
@@ -9,8 +9,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/compliance-core-tap",
-          "rev": "v0.9.0",
-          "commit": "aed0e369300c99d3cacb22f7bd498ee5e9e15de6"
+          "rev": "v0.9.1",
+          "commit": "e7b30df7fc244888d8df07201c51ba1849b30cd0"
         }
       },
       {

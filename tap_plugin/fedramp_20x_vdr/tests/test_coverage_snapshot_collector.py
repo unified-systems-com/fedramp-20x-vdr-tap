@@ -24,7 +24,8 @@ from tap_plugin.fedramp_20x_vdr.collectors.coverage_snapshot.collector import (
 )
 
 from tap.pytest_harness import isolated_registry
-from tap_cares.models import CollectionJobStatus, Collector
+from tap_cares.models import Collector
+from tap_cares.runs import RunStatus
 from tap_cares.registry import collector_registry, reconcile_collector_nodes, register_collector
 from tap_cares.services import run_collection
 from tap_cares.tests.fakes import seed_test_configurations
@@ -130,7 +131,7 @@ class TestRun:
         for expected in (2, 4):
             job = run_collection(collector)
             job.refresh_from_db()
-            assert job.status == CollectionJobStatus.SUCCESSFUL.value, (job.summary, job.results)
+            assert (job.status, job.conclusion) == ("complete", "complete"), job.report
             assert len(_snapshots()) == expected
         snaps = _snapshots()
         assert {s.search_name for s in snaps} == {"classification mapping summary", "responsibility coverage summary"}
@@ -146,8 +147,8 @@ class TestRun:
     ) -> None:
         job = run_collection(_register_fixture())
         job.refresh_from_db()
-        assert job.status == CollectionJobStatus.FAILED.value
-        assert COVERAGE_SUMMARY_SEARCH_ID in json.dumps(job.results)
+        assert job.status == RunStatus.FAILED.value
+        assert COVERAGE_SUMMARY_SEARCH_ID in json.dumps(job.report)
         assert _snapshots() == [] and Edge.objects.filter(edge_type=CAPTURES).count() == 0
 
     @pytest.mark.spec("req-fedramp-20x-vdr-coverage-snapshot-4")
@@ -159,8 +160,8 @@ class TestRun:
         monkeypatch.setattr(CoverageSnapshotCollector, "SEARCH_ENTITY_IDS", (str(present.pk), missing))
         job = run_collection(_register_fixture())
         job.refresh_from_db()
-        assert job.status == CollectionJobStatus.FAILED.value
-        assert missing in json.dumps(job.results)
+        assert job.status == RunStatus.FAILED.value
+        assert missing in json.dumps(job.report)
         assert _snapshots() == [] and Edge.objects.filter(edge_type=CAPTURES).count() == 0
 
 

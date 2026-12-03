@@ -343,6 +343,8 @@ A `tap_cares` collector (`tap_plugin/fedramp_20x_vdr/collectors/vdr_max/collecto
 
 The collector needs no credentials and makes no external call.
 
+**Run report.** Both derived collectors (`vdr_max` and `vdr_exposures`) report through core's run report (`req-tap-cares-run-report`, `req-tap-cares-run-conclusion` in `spec-tap-cares-run.md`). Each implements `run(self, ctx)` and declares no scopes, because it reads the grid, not an account, surface or stream of a source system; it declares no completeness surfaces either. Its summary, diagnostics (`RUN_STARTED`, `NOTHING_TO_DO`, `BATCH_SUBMITTED`, `UNKEYED_EXPOSURES` and the rest) and counts go on `ctx.report`, and its batches on `ctx.submit_grift`. A normal return concludes `complete`. A run that stops (`INCONSISTENT_READ`, `READ_SHAPE`, a refused batch) records an error diagnostic and raises, so the job closes `failed` / `error` with the diagnostic kept on its report. "Fails the run" in the criteria here means exactly that.
+
 #### Acceptance Criteria
 
 | ACID | Title | Status | Description | Notes |
@@ -355,6 +357,7 @@ The collector needs no credentials and makes no external call.
 | req-fedramp-20x-vdr-collector-8 | Writes The max Scheme | Implemented | Every evaluation the collector writes has `scheme` `max` and the dimension `vdr.scheme: max`, on the node and on its edge. | George ruled 2026-10-21. |
 | req-fedramp-20x-vdr-collector-9 | Other Schemes Are Not Its Business | Implemented | An evaluation of another scheme for the same exposure is not counted, reconnected or touched. | |
 | req-fedramp-20x-vdr-collector-6 | Reconnects An Edge-Less Evaluation | Implemented | A `max` evaluation of an open exposure that has no `EVALUATES_EXPOSURE` edge gets that edge and nothing else. | Every Search traverses the edge. |
+| req-fedramp-20x-vdr-collector-10 | Reports Through The Run Report | Implemented | A run with work closes `complete` / `complete` with no scopes declared (`scopes_declared` `none`), its summary naming what it submitted and its counts on the report; a run with inconsistent reads closes `failed` / `error` with `INCONSISTENT_READ` among the report's error diagnostics. Both collectors. | Cut over to the run report with tap#1447. |
 | req-fedramp-20x-vdr-collector-4 | Unlinked Findings Skipped | Retired | An open finding with no vulnerability edge receives no evaluation. | Now a property of the reach (`reach-9`): such a finding has no exposure. |
 
 ### Chunked Write
