@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.4.0...v0.5.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* collectors report through core's run report
+
+### Features
+
+* collectors report through core's run report ([4c7dc68](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/4c7dc68e50bc3c30869e0ea71a20db5d38b418d2))
+
 ## [0.4.0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.3.1...v0.4.0) (2026-11-30)
 
 
