@@ -72,8 +72,8 @@ def screen_document(kind: str, document: object) -> None:
                 # A property name is text too; a dirty one is reported by position, never by name.
                 if screen(str(key)) is not None:
                     require_clean(tracking, "/" + "/".join([*path, f"<property {n}>"]), str(key))
-                if (*path, str(key)) == URI_PATH:
-                    continue
+                if (*path, str(key)) == URI_PATH and isinstance(value, str):
+                    continue  # the operator's URI string; validation checks it is a URI
                 walk(value, [*path, str(key)], tracking)
         elif isinstance(node, list):
             for i, value in enumerate(node):

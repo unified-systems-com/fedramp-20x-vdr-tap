@@ -110,6 +110,26 @@ class TestSchemas:
         assert err.value.field.startswith("/vulnerabilities/0/<property ") and "internal.example" not in str(err.value)
 
     @pytest.mark.spec("req-fedramp-20x-vdr-mapping-11")
+    def test_a_schema_error_never_quotes_the_value(self):
+        doc = _docs(_facts()).vdt
+        doc["reportPeriod"]["to"] = 12345  # wrong type, carrying a value the message must not quote
+        errors = schemas.validate("vdt", doc)
+        assert errors and all("12345" not in e for e in errors)
+        docs = _docs(_facts()).by_kind()
+        docs["vdt"]["reportPeriod"]["to"] = "see https://secret.example/x"
+        with pytest.raises(ScreenRejected) as err:
+            schemas.checked(docs)
+        assert "secret.example" not in str(err.value)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-11")
+    def test_the_uri_exemption_is_for_a_string_only(self):
+        docs = _docs(_facts()).by_kind()
+        docs["vdt"]["certificationPackageOverviewUri"] = {"note": "see https://secret.example/x"}
+        with pytest.raises(ScreenRejected) as err:
+            schemas.checked(docs)
+        assert err.value.field == "/certificationPackageOverviewUri/note"
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-11")
     def test_a_dirty_tracking_id_is_not_echoed(self):
         docs = _docs(_facts()).by_kind()
         docs["vdt"]["vulnerabilities"][0]["providerTrackingId"] = "https://secret.example/x"

@@ -112,16 +112,24 @@ def checked(documents: dict[str, dict[str, Any]]) -> dict[str, tuple[str, str]]:
     missing, extra = set(KIND_FILES) - set(documents), set(documents) - set(KIND_FILES)
     if missing or extra:
         raise SchemaRejected({k: ["document missing" if k in missing else "unknown document kind"] for k in sorted(missing | extra)})
+    # Screen first, so no screened text can reach a schema error message (VER-RPT-NID).
+    for kind, doc in documents.items():
+        screen_document(kind, doc)  # raises ScreenRejected, whoever built the document
     errors = {kind: errs for kind, doc in documents.items() if (errs := validate(kind, doc))}
     if errors:
         raise SchemaRejected(errors)
-    for kind, doc in documents.items():
-        screen_document(kind, doc)  # raises ScreenRejected (VER-RPT-NID), whoever built the document
     return {kind: schema_identity(kind) for kind in documents}
 
 
 def validate(kind: str, document: dict[str, Any]) -> list[str]:
-    """Every schema error in `document`, as `<JSON pointer>: <message>`; empty when it is valid."""
+    """Every schema error in `document`, as `<JSON pointer>: fails <keyword> (<schema value>)`; empty when valid.
+
+    The message is built from the schema side only. jsonschema's own message quotes the offending value, which could
+    be exactly the text the screen exists to keep out of logs.
+    """
     validator = Draft202012Validator(schema(kind), registry=_registry(), format_checker=format_checker())
     errors = sorted(validator.iter_errors(document), key=lambda e: list(e.absolute_path))
-    return [f"/{'/'.join(str(p) for p in e.absolute_path)}: {e.message}" for e in errors]
+    return [
+        f"/{'/'.join(str(p) for p in e.absolute_path)}: fails {e.validator} ({json.dumps(e.validator_value)[:120]})"
+        for e in errors
+    ]
