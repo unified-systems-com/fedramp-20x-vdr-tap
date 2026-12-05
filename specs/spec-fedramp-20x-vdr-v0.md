@@ -28,12 +28,13 @@ FedRAMP's rules ask a provider to evaluate each detected vulnerability and then 
 
 **Null is the worst case.** An unset factor is treated as the worst case, and that is actionable: it appears as work to do. A factor leaves null, in the **effective** sense that every Search uses, only through an evidence edge. The stored fields are raw inputs, not answers: a concrete value without evidence can be stored (an edge cannot be checked when its node is written), and it is read as null by every shipped Search, so a page or Search that reads `vdr_evaluation` factors directly instead of through the shipped Searches is non-conformant (`req-fedramp-20x-vdr-effective-7`). The worst-case value is computed where it is read and is never written into the factor, so a reader cannot mistake "no one has looked" for "someone concluded N5". This is the grid's three-state rule (`req-grid-node-observation`): null is unobserved, an empty value is observed-empty, and a concrete value is an observation.
 
-**What the plugin deliberately does not do.** It does not judge anything about a vulnerability's published facts (CVSS, EPSS, KEV, SSVC live on `compliance_vulnerability` in compliance_core). It is not a scanner and mints no findings. It ships no pages or panels in v0.
+**What the plugin deliberately does not do.** It does not judge anything about a vulnerability's published facts (CVSS, EPSS, KEV, SSVC live on `compliance_vulnerability` in compliance_core). It is not a scanner and mints no findings. Its only pages are the kept VDR reports (`req-fedramp-20x-vdr-page-reports`, `req-fedramp-20x-vdr-page-report`).
 
 **Provenance markers.**
 - *Observed:* the FedRAMP pages `reference/vulnerability-detection-and-response`, `reference/vulnerability-evaluation-and-reporting` and `definitions` at `https://www.fedramp.gov/2026/`, read as raw HTML on 2026-10-16 (fetched with curl, tags stripped), including the four timeframe tables and the N0 to N5 definitions (changelog 2026-10-05). The `compliance_core` v0.7.1 spec and models, read on 2026-10-16.
 - *Documented:* the CycloneDX 1.6 JSON schema for the vulnerability analysis states and justifications, read from the CycloneDX repository's master branch on 2026-10-16.
-- *Designed:* everything else in this document. Nothing here has been built or run.
+- *Observed (report action):* the FedRAMP CR26 JSON schemas of 2026-06-24 and the vdr-migration FAQ, read 2026-11-24; the CARES action spec at tap main (`tap_cares/specs/spec-tap-cares-action.md`, re-read 2026-12-05); `tap_grid.history.timeline`, which reads one subject.
+- *Designed:* everything else in this document. Nothing in the report requirements has been built or run.
 
 ## Goals
 
@@ -65,11 +66,17 @@ FedRAMP's rules ask a provider to evaluate each detected vulnerability and then 
 | req-fedramp-20x-vdr-deadlines | [Deadlines](#deadlines) | Implemented | Evaluation deadline, remediation deadline, overdue and acceptance flags as Searches. Needs `first_detected_at` (Issue# 43 - compliance-core-tap, v0.8.4); the runner does the date arithmetic. |
 | req-fedramp-20x-vdr-incidents | [Reportable Incidents](#reportable-incidents) | Implemented | The internet-reachable and non-internet-reachable incident rules as Searches. Ship condition: each is one Search that applies the evidence test itself (`-incidents-6`). |
 | req-fedramp-20x-vdr-summary | [Summary Counts](#summary-counts) | Implemented | The `vdr-summary` `module` Search runner: the counts of the deadline and incident Searches for one scheme, for cards and charts. |
+| req-fedramp-20x-vdr-report-action | [Report Action](#report-action) | Proposed | The CARES action `vdr_report`: configuration, one run, history behind one function, the cut-down self-test, a measured deadline. |
+| req-fedramp-20x-vdr-report | [Report Documents](#report-documents) | Proposed | `vdr_report`, run-minted, one per kept document and the format record of its file. Promoted from Backlog. |
+| req-fedramp-20x-vdr-schemas | [Pinned Schemas](#pinned-schemas) | Proposed | FedRAMP's schemas vendored and pinned; every document validated offline, formats checked, before anything is kept. |
+| req-fedramp-20x-vdr-mapping | [Document Field Mapping](#document-field-mapping) | Proposed | Every document field from grid facts, one record per exposure; disposition, accepted, overdue, PAIN reductions from history. Absorbs Accepted Vulnerability Record. |
+| req-fedramp-20x-vdr-period | [Period Chain](#period-chain) | Proposed | Periods chain per FedRAMP ID, scheme and kind across configurations, guarded by a versioned chain node; empty periods reported. |
+| req-fedramp-20x-vdr-class-explicit | [Explicit Class](#explicit-class) | Proposed | No default class anywhere: the action's configuration names it and the shipped Searches require it; timeframe rows re-read before shipping. |
+| req-fedramp-20x-vdr-page-reports | [Reports Page](#reports-page) | Proposed | The kept reports, newest first, with report and download links. |
+| req-fedramp-20x-vdr-page-report | [Report Page](#report-page) | Proposed | One kept report: heading, the document as plain monospace JSON, download. |
 | req-fedramp-20x-vdr-nongoals | [v0 Non-Goals](#v0-non-goals) | Proposed | What v0 does not build. |
-| req-fedramp-20x-vdr-report | [VDR Report](#v0-non-goals) | Backlog | The per-period report node and the published JSON schemas (VER-RPT-VDT, VER-RPT-PER, VER-TFR-MRH). |
 | req-fedramp-20x-vdr-grouping | [Grouping](#v0-non-goals) | Backlog | Logical groupings of affected resources (VER-EVA-GRV). |
 | req-fedramp-20x-vdr-false-positive | [False Positive](#v0-non-goals) | Backlog | Disposition of findings evaluated as false positives (VER-EVA-EFP). |
-| req-fedramp-20x-vdr-accepted | [Accepted Vulnerability Record](#v0-non-goals) | Backlog | The explanation and supplementary information for accepted vulnerabilities (VER-RPT-AVI). |
 | req-fedramp-20x-vdr-failures | [Failures Are Vulnerabilities](#v0-non-goals) | Backlog | Detection-process failures treated as vulnerabilities (VDR-CSO-FAV). |
 | req-fedramp-20x-vdr-cadence | [Detection Cadence](#v0-non-goals) | Backlog | The scan-frequency rules (VDR-TFR-PDD, -PCD, -PSD, -MVX). |
 | req-fedramp-20x-vdr-low-pain | [N0 And N1 Timeframes](#v0-non-goals) | Backlog | No published timeframe exists for PAIN N0 or N1; waits on FedRAMP. |
@@ -80,6 +87,9 @@ FedRAMP's rules ask a provider to evaluate each detected vulnerability and then 
 | req-fedramp-20x-vdr-method-auth | [Authenticated Method Writes](#method-results) | Backlog | A method's evaluation counts only when the grid can show the registered method's collector wrote it, not only that its strings match; needs a writer identity GRIFT does not record today. |
 | req-fedramp-20x-vdr-compare | [Method Comparison](#method-results) | Backlog | A Search over two schemes, exposure by exposure. Methods compare on their factors; a deadline also depends on the system's class, which is a Search input and is never stored on an evaluation, so a comparison of deadlines passes one class to both. |
 | req-fedramp-20x-vdr-partial | [Partly Evaluated Lookups](#v0-non-goals) | Backlog | Exact deadlines for evaluations with some factors set (v0 shows the worst-case bound); needs a per-finding lookup with a null default in Gryphon. |
+| req-fedramp-20x-vdr-fetch | [Programmatic Fetch](#v0-non-goals) | Backlog | Serving kept reports to parties outside the instance (FRR-ADS-TC-03); waits on a consumer and the receiver and OAuth work in core. |
+| req-fedramp-20x-vdr-next-reduction | [Projected Next Reduction](#document-field-mapping) | Backlog | VER-RPT-VDT's projected next PAIN reduction; nothing records a planned mitigation yet. |
+| req-fedramp-20x-vdr-likely-overdue | [Likely Overdue](#document-field-mapping) | Backlog | VER-RPT-VDT's "likely to become overdue"; v0 reports overdue only once past due. |
 
 ### Exposure
 ----
@@ -320,7 +330,7 @@ In a Search the null case is written as `IS NULL OR = <value>`; no stored column
 | --- | --- | :---: | --- | --- |
 | req-fedramp-20x-vdr-effective-1 | Nothing Effective Is Stored | Proposed | No field of any node the plugin ships holds an effective or defaulted value. | |
 | req-fedramp-20x-vdr-effective-2 | Null Reads As Worst Case | Proposed | In the shipped Searches an evaluation with all factors `null` is treated as likely exploitable, internet-reachable, N5. | |
-| req-fedramp-20x-vdr-effective-3 | Class Is Assumed Visibly | Proposed | The class input defaults to `d` and the shipped Searches that use it say so in their description. | |
+| req-fedramp-20x-vdr-effective-3 | Class Is Assumed Visibly | Proposed | The class input defaults to `d` and the shipped Searches that use it say so in their description. | Retired by `req-fedramp-20x-vdr-class-explicit` in the change that builds it, not before. |
 | req-fedramp-20x-vdr-effective-4 | Setting A Factor Never Removes A Deadline | Implemented | An evaluation with any factor set, with or without evidence, still appears in every deadline Search with the worst-case row applied, and is also listed in the "evaluated" Search with its deadline marked as the worst-case bound. | Closes the fail-open path found in review of the first draft. |
 | req-fedramp-20x-vdr-effective-6 | Backing Makes A Factor Count | Implemented | In every incident Search, a non-null factor reads as `null` unless it is backed exactly as `backed_factors` decides: by a person (`evaluator` set, `evaluated_at` set and not before the exposure's `opened_at`, an evidence edge for that factor whose evidence the exposure's finding also cites through `CITES_COMPLIANCE_EVIDENCE`, on a scheme registered with `accepts_evidence` or not registered at all; never for `pain`), or by a method under every condition of `req-fedramp-20x-vdr-method-3` (registered scheme, matching registered evaluator, `evaluated_at` set and not before the exposure's `opened_at`, a `CITES_INPUT` edge listing that factor or a declared default for it in `method_defaults`). | See `req-fedramp-20x-vdr-incidents-5` and `req-fedramp-20x-vdr-evidence-5`, which is part of this test and not only an audit. Test: only the factor edge exists, and the factor still reads as `null`; a person's evidence on an evaluation made before the exposure reopened reads as `null`. The `opened_at` bound on a person's evidence was added 2026-11-29 (George, Q146). |
 | req-fedramp-20x-vdr-effective-8 | Searches Read One Scheme | Implemented | Every shipped deadline and incident Search takes a `$scheme` input, default `max`, and filters on the evaluation's `scheme` column, never on the `vdr.scheme` dimension; none mixes schemes. A node whose dimension disagrees with its column is still placed by its column, so a mismatch cannot hide an evaluation or put another scheme's into the default Search. | Comparing schemes is a Search over two schemes, not a side effect of one. |
@@ -598,6 +608,315 @@ Inputs: `view` (`counts`, the default, or `by_view`), `now`, `fedramp_class` (de
 | req-fedramp-20x-vdr-summary-4 | Bad Input Refused | Implemented | An unknown input, a `view` other than the two and a class other than a to d are refused with a `ValueError`. | |
 | req-fedramp-20x-vdr-summary-5 | Registered, Read Only | Implemented | The runner is registered as `tap_plugin.fedramp_20x_vdr.searches.clocks:vdr-summary` and writes nothing. | |
 
+### Report Action
+----
+RID: `req-fedramp-20x-vdr-report-action`
+
+Status: `Proposed`
+
+FedRAMP asks a provider to send three VDR documents each period: the Vulnerability Detail Report, Accepted Vulnerability Info, and Historical VER Activity. This plugin builds them as a CARES action (`tap_cares/specs/spec-tap-cares-action.md` in core). An action is scheduled like a collector. It does work on the grid that is neither a collection nor an emission. One run builds the three documents for one offering and one scheme, validates them, and keeps each one as a file and a `vdr_report` node (ruled by George 2026-12-04, regscale r200 and r206).
+
+Rejected: a panel form that writes when submitted (an export is a run with a record, not a page action); a collector (it collects nothing); a management command (no schedule can fire it, and it leaves no run record).
+
+#### Implementation
+
+`tap_plugin/fedramp_20x_vdr/actions/vdr_report/action.py` holds `VdrReportAction`. It is registered at `ready()` with `register_action("vdr_report", VdrReportAction, scope="fedramp_20x_vdr", name=..., description=...)`. The key must not be one a collector or emitter already holds (`req-tap-cares-action-node-4`).
+
+| Declaration | Value |
+| --- | --- |
+| `ACTION_VERSION` | `1` |
+| `CONFIG_SCHEMA`, `CONFIG_SCHEMA_VERSION` | The configuration below, version `1`. |
+| `SECRETS` | `NO_SECRETS`. The run reads the grid and calls nothing outside it. |
+| `self_test` | The cut-down build below. |
+| Overlap | The action does not overlap itself, so while one run of a configuration is in flight a second is refused (`req-tap-cares-runconfig-concurrency`). Two configurations for one offering are kept apart by the chain (`req-fedramp-20x-vdr-period`). |
+| `DEADLINE` | Set from a measured run on the playground grid, approved by George before the build merges (ruled 2026-12-05, Q168e). No value is written here before it is measured. |
+
+**The configuration.** Every field is required and none has a default (`explicit-over-silent-defaults`). An operator makes it under `cares.configure`. The plugin seeds none.
+
+| Field | Meaning |
+| --- | --- |
+| `fedramp_id` | The offering's FedRAMP ID (CDS-CSO-FID), pattern `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. It goes into each file's path and each report node, so it must be one safe path segment. The 2026-06-24 schemas have no field for it. |
+| `certification_package_overview_uri` | `format: uri`. Written into every document, because the schemas require it. |
+| `fedramp_class` | One of the classes the timeframe rows cover (`req-fedramp-20x-vdr-class-explicit`). |
+| `scheme` | The evaluation scheme the documents report, such as `stackarmor` or `max`, pattern `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` for the same reason. A run reads only that scheme's evaluations (`req-fedramp-20x-vdr-method-4`). A scheme name outside the pattern cannot be reported until this field widens. |
+| `reporting_start` | `format: date-time`. Where this offering's first `vdt` and `avi` periods begin, and the start of every `mrh` document. |
+
+**One run**, in order:
+
+1. Claim the chain nodes, read their versions, then read each kind's period start from the kept reports (`req-fedramp-20x-vdr-period`).
+2. Read the exposures, their evaluations under `scheme`, and the findings, vulnerabilities and exceptions they reach, through `tap_grid.gryphon.read_scope`. Read the histories the documents need through `grid_histories` (below).
+3. Build the three documents in memory (`req-fedramp-20x-vdr-mapping`).
+4. Validate all three (`req-fedramp-20x-vdr-schemas`). If any one fails, the run fails, and nothing is stored or written.
+5. Store each document through `ctx.files`.
+6. Submit one batch through `ctx.submit_grift`. It holds the three run-minted `vdr_report` nodes, each with its `FILE_CONTENTS` edge, and the chain nodes, updated with the versions read in step 1.
+
+A failure at step 6 leaves stored files with no report, a state core accepts (`req-tap-files-hold`). It does not move the chain, so the next run's periods start where the last kept report ended, and no gap appears.
+
+**History reads go through one function.** `grid_histories(subjects, fields) -> dict[subject, versions]` is the only caller of `tap_grid.history.timeline`. A run calls it for: the evaluations' `pain` (reductions); the exposures' `status` and the findings' `status` (when a record was remediated); and the covering exceptions' `status` and `expires_at` (when one came into or went out of force). Today it calls `timeline(subject, fields=...)` once for each subject. A run may not read the grid from threads it starts itself (`req-tap-cares-collector-parallel` rule 14). The run is therefore single-threaded, and a bulk history read, if core adds one, replaces only this function. That read is filed as tap#1712, planned only if this action's measured run shows history reads dominate. If any subject's history is not `complete`, the run fails and names every such subject. Reporting from a partial history would under-report reductions or drop a record that closed inside the period.
+
+**The self-test** (ruled 2026-12-05, regscale Q169). It runs the same path on purpose, cut down: it checks that the configuration is sane and that the grid holds what the action expects. It builds all three documents for the would-be periods, each with at most one record, the first in key order of what the run would report, or zero records when the grid has none. It validates them against the pinned schemas and keeps nothing: it stores no file, writes no node and moves no chain. It fails, naming the cause, when:
+- the configured class has no timeframe rows;
+- no evaluation of the configured scheme exists and no method for that scheme is registered;
+- a document does not validate;
+- the history of a sampled subject is not `complete`.
+
+**Who runs it.** Anyone holding `cares.run_actions`, by hand or from a schedule an operator holding `cares.manage_schedules` makes. There is no gate for this action alone in core's first version (owner ruling, tap#1204), so issuing a report needs no capability of this plugin's own.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-report-action-1 | Registered | Proposed | `vdr_report` is registered under scope `fedramp_20x_vdr` at `ready()`, reconciles to one `Action` node, and declares every item in the table above. | |
+| req-fedramp-20x-vdr-report-action-2 | Every Setting Required | Proposed | A configuration missing any of the five fields, or with an empty one, is refused by the configuration service, naming each missing field. | |
+| req-fedramp-20x-vdr-report-action-3 | One Run, Three Reports | Proposed | A run on a grid with evaluations of the configured scheme closes `complete` with three stored files and three `vdr_report` nodes, one of each kind, each carrying the run's `run_id`. | |
+| req-fedramp-20x-vdr-report-action-4 | Invalid Means Nothing Kept | Proposed | With one document made invalid, the run fails naming the schema `$id` and the JSON pointer, and no file or report node is written; the chain claim, which holds no period, is the only write. | |
+| req-fedramp-20x-vdr-report-action-5 | Incomplete History Fails | Proposed | With one evaluation's history incomplete, the run fails naming that evaluation, and nothing is kept. | |
+| req-fedramp-20x-vdr-report-action-6 | History Behind One Function | Proposed | `grid_histories` is the plugin's only caller of `timeline`, and a run calls it once per subject kind with every subject the documents report. | A bulk read later changes only it. |
+| req-fedramp-20x-vdr-report-action-7 | Self-Test Is Cut Down | Proposed | On a grid with many evaluations, a self-test builds three valid documents of at most one record each, and leaves the file store, the grid and the chain unchanged. On a grid with no evaluations of the scheme, each document has zero records and validates. | Ruled 2026-12-05, Q169. |
+| req-fedramp-20x-vdr-report-action-8 | Self-Test Names The Mismatch | Proposed | A configuration whose class has no timeframe rows, or whose scheme has neither evaluations nor a registered method, fails the self-test with that cause named. | |
+| req-fedramp-20x-vdr-report-action-9 | Deadline Measured | Proposed | The declared `DEADLINE` is the one George approved from a recorded playground run, and the run's duration and history-read share are recorded with it. | Ruled 2026-12-05, Q168e. |
+
+### Report Documents
+----
+RID: `req-fedramp-20x-vdr-report`
+
+Status: `Proposed`
+
+Each kept document is one `vdr_report` node and one file in core's file store (`specs/spec-tap-file-store.md`). The node is the file's format record (`req-tap-files-format-record`): it records what the bytes are, for which offering, scheme and period, and against which schema. There are three kinds, the FedRAMP schemas of 2026-06-24: the Vulnerability Detail Report (`vdt`, VER-RPT-VDT and VER-RPT-PER), Accepted Vulnerability Info (`avi`, VER-RPT-AVI) and Historical VER Activity (`mrh`, VER-TFR-MRH).
+
+Rejected: the JSON body in a field of the node (a whole document belongs in the store core keeps for documents, which gives the digest, the download route and kept versions); one node holding three bodies (a format record describes one file).
+
+#### Implementation
+
+Entity type `fedramp_20x_vdr__vdr_report`, run-minted: its key includes `run_id`, a plain indexed column the run context stamps (`req-tap-cares-action-context`). `NATURAL_KEY = ("run_id", "kind")`. Default dimensions `{"fedramp.rule": "vdr"}`.
+
+| Field | Meaning |
+| --- | --- |
+| `run_id`, `kind` | The `ActionJob` that made it, and `vdt`, `avi` or `mrh`. |
+| `generated_at` | The database time at which the run read the chain after its claim (`req-fedramp-20x-vdr-period`), shared by the run's three documents. Not `task_started_at`: a run that started earlier but claimed later must not end its period before a report kept in between. |
+| `period_from`, `period_to` | For `vdt` and `avi`, the document's `reportPeriod`. For `mrh`, from `reporting_start` to `generated_at`. `period_to` always equals `generated_at`. |
+| `schema_id`, `schema_version` | The document schema's `$id` and `$schemaVersion`. |
+| `fedramp_id`, `certification_package_overview_uri`, `fedramp_class`, `scheme`, `reporting_start` | Copied from the configuration revision the run pinned. A report states what it was generated with, and the configuration can change later. |
+| `run_configuration_id`, `run_configuration_version` | The configuration and the revision the run pinned. |
+| `record_count` | The number of records in the document; `0` is valid (`req-fedramp-20x-vdr-period-4`). |
+
+**The body.** Each document is a new file, stored through `ctx.files` at `fedramp_20x_vdr/<fedramp_id>/<scheme>/<kind>/<fedramp_id>-<kind>-<generated_at as YYYYMMDDTHHMMSSZ>-<run_id>.json`, with media type `application/json`. The `run_id` makes the path unique to the run, so two runs that start in the same second, and race for one period, never name the same file. It is a new file every time, never a new version of an old one (`req-tap-files-hold`). `FILE_CONTENTS` runs from the `tap_file` to the `vdr_report`, carrying the file's `sha256`. The manifest declares `[file_store] required = true`.
+
+**Kept (CDS-CSO-HAD; FRR-ADS-09, three years).** The file store deletes nothing (`req-tap-files-immutable`). This plugin never deletes a report node or its file, and relies on core never sweeping run-minted nodes. If core ever proposes a retention sweep, it must exempt these nodes, or be ruled on with this requirement in view (accepted residual, regscale r203).
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-report-1 | One Node, One File | Proposed | Each kept document has one `vdr_report` node joined to its file by `FILE_CONTENTS`, whose `sha256` equals the file's. | |
+| req-fedramp-20x-vdr-report-2 | States What Made It | Proposed | Every report node carries the configuration revision's offering facts, class, scheme and `reporting_start`, and editing the configuration afterwards changes no existing report. | |
+| req-fedramp-20x-vdr-report-3 | FedRAMP ID Carried | Proposed | Every file name and every report node carry the configured `fedramp_id`. | |
+| req-fedramp-20x-vdr-report-5 | Paths Are Safe And Unique | Proposed | A configuration whose `fedramp_id` or `scheme` holds `/` or `\`, starts with `.`, or is longer than 64 characters is refused; an inner `..`, with no separator, stays one segment and is allowed. Two runs started in the same second write different paths, and the winner's bytes keep their digest. | Review round 1 on PR #60. |
+| req-fedramp-20x-vdr-report-4 | Kept | Proposed | No code path in the plugin deletes a `vdr_report` or its file. | |
+
+### Pinned Schemas
+----
+RID: `req-fedramp-20x-vdr-schemas`
+
+Status: `Proposed`
+
+A document is checked against FedRAMP's own schema before anything is kept, from copies the plugin ships, never over the network.
+
+#### Implementation
+
+The four FedRAMP files are vendored byte for byte in `tap_plugin/fedramp_20x_vdr/data/fedramp/`: the three document schemas and the common definitions they reference, at `$schemaVersion` 0.1.1 and 0.4.2 as read 2026-06-24 and re-checked when vendored. Their source URLs and SHA-256 digests are recorded beside them and pinned by a test. Validation uses JSON Schema 2020-12, with every `$ref` resolved from the vendored copies by `$id`. `format` is actually checked for `date-time` and `uri`, using checkers this plugin registers from the standard library, because jsonschema's own `date-time` check depends on an optional package and passes everything without it. An invalid document is reported with every error's JSON pointer. A new FedRAMP schema release is a data change: new vendored files and a new `schema_id`. No new dependency: `jsonschema` and `referencing` are already in core.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-schemas-1 | Pinned | Proposed | The vendored files match their recorded digests, and every report records the `$id` and `$schemaVersion` it was validated against. | |
+| req-fedramp-20x-vdr-schemas-2 | Offline | Proposed | Validation succeeds with the network unavailable. | |
+| req-fedramp-20x-vdr-schemas-3 | Formats Checked | Proposed | A document whose `detectedAt` is not an RFC 3339 date-time, or whose `certificationPackageOverviewUri` is not a URI, fails validation. | Proves the checkers are active. |
+
+### Document Field Mapping
+----
+RID: `req-fedramp-20x-vdr-mapping`
+
+Status: `Proposed`
+
+How each schema field is filled from facts on the grid. It absorbs the former Backlog row Accepted Vulnerability Record (VER-RPT-AVI). The rule throughout: a field is written only from an observed value. An optional field with no value is omitted, and nothing is invented. FedRAMP's guidance points the same way: leave an inapplicable rating unset where the schema allows, and schema validity alone does not make a report complete (vdr-migration FAQ 34 and 38, read 2026-11-24).
+
+Rejected: reporting an unknown LEV, IRV or PAIN as the worst case (the worst case is how deadlines are computed, not a statement that someone evaluated the vulnerability); leaving out exposures with missing facts (that hides a vulnerability).
+
+#### Implementation
+
+**Records.** One record per `vdr_exposure` that an evaluation of the configured `scheme` evaluates, matching the plugin's unit (ruled by George 2026-11-29). A finding running in two containers gives two records.
+
+**`providerTrackingId`.** `vdr-exposure:` followed by the SHA-256 hex digest of the exposure's natural key as canonical JSON (sorted keys, no spaces). It is the same identifier the `regscale` emitter sends as `external_id` (`req-regscale-payload-2`). So a record keeps one identity across runs, reloads, grids and both channels, and no path, host or repository name leaves in it.
+
+**Disposition**, first match wins. An exception is in force when its `status` is `active` and its `expires_at` is null or after `generated_at`. It covers a finding through `GRANTS_COMPLIANCE_EXCEPTION_INSTANCE` and `COVERS_COMPLIANCE_FINDING`.
+
+| # | Disposition | When |
+| --- | --- | --- |
+| 1 | `false-positive` | An exception in force of kind `false-positive`, or `not-affected` with any justification except `inline_mitigations_already_exist`. |
+| 2 | `remediated` | The exposure is `closed`, or its finding is `resolved`. |
+| 3 | `fully-mitigated` | An exception in force of kind `not-affected` with `inline_mitigations_already_exist`, or `mitigated` with a backed rating of N0. |
+| 4 | `accepted` | An exception in force of kind `accepted-risk` or `operational-requirement`. Or the exposure is open and its anchor plus the `VER-TFR-MAV` row's hours (192 days) is not after `generated_at`; rows 1 to 3 have already taken every record that is a false positive, remediated or fully mitigated, so "not fully mitigated" is the table order itself. |
+| 5 | `partially-mitigated` | Any other exception in force of kind `mitigated`. compliance_core does not say whether a mitigation is full, so the smaller claim is made. |
+| 6 | `active` | Otherwise. |
+
+The **anchor** is `evaluationCompletedAt`, else `detectedAt`: the earlier bound, as in `req-fedramp-20x-vdr-deadlines`.
+
+**Which document.** An `accepted` record goes to Accepted Vulnerability Info and to the historical document's `acceptedVulnerabilities`. Every other record goes to the Vulnerability Detail Report and to `activeVulnerabilities`. An accepted vulnerability whose exception lapses returns to the detail report (vdr-migration FAQ 37). A `vdt` or `avi` lists:
+- every exposure that is currently `active`, `accepted` or mitigated;
+- every exposure whose disposition became `false-positive` or `remediated` inside the period.
+
+**When a disposition changed** comes from `grid_histories`, never from current state alone. `remediated` takes the time of the latest transition into its current state: the last version in which the exposure's `status` became `closed` or its finding's `status` became `resolved`. An exposure closed, reopened (`req-fedramp-20x-vdr-exposure-collector-4`) and closed again is reported in the period of its last closing. `false-positive` likewise takes the time of the latest version in which a covering exception of that kind came into force. A transition with that time after `period_from` and at or before `period_to` puts the record in the period. A record already `remediated` or `false-positive` before `period_from` is left out of the period documents and stays in `mrh`.
+
+The `mrh` document lists every exposure evaluated under the scheme since `reporting_start`, at its latest disposition.
+
+**`vulnerabilityDetail`.**
+
+| Field | Source |
+| --- | --- |
+| `detection.detectedAt` | The finding's `first_detected_at`; when that is null, the finding entity's creation time, and the supplementary text says the source gave no detection time. |
+| `detection.detectionSource` | The `name` of the `compliance_scanner` that `DETECTS_COMPLIANCE_FINDING` the finding, or that `PERFORMS_COMPLIANCE_SCAN_RUN` the run that `REPORTS_COMPLIANCE_FINDING` it; else the finding's `source`. |
+| `vulnerabilityDescription` | Each linked `compliance_vulnerability`'s `vuln_id` and `title`; for a finding with none, the finding's `name`. |
+| `evaluationCompletedAt` | The evaluation's `evaluated_at` when its factors and `pain` are all backed (`backed_factors`); omitted otherwise. |
+| `isInternetReachable`, `isLikelyExploitable` | The backed value from `backed_factors`; omitted when it is null. |
+| `currentRating` | The backed `pain`; omitted when null and for `false-positive`. |
+| `potentialAgencyImpact` | When rated, the rating and the scheme that produced it; omitted when unrated. |
+| `painReductionEvents` | From `grid_histories`: each version whose `pain` is lower than the previous non-null `pain`, with `reducedAt` its version time and `rating` its `pain`. `[]` when the exposure was rated and never reduced; omitted when it was never rated. |
+| `overdueStatus` | Below; omitted for `false-positive` and `remediated`. |
+| `supplementaryRiskInformation` | Composed only from this allowlist: CVE ids and aliases; the CISA KEV listing date and due date when `kev` is true; the EPSS score and date; and each absence that applies (not rated, LEV or IRV not evaluated, detection time not given). The schemas have no KEV or CVE field, so they are carried here. |
+| `finalDisposition` | `False Positive`, `Remediated`, `Fully Mitigated` or `Partially Mitigated` from the disposition; omitted for `active` and `accepted`. |
+| `projectedNextReduction` | Omitted: nothing records a planned mitigation (`req-fedramp-20x-vdr-next-reduction`, Backlog). |
+
+**`acceptedVulnerabilityInfo`.** `vulnerabilityDetail` as above. `acceptanceRationale` is the exception's kind and `description`, which by compliance_core's convention is the business rationale. An empty description gives "`<kind>` exception recorded with no rationale", and the run report warns naming the exception. Acceptance by the 192-day rule gives "Not fully mitigated or remediated within 192 days of `<evaluation | detection>` (VER-TFR-MAV)".
+
+**`overdueStatus`**, first match, with the configured class:
+
+1. `kev` is true and `kev_due_date` is before `generated_at`: overdue, "Past the CISA KEV due date `<date>` (VDR-TFR-KEV)".
+2. The rating is not complete, and `detectedAt` plus the class's `VER-TFR-EVU` hours is before `generated_at`: overdue, "Not evaluated within `<n>` days of detection (VER-TFR-EVU, class `<x>`)".
+3. The anchor plus `deadline_hours(class, pain, column(lev, irv))` is before `generated_at`, with unknown values read as N5 and true (`req-fedramp-20x-vdr-effective`): overdue. The explanation names the hours, the table cell, the anchor, and which inputs were read as the worst case.
+4. Otherwise not overdue, with "Due `<date>`", or "No FedRAMP timeframe for `<N>`" when `deadline_hours` returns `None`.
+
+This is the exact deadline for a rated exposure, computed in Python from `deadline_hours`. The shipped `vdr-deadlines` Search keeps its worst-case bound, and `req-fedramp-20x-vdr-partial` (Backlog) still concerns that Search.
+
+**Nothing exploit-enabling (VER-RPT-NID).** Every text field is composed only from the sources named above. Never written:
+- a finding's `description` or `summary`, or its `source_key`;
+- any component, host, container, program, path, URL or port;
+- a CVSS vector;
+- any free text a method returns.
+
+Every text the documents carry passes one screen before it is written: each field above, whatever its source (scanner `name`, vulnerability `title`, finding `source` and `name`, exception `description`, and every composed explanation). Two of them come from the provider rather than from a published source: the `name` of a finding with no vulnerability, and an exception's `description`. A text holding a match is not written either way. A text holding a URL, an IP address, a `host:port`, a file-system path or an email address fails the run, naming the exposure, the field and which pattern matched, never echoing the text. The self-test applies the same screen. So the provider fixes the text at its source and runs again, rather than the report carrying it. The screen catches the common exploit-enabling shapes; it cannot judge prose, so the report page still says these two texts are the provider's.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-mapping-1 | One Record Per Exposure | Proposed | One finding in two containers, evaluated under the scheme, gives two records with different `providerTrackingId`s; an evaluation of another scheme gives none. | |
+| req-fedramp-20x-vdr-mapping-2 | Same Id As The Emitter | Proposed | An exposure's `providerTrackingId` equals the `external_id` `regscale` sends for it, and stays the same across runs and a change to its title or status. | |
+| req-fedramp-20x-vdr-mapping-3 | Required Fields Always Filled | Proposed | Every record has `providerTrackingId`, `detectedAt`, `detectionSource` and `vulnerabilityDescription`, including one whose finding has no `first_detected_at` and no vulnerability. | |
+| req-fedramp-20x-vdr-mapping-4 | Unknown Is Omitted | Proposed | An unrated exposure has no `currentRating`. With LEV not backed, there is no `isLikelyExploitable`. The supplementary text names each absence. | |
+| req-fedramp-20x-vdr-mapping-5 | Disposition Precedence | Proposed | A table test covers each row of the disposition table and each pair of overlapping conditions; a fully mitigated open exposure past 192 days is `fully-mitigated` in the detail report, and a partially mitigated one is `accepted`. | Order fixed in review round 3 on PR #60. |
+| req-fedramp-20x-vdr-mapping-6 | Accepted Two Ways | Proposed | An `accepted-risk` exception in force puts the record in Accepted Vulnerability Info, with the exception's description as rationale. An open exposure 192 days past its anchor goes there with the VER-TFR-MAV rationale. An expired exception returns the record to the detail report. | Absorbs the former Backlog row Accepted Vulnerability Record (VER-RPT-AVI). |
+| req-fedramp-20x-vdr-mapping-7 | False Positives Reported, Not Rated | Proposed | A false positive appears in the detail report with `finalDisposition` `False Positive`, and no `currentRating` or `overdueStatus`. | |
+| req-fedramp-20x-vdr-mapping-8 | Overdue Explained | Proposed | Each of the three overdue causes yields `isOverdue` true with its explanation, under the configured class. | |
+| req-fedramp-20x-vdr-mapping-9 | Reductions From History | Proposed | PAIN versions N5, N3, N3, N2 give two reduction events. An exposure never rated has no `painReductionEvents`; one rated and never reduced has `[]`. | |
+| req-fedramp-20x-vdr-mapping-12 | Closed Inside The Period | Proposed | An exposure closed halfway through a period appears in that period's `vdt` as `remediated`, and not in the next period's; one closed before the period appears in neither, and in `mrh`. | Review round 2 on PR #60. |
+| req-fedramp-20x-vdr-mapping-13 | Reclosed Reported Again | Proposed | An exposure closed in period 1, reopened, and closed again in period 2 appears as `remediated` in both periods' `vdt`, each at its own closing. | Review round 3 on PR #60. |
+| req-fedramp-20x-vdr-mapping-10 | Nothing Exploit-Enabling | Proposed | A finding whose description, `source_key` and component name each contain a marker string yields three documents in which no marker appears. | |
+| req-fedramp-20x-vdr-mapping-11 | Every Text Screened | Proposed | A URL, IP address, path or `host:port` placed in turn in a finding's `name`, an exception's `description`, a scanner's `name`, a vulnerability's `title` and a finding's `source` each fails the run naming the exposure, the field and the pattern; no such text appears in the run report or any stored file. | Review rounds 1 and 2 on PR #60. |
+
+### Period Chain
+----
+RID: `req-fedramp-20x-vdr-period`
+
+Status: `Proposed`
+
+VER-RPT-PER asks that each report cover everything since the last one. The chain belongs to the offering, not to a configuration. It is kept per FedRAMP ID, scheme and kind, so replacing a configuration neither restarts nor forks it (ruled by George 2026-12-05, Q168a and Q168b).
+
+Rejected: `ctx.previous_run()`, which sees only one configuration's own runs, so a replacement configuration would restart the chain at its own `reporting_start` (a gap or an overlap the PMO sees); refusing a run while another configuration names the same offering (it forbids a safe setup instead of guarding it).
+
+#### Implementation
+
+Entity type `fedramp_20x_vdr__vdr_report_chain`, persistent, one per `(fedramp_id, scheme, kind)` for `vdt` and `avi`. `NATURAL_KEY = ("fedramp_id", "scheme", "kind")`. `HEADS_VDR_REPORT` runs from it to the last report that advanced it. It is a guard and nothing else: its one other field, `head_run_id`, names the run that last advanced it, and no period is ever read from it.
+
+- **Start comes from the kept reports.** A run's `vdt` or `avi` period starts at the `period_to` of the latest kept `vdr_report` of that FedRAMP ID, scheme and kind, whichever configuration kept it. When none exists, it starts at the configuration's `reporting_start`. It ends at `generated_at`, the database time of the read that follows the claim. Any report kept before that read ended at or before its own read, so a start never follows its end. As a backstop, a period whose start is not before its end fails the run, keeping nothing. Neither a missing nor a reset chain node can move a start.
+- **Claim, then read.** A run first writes the chain node with `head_run_id` null, in its own batch. The grid has no create-only write (a create-only import mode is Issue# 1394 - tap), so this write may land on an existing node and bump its version. That is harmless, because the node holds no period: it only makes every run that read the node earlier hold a stale version. After the claim, the run reads the node's version and then the kept reports, in that order, so its start reflects every report kept before its claim.
+- **Guarded advance.** The report batch updates each chain node, setting `head_run_id` to this run, with `entity_expected_version` set to the version read after the claim (`req-tap-cares-action-writes-5`). If any other run claimed or advanced the chain after that read, the batch is rejected whole and the run fails, keeping nothing but the stored files. The next run starts where the last kept report ended.
+- **Empty periods are reported** (ruled 2026-12-05, Q168d). A period with no records still produces its documents. A missing period reads as a gap, and an empty one says nothing was open.
+- **A check.** A `module` Search, `vdr-report-chain`, lists every gap, overlap, or pair of reports with the same predecessor in the kept reports of each offering, scheme and kind.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-period-1 | First Starts At The Configured Start | Proposed | With no chain node, the first `vdt` and `avi` periods start at `reporting_start`. | |
+| req-fedramp-20x-vdr-period-2 | Survives A New Configuration | Proposed | After configuration A keeps a report, a new configuration B for the same FedRAMP ID and scheme starts its periods at A's `period_to`, whatever B's `reporting_start`. | |
+| req-fedramp-20x-vdr-period-3 | Second Writer Refused | Proposed | Two configurations for one offering and scheme run at once: exactly one keeps its reports, the other's report batch is rejected and its run fails, and the chain shows no overlap. | |
+| req-fedramp-20x-vdr-period-4 | Empty Period Reported | Proposed | A period with no records produces three valid documents with `record_count` 0, and the chain advances. | |
+| req-fedramp-20x-vdr-period-5 | Failed Run Leaves No Gap | Proposed | A run whose report batch fails after storing files is followed by a run whose periods start at the last kept report's `period_to`. | |
+| req-fedramp-20x-vdr-period-7 | A Late Claim Moves No Period | Proposed | A run that claims after another run has advanced the chain starts its periods at the winner's `period_to`, and a run that read the chain before that claim is refused. A first run that claims and then fails leaves the next run starting at `reporting_start`. | Review round 2 on PR #60. |
+| req-fedramp-20x-vdr-period-8 | No Inverted Period | Proposed | Run A starts first and pauses before claiming; run B, of another configuration for the same offering, starts later and keeps its reports; A then claims. A's periods start at B's `period_to` and end after it, or A fails; no kept report has `period_from` at or after `period_to`. | Review round 3 on PR #60. |
+| req-fedramp-20x-vdr-period-6 | Chain Check | Proposed | On a grid seeded with a gap, an overlap and a fork, `vdr-report-chain` lists each, and on a clean chain it lists none. | |
+
+### Explicit Class
+----
+RID: `req-fedramp-20x-vdr-class-explicit`
+
+Status: `Proposed`
+
+The class decides every deadline, so nothing assumes it (ruled by George 2026-11-24, Q120). The report action takes it from its configuration, and the shipped Searches stop defaulting to `d`.
+
+#### Implementation
+
+- **Searches.** Every shipped deadline, incident and summary Search declares `$fedramp_class` as a required input with no default. A Search run without it is refused, naming the input. The change that builds this retires `req-fedramp-20x-vdr-effective-3` and rewrites the class inputs described in Worst-Case Semantics, Deadlines and Summary Counts, in the same commit as the code; until then those sections describe what ships.
+- **The action.** The configuration's `fedramp_class` is an enum of the `fedramp_class` values in the seeded timeframe rows, other than `all`.
+- **Re-check before shipping.** Before the first document ships, the timeframe rows are re-read against the current 20x pages, and any change goes through `req-fedramp-20x-vdr-timeframe` with a new `canon_read_at`.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-class-explicit-1 | No Default Class | Proposed | Running any shipped Search that uses the class without `$fedramp_class` is refused, naming the input. | |
+| req-fedramp-20x-vdr-class-explicit-2 | Rows Re-Read | Proposed | Every timeframe row's `canon_read_at` is on or after the date the report action first ships. | |
+
+### Reports Page
+----
+RID: `req-fedramp-20x-vdr-page-reports`
+
+Status: `Proposed`
+
+One page listing the kept reports, newest first, so an operator can see what was issued and download it.
+
+#### Implementation
+
+Built with the `add-page` skill on core's table panel. The rows come from a `vdr-reports` Search over `vdr_report` nodes. Each row shows the FedRAMP ID, scheme, kind, period, record count and generation time, with a link to its report page and a download link to the file through core's file route. An optional `$fedramp_id` input filters the list. Seen by anyone who can read the grid; issuing a report is done from the action's run controls, not here.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-page-reports-1 | Lists Kept Reports | Proposed | After two runs, the page lists six reports, newest first, each with working report and download links. | |
+| req-fedramp-20x-vdr-page-reports-2 | Download Is The Kept Bytes | Proposed | A downloaded file's SHA-256 equals the `sha256` on its `FILE_CONTENTS` edge. | |
+
+### Report Page
+----
+RID: `req-fedramp-20x-vdr-page-report`
+
+Status: `Proposed`
+
+One page per kept report: its heading, the document itself, and a download.
+
+#### Implementation
+
+Built with the `add-page` skill on core's HTML panel, which takes a Search's output. A `vdr-report-markup` `module` Search renders one report's stored bytes as escaped plain monospace JSON (ruled 2026-11-24, Q121). It reads the bytes through the file store, and it moves to core's json panel when tap#1364 ships. The heading shows the FedRAMP ID, kind, scheme, class, period, schema id and version, and the run that made it. The page states that two texts in the document are the provider's own, screened but not judged: a finding's `name` where it has no vulnerability, and an exception's description (`req-fedramp-20x-vdr-mapping-11`).
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-page-report-1 | Shows The Kept Document | Proposed | The page renders the stored bytes, parsed and re-printed, equal to the file's JSON. | |
+| req-fedramp-20x-vdr-page-report-2 | Escaped | Proposed | A record whose text holds markup shows it as text, never as markup. | |
+
 ### v0 Non-Goals
 ----
 RID: `req-fedramp-20x-vdr-nongoals`
@@ -606,7 +925,7 @@ Status: `Proposed`
 
 The plugin does not, in v0:
 
-- ship pages, panels or a layout; the Searches are the surface other pages read;
+- ship pages, panels or a layout beyond the two report pages; the Searches are the surface other pages read;
 - mint findings, vulnerabilities, scanners or scan runs, or store a detection time (compliance_core owns them; Issue# 43 - compliance-core-tap);
 - store a date: the deadline Searches compute dates on read in the runner, and no node holds one;
 - evaluate a finding that has no vulnerability edge, or a resolved one;
@@ -614,9 +933,10 @@ The plugin does not, in v0:
 - store an effective value, a profile or a roll-up: an exposure stores only references (`req-fedramp-20x-vdr-exposure`), and a PAIN is stored only as a method's backed result (`req-fedramp-20x-vdr-method`);
 - score a finding: the formula, weights and thresholds belong to a method plugin such as `stackarmor_vdr`;
 - invent a timeframe for PAIN N0 or N1 (`req-fedramp-20x-vdr-low-pain`);
-- represent the system's class as anything but the default input (`req-fedramp-20x-vdr-class`);
+- record the system's class on a node of its own (`req-fedramp-20x-vdr-class`); the report action's configuration names it;
 - schedule or seed the coverage snapshot's Search or Schedule (the playground owns both; `req-fedramp-20x-vdr-coverage-snapshot`);
-- produce the per-period VDR report, grouping, false-positive or accepted-vulnerability records, detection cadence, or failures as vulnerabilities (the Backlog rows above).
+- serve reports to parties outside the instance (`req-fedramp-20x-vdr-fetch`), or send them anywhere (the `regscale` emitter sends findings);
+- produce grouping or false-positive records, detection cadence, or failures as vulnerabilities (the Backlog rows above).
 
 ## Model catalog
 
@@ -627,6 +947,8 @@ Design-time; superseded by the manifest once the owning requirement is `Implemen
 | `vdr_exposure` | `fedramp_20x_vdr__vdr_exposure` | Environment fact | One finding on one component in one container under one owner: the unit every method evaluates. |
 | `vdr_evaluation` | `fedramp_20x_vdr__vdr_evaluation` | Judgement | A method's result for one exposure, one per exposure per scheme, kept apart from the scanner's observation. |
 | `vdr_timeframe` | `fedramp_20x_vdr__vdr_timeframe` | Reference data | One cell of a FedRAMP table, so the table is data with a cited source. |
+| `vdr_report` | `fedramp_20x_vdr__vdr_report` | Run result | The format record of one kept FedRAMP document, minted by the run that made it. |
+| `vdr_report_chain` | `fedramp_20x_vdr__vdr_report_chain` | Run state | A guard token per offering, scheme and kind; its version makes the second of two racing runs fail. It holds no period. |
 
 ## Edge types
 
@@ -640,6 +962,8 @@ Design-time; superseded by the manifest once the owning requirement is `Implemen
 | `CITES_INPUT` | `vdr_evaluation` → any node (open) | `factors` | What a method computed its factors from, one edge per input; backs a method-set value. |
 | `CITES_METHOD_INPUT` | `vdr_evaluation` → any node (open) | `factor` | Retired in v0.4.0 (`req-fedramp-20x-vdr-method-9`): nothing writes it and it backs nothing; declared so old rows can be read and deleted. |
 | `CITES_FACTOR_EVIDENCE` | `vdr_evaluation` → `compliance_evidence` | `factor`, `basis`, `note` | The proof that lowers one factor; the existing finding-to-evidence edge cannot start at an evaluation. |
+| `FILE_CONTENTS` | `tap_file` → `vdr_report` | `sha256` | Core's edge from a stored file to its format record; this plugin uses it, it does not declare it. |
+| `HEADS_VDR_REPORT` | `vdr_report_chain` → `vdr_report` | none | The last kept report of a chain, so the head points at what it claims. |
 
 ## Reference data
 
@@ -647,3 +971,4 @@ Design-time; superseded by the manifest once the owning requirement is `Implemen
 | --- | --- | --- |
 | `grift/timeframes.grift.json` | The 53 `vdr_timeframe` rows. | `import_plugin_grift` |
 | `data/evidence_basis.json` | The closed list of evidence bases, with a schema. | Loaded by the plugin |
+| `data/fedramp/` | FedRAMP's three VDR document schemas and their common definitions, vendored byte for byte with source URLs and digests. | Loaded by the report action |
