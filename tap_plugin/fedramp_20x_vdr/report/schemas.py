@@ -68,7 +68,10 @@ def _is_date_time(value: object) -> bool:
 def _is_uri(value: object) -> bool:
     if not isinstance(value, str) or any(c.isspace() for c in value):
         return False
-    parts = urlsplit(value)
+    try:
+        parts = urlsplit(value)
+    except ValueError:  # malformed authority such as "http://[": invalid, reported as a schema error
+        return False
     return bool(parts.scheme) and bool(parts.netloc or parts.path)
 
 

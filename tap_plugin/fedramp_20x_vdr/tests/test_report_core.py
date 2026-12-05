@@ -75,6 +75,12 @@ class TestSchemas:
             assert schemas.validate(kind, doc) == [], kind
 
     @pytest.mark.spec("req-fedramp-20x-vdr-schemas-3")
+    def test_a_malformed_uri_is_a_schema_error_not_a_crash(self):
+        doc = _docs(_facts()).vdt
+        doc["certificationPackageOverviewUri"] = "http://["
+        assert any(e.startswith("/certificationPackageOverviewUri") for e in schemas.validate("vdt", doc))
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-schemas-3")
     def test_formats_are_checked(self):
         doc = _docs(_facts()).vdt
         doc["vulnerabilities"][0]["detection"]["detectedAt"] = "yesterday"
@@ -97,6 +103,8 @@ class TestScreen:
         ("fe80::1 link", "ipv6"),
         ("db.internal.lan:5432 open", "host_port"),
         ("localhost:8080", "host_port"),
+        ("connect to db:5432", "host_port"),
+        ("redis01:6379 open", "host_port"),
         ("in /etc/app/config.yml", "unix_path"),
         ("C:\\Program Files\\app", "windows_path"),
     ])
@@ -179,6 +187,13 @@ class TestMapping:
         rationales = sorted(e["acceptanceRationale"] for e in docs.avi["acceptedVulnerabilities"])
         assert rationales == ["Not fully mitigated or remediated within 192 days of detection (VER-TFR-MAV)", "accepted-risk: business need"]
         assert docs.vdt["vulnerabilities"] == []
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-6")
+    def test_rule_rationale_names_the_configured_days(self):
+        tf = r.Timeframes(fedramp_class="b", evaluation_hours=7 * 24, acceptance_hours=30 * 24, deadline_hours=lambda p, c: 720)
+        facts = _facts(detected_at=NOW - timedelta(days=31))
+        rationale, _ = r.acceptance_rationale(facts, r.disposition(facts, NOW, tf), tf)
+        assert "within 30 days" in rationale
 
     @pytest.mark.spec("req-fedramp-20x-vdr-mapping-6")
     def test_empty_rationale_warns(self):

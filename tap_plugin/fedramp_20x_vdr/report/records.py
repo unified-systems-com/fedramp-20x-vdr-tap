@@ -260,11 +260,12 @@ def detail(facts: ExposureFacts, disp: Disposition, generated_at: datetime, tf: 
     return record
 
 
-def acceptance_rationale(facts: ExposureFacts, disp: Disposition) -> tuple[str, bool]:
+def acceptance_rationale(facts: ExposureFacts, disp: Disposition, tf: Timeframes) -> tuple[str, bool]:
     """The rationale, and whether it was recorded empty (the run warns, naming the exception)."""
     if disp.by_rule or disp.exception is None:
         basis = "evaluation" if facts.evaluated_at else "detection"
-        return f"Not fully mitigated or remediated within 192 days of {basis} (VER-TFR-MAV)", False
+        days = tf.acceptance_hours // 24
+        return f"Not fully mitigated or remediated within {days} days of {basis} (VER-TFR-MAV)", False
     kind = disp.exception.kind or "unspecified"
     text = disp.exception.description.strip()
     if not text:
@@ -305,7 +306,7 @@ def build_documents(
         disp = disposition(facts, generated_at, tf)
         record = detail(facts, disp, generated_at, tf, scheme)
         if disp.value == ACCEPTED:
-            rationale, empty = acceptance_rationale(facts, disp)
+            rationale, empty = acceptance_rationale(facts, disp, tf)
             if empty:
                 warnings.append(f"{record['providerTrackingId']}: accepting exception recorded with no rationale")
             entry = {"vulnerabilityDetail": record, "acceptanceRationale": rationale}

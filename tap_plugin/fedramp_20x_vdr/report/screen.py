@@ -22,8 +22,9 @@ PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             re.IGNORECASE,
         ),
     ),
-    # A named host with a port: "localhost:8080" or a dotted name ending in letters ("db.internal:5432").
-    ("host_port", re.compile(r"\b(?:localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}):\d{2,5}\b", re.IGNORECASE)),
+    # A host with a port: a dotted name ("db.internal:5432") or a single label starting with a letter ("db:5432",
+    # "redis01:6379"). A clock time ("12:00") starts with a digit and does not match.
+    ("host_port", re.compile(r"(?<![\w.:-])[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*:\d{2,5}\b", re.IGNORECASE)),
     ("windows_path", re.compile(r"\b[a-z]:\\", re.IGNORECASE)),
     ("unix_path", re.compile(r"(?:^|[\s(\"'=])(?:~|\.{1,2})?/[\w.-]+/[\w./-]*")),
 )
