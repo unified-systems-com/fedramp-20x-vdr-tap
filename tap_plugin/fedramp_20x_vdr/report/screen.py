@@ -1,0 +1,53 @@
+"""The exploit-enabling text screen (VER-RPT-NID, `req-fedramp-20x-vdr-mapping-11`).
+
+Every text a report carries passes `screen` before it is written. A match fails the run, naming the field and the
+pattern and never the text, so the provider fixes it at its source. The screen catches the common exploit-enabling
+shapes; it cannot judge prose.
+"""
+
+from __future__ import annotations
+
+import re
+
+#: Pattern name -> expression. Ordered so the most specific name is reported first.
+PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("url", re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)),
+    ("email", re.compile(r"\b[\w.+-]+@[\w-]+(\.[\w-]+)+\b")),
+    ("ipv4", re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")),
+    # Full eight-group form, or any form with "::". A clock time ("12:00:00") is neither.
+    (
+        "ipv6",
+        re.compile(
+            r"(?<![\w:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:)*:(?::?[0-9a-f]{1,4})+)(?![\w:])",
+            re.IGNORECASE,
+        ),
+    ),
+    # A named host with a port: "localhost:8080" or a dotted name ending in letters ("db.internal:5432").
+    ("host_port", re.compile(r"\b(?:localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}):\d{2,5}\b", re.IGNORECASE)),
+    ("windows_path", re.compile(r"\b[a-z]:\\", re.IGNORECASE)),
+    ("unix_path", re.compile(r"(?:^|[\s(\"'=])(?:~|\.{1,2})?/[\w.-]+/[\w./-]*")),
+)
+
+
+def screen(text: str) -> str | None:
+    """The name of the first pattern `text` matches, or None when it is clean."""
+    for name, pattern in PATTERNS:
+        if pattern.search(text):
+            return name
+    return None
+
+
+class ScreenRejected(ValueError):
+    """A report text matched the screen. The message names the record, field and pattern, never the text."""
+
+    def __init__(self, tracking_id: str, field: str, pattern: str) -> None:
+        self.tracking_id, self.field, self.pattern = tracking_id, field, pattern
+        super().__init__(f"{tracking_id}: {field} holds a {pattern}; fix the text at its source (VER-RPT-NID)")
+
+
+def require_clean(tracking_id: str, field: str, text: str) -> str:
+    """Return `text` when clean; raise `ScreenRejected` otherwise."""
+    hit = screen(text)
+    if hit is not None:
+        raise ScreenRejected(tracking_id, field, hit)
+    return text
