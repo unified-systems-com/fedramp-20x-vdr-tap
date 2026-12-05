@@ -68,8 +68,8 @@ FedRAMP's rules ask a provider to evaluate each detected vulnerability and then 
 | req-fedramp-20x-vdr-summary | [Summary Counts](#summary-counts) | Implemented | The `vdr-summary` `module` Search runner: the counts of the deadline and incident Searches for one scheme, for cards and charts. |
 | req-fedramp-20x-vdr-report-action | [Report Action](#report-action) | Proposed | The CARES action `vdr_report`: configuration, one run, history behind one function, the cut-down self-test, a measured deadline. |
 | req-fedramp-20x-vdr-report | [Report Documents](#report-documents) | Proposed | `vdr_report`, run-minted, one per kept document and the format record of its file. Promoted from Backlog. |
-| req-fedramp-20x-vdr-schemas | [Pinned Schemas](#pinned-schemas) | Proposed | FedRAMP's schemas vendored and pinned; every document validated offline, formats checked, before anything is kept. |
-| req-fedramp-20x-vdr-mapping | [Document Field Mapping](#document-field-mapping) | Proposed | Every document field from grid facts, one record per exposure; disposition, accepted, overdue, PAIN reductions from history. Absorbs Accepted Vulnerability Record. |
+| req-fedramp-20x-vdr-schemas | [Pinned Schemas](#pinned-schemas) | In Development | FedRAMP's schemas vendored and pinned; every document validated offline, formats checked, before anything is kept. |
+| req-fedramp-20x-vdr-mapping | [Document Field Mapping](#document-field-mapping) | In Development | Every document field from grid facts, one record per exposure; disposition, accepted, overdue, PAIN reductions from history. Absorbs Accepted Vulnerability Record. |
 | req-fedramp-20x-vdr-period | [Period Chain](#period-chain) | Proposed | Periods chain per FedRAMP ID, scheme and kind across configurations, guarded by a versioned chain node; empty periods reported. |
 | req-fedramp-20x-vdr-class-explicit | [Explicit Class](#explicit-class) | Proposed | No default class anywhere: the action's configuration names it and the shipped Searches require it; timeframe rows re-read before shipping. |
 | req-fedramp-20x-vdr-page-reports | [Reports Page](#reports-page) | Proposed | The kept reports, newest first, with report and download links. |
@@ -718,21 +718,21 @@ Entity type `fedramp_20x_vdr__vdr_report`, run-minted: its key includes `run_id`
 ----
 RID: `req-fedramp-20x-vdr-schemas`
 
-Status: `Proposed`
+Status: `In Development`
 
 A document is checked against FedRAMP's own schema before anything is kept, from copies the plugin ships, never over the network.
 
 #### Implementation
 
-The four FedRAMP files are vendored byte for byte in `tap_plugin/fedramp_20x_vdr/data/fedramp/`: the three document schemas and the common definitions they reference, at `$schemaVersion` 0.1.1 and 0.4.2 as read 2026-06-24 and re-checked when vendored. Their source URLs and SHA-256 digests are recorded beside them and pinned by a test. Validation uses JSON Schema 2020-12, with every `$ref` resolved from the vendored copies by `$id`. `format` is actually checked for `date-time` and `uri`, using checkers this plugin registers from the standard library, because jsonschema's own `date-time` check depends on an optional package and passes everything without it. An invalid document is reported with every error's JSON pointer. A new FedRAMP schema release is a data change: new vendored files and a new `schema_id`. No new dependency: `jsonschema` and `referencing` are already in core.
+The four FedRAMP files are vendored byte for byte in `tap_plugin/fedramp_20x_vdr/data/fedramp/`: the three document schemas and the common definitions they reference, at `$schemaVersion` 0.1.1 and 0.4.2, fetched 2026-12-05 from `https://www.fedramp.gov/schemas/` (the bare `fedramp.gov` `$id` URLs answer 301 there). Their source URLs and SHA-256 digests are recorded in `data/fedramp/SOURCES.json` and pinned by a test. Code: `tap_plugin/fedramp_20x_vdr/report/schemas.py`, whose `checked` is the one gate a run passes before keeping anything; tests: `tests/test_report_core.py::TestSchemas`. Criterion 1's second half, every report recording the identity, lands with the report node. Validation uses JSON Schema 2020-12, with every `$ref` resolved from the vendored copies by `$id`. `format` is actually checked for `date-time` and `uri`, using checkers this plugin registers from the standard library, because jsonschema's own `date-time` check depends on an optional package and passes everything without it. An invalid document is reported with every error's JSON pointer. A new FedRAMP schema release is a data change: new vendored files and a new `schema_id`. No new dependency: `jsonschema` and `referencing` are already in core.
 
 #### Acceptance Criteria
 
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
-| req-fedramp-20x-vdr-schemas-1 | Pinned | Proposed | The vendored files match their recorded digests, and every report records the `$id` and `$schemaVersion` it was validated against. | |
-| req-fedramp-20x-vdr-schemas-2 | Offline | Proposed | Validation succeeds with the network unavailable. | |
-| req-fedramp-20x-vdr-schemas-3 | Formats Checked | Proposed | A document whose `detectedAt` is not an RFC 3339 date-time, or whose `certificationPackageOverviewUri` is not a URI, fails validation. | Proves the checkers are active. |
+| req-fedramp-20x-vdr-schemas-1 | Pinned | In Development | The vendored files match their recorded digests, and every report records the `$id` and `$schemaVersion` it was validated against. | |
+| req-fedramp-20x-vdr-schemas-2 | Offline | Implemented | Validation succeeds with the network unavailable. | |
+| req-fedramp-20x-vdr-schemas-3 | Formats Checked | Implemented | A document whose `detectedAt` is not an RFC 3339 date-time, or whose `certificationPackageOverviewUri` is not a URI, fails validation. | Proves the checkers are active. |
 
 ### Document Field Mapping
 ----

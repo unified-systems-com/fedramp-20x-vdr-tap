@@ -1,0 +1,29 @@
+{
+  "description": "FedRAMP CR26 VDR schemas, vendored byte for byte (req-fedramp-20x-vdr-schemas). Fetched 2026-12-05 from the www.fedramp.gov URL; the bare fedramp.gov $id URL answers 301 to it.",
+  "files": {
+    "fedramp-accepted-vulnerability-info-schema-2026-06-24.json": {
+      "id": "https://fedramp.gov/schemas/fedramp-accepted-vulnerability-info-schema-2026-06-24.json",
+      "schema_version": "0.1.1",
+      "source_url": "https://www.fedramp.gov/schemas/fedramp-accepted-vulnerability-info-schema-2026-06-24.json",
+      "sha256": "2c17ba6e21abd1951e29cf59d90e69d39468c01eb1ad69a6c690233e196f68e2"
+    },
+    "fedramp-common-definitions-schema-2026-06-24.json": {
+      "id": "https://fedramp.gov/schemas/fedramp-common-definitions-schema-2026-06-24.json",
+      "schema_version": "0.4.2",
+      "source_url": "https://www.fedramp.gov/schemas/fedramp-common-definitions-schema-2026-06-24.json",
+      "sha256": "19dd37691779171f745ab887444f3604287006af78d261ad76c0cf2dd718e16d"
+    },
+    "fedramp-historical-ver-activity-schema-2026-06-24.json": {
+      "id": "https://fedramp.gov/schemas/fedramp-historical-ver-activity-schema-2026-06-24.json",
+      "schema_version": "0.1.1",
+      "source_url": "https://www.fedramp.gov/schemas/fedramp-historical-ver-activity-schema-2026-06-24.json",
+      "sha256": "51011860138687f25b858b840eefe2b077f31a183ba5d625c461ac296c58df9f"
+    },
+    "fedramp-vulnerability-detail-report-schema-2026-06-24.json": {
+      "id": "https://fedramp.gov/schemas/fedramp-vulnerability-detail-report-schema-2026-06-24.json",
+      "schema_version": "0.1.1",
+      "source_url": "https://www.fedramp.gov/schemas/fedramp-vulnerability-detail-report-schema-2026-06-24.json",
+      "sha256": "92b2918106c0117ba84d14a5da33762dbb5df2acbf5303a806f6d4bbea98f60b"
+    }
+  }
+}
