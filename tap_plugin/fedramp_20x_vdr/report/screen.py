@@ -13,7 +13,7 @@ import re
 PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("url", re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)),
     # A URL without a scheme: "www." anything, or a dotted name ending in letters followed by a path.
-    ("url", re.compile(r"\bwww\.[a-z0-9-]+(?:\.[a-z0-9-]+)+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/\S*", re.IGNORECASE)),
+    ("url", re.compile(r"\bwww\.[a-z0-9-]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/\S*", re.IGNORECASE)),
     ("email", re.compile(r"\b[\w.+-]+@[\w-]+(\.[\w-]+)+\b")),
     ("ipv4", re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")),
     # Full eight-group form, or any form with "::". A clock time ("12:00:00") is neither.
@@ -50,8 +50,10 @@ class ScreenRejected(ValueError):
         super().__init__(f"{tracking_id}: {field} holds a {pattern}; fix the text at its source (VER-RPT-NID)")
 
 
-#: Fields whose value is a URI by schema and is configured by the operator, not taken from findings.
-URI_FIELDS = frozenset({"certificationPackageOverviewUri"})
+#: The one location whose value is a URI by schema and configured by the operator, not taken from findings: the
+#: document's top-level `certificationPackageOverviewUri`. Exempt by path, so the same key elsewhere is screened.
+URI_PATH = ("certificationPackageOverviewUri",)
+_TRACKING = re.compile(r"^vdr-exposure:[0-9a-f]{64}$")
 
 
 def screen_document(kind: str, document: object) -> None:
@@ -62,9 +64,12 @@ def screen_document(kind: str, document: object) -> None:
 
     def walk(node: object, path: list[str], tracking: str) -> None:
         if isinstance(node, dict):
-            tracking = node.get("providerTrackingId", tracking) if isinstance(node.get("providerTrackingId"), str) else tracking
+            candidate = node.get("providerTrackingId")
+            # Name a record by its id only when the id has the builder's shape, so a rejection never echoes text.
+            if isinstance(candidate, str) and _TRACKING.match(candidate):
+                tracking = candidate
             for key, value in node.items():
-                if key in URI_FIELDS:
+                if (*path, str(key)) == URI_PATH:
                     continue
                 walk(value, [*path, str(key)], tracking)
         elif isinstance(node, list):
