@@ -321,6 +321,10 @@ def build_documents(
     def cap(rows: list[Any]) -> list[Any]:
         return rows if limit is None else rows[:limit]
 
+    # mrh is one document with two arrays: the limit is shared, active records first.
+    mrh_active = cap(active_all)
+    mrh_accepted = accepted_all if limit is None else accepted_all[: max(0, limit - len(mrh_active))]
+
     def period(kind: str) -> dict[str, str]:
         start, end = periods[kind]
         if not start < end:
@@ -333,8 +337,8 @@ def build_documents(
         mrh={
             "certificationPackageOverviewUri": uri,
             "generatedAt": instant(generated_at),
-            "activeVulnerabilities": cap(active_all),
-            "acceptedVulnerabilities": cap(accepted_all),
+            "activeVulnerabilities": mrh_active,
+            "acceptedVulnerabilities": mrh_accepted,
         },
         warnings=warnings,
     )

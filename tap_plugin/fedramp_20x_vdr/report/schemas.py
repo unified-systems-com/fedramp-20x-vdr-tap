@@ -97,7 +97,7 @@ class SchemaRejected(ValueError):
 
     def __init__(self, errors: dict[str, list[str]]) -> None:
         self.errors = errors
-        lines = [f"{schema(kind)['$id']} {e}" for kind, errs in errors.items() for e in errs]
+        lines = [f"{schema(kind)['$id'] if kind in KIND_FILES else kind} {e}" for kind, errs in errors.items() for e in errs]
         super().__init__("document failed its FedRAMP schema: " + "; ".join(lines))
 
 
@@ -106,6 +106,9 @@ def checked(documents: dict[str, dict[str, Any]]) -> dict[str, tuple[str, str]]:
 
     The one gate a run passes before keeping anything: all documents valid, or none kept.
     """
+    missing, extra = set(KIND_FILES) - set(documents), set(documents) - set(KIND_FILES)
+    if missing or extra:
+        raise SchemaRejected({k: ["document missing" if k in missing else "unknown document kind"] for k in sorted(missing | extra)})
     errors = {kind: errs for kind, doc in documents.items() if (errs := validate(kind, doc))}
     if errors:
         raise SchemaRejected(errors)

@@ -84,6 +84,15 @@ class TestSchemas:
         assert list(err.value.errors) == ["avi"] and "/reportPeriod/to" in str(err.value)
         assert "accepted-vulnerability-info" in str(err.value)
 
+    @pytest.mark.spec("req-fedramp-20x-vdr-report-action-4")
+    def test_checked_requires_all_three_documents(self):
+        docs = _docs(_facts()).by_kind()
+        del docs["avi"]
+        with pytest.raises(schemas.SchemaRejected, match="document missing"):
+            schemas.checked(docs)
+        with pytest.raises(schemas.SchemaRejected):
+            schemas.checked({})
+
     @pytest.mark.spec("req-fedramp-20x-vdr-schemas-3")
     def test_a_malformed_uri_is_a_schema_error_not_a_crash(self):
         doc = _docs(_facts()).vdt
@@ -277,6 +286,9 @@ class TestDocuments:
         many = [_facts(key=dict(KEY, finding_source_key=f"k{i}")) for i in range(5)]
         docs = _docs(*many, limit=1)
         assert len(docs.vdt["vulnerabilities"]) == 1 and len(docs.mrh["activeVulnerabilities"]) == 1
+        mixed = _docs(_facts(), _facts(key=dict(KEY, finding_source_key="acc"), exceptions=(_exc("accepted-risk"),)), limit=1)
+        assert len(mixed.mrh["activeVulnerabilities"]) + len(mixed.mrh["acceptedVulnerabilities"]) == 1
+        assert len(mixed.avi["acceptedVulnerabilities"]) == 1
         for kind, doc in docs.by_kind().items():
             assert schemas.validate(kind, doc) == [], kind
 
