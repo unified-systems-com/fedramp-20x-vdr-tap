@@ -29,9 +29,7 @@
             "entity_id": "01a222e8-7608-72a1-98b1-9ce12412daaf",
             "entity_type": "run_configuration",
             "name": "FedRAMP 20x VDR Max Evaluations",
-            "dimensions": {
-              "tap_cares": "run_configuration"
-            }
+            "dimensions": {}
           },
           "node": {
             "name": "FedRAMP 20x VDR Max Evaluations",
@@ -46,9 +44,7 @@
             "entity_id": "01a222e8-7608-72a1-98b1-9ce290fb5872",
             "entity_type": "run_configuration",
             "name": "FedRAMP 20x VDR Coverage Snapshot",
-            "dimensions": {
-              "tap_cares": "run_configuration"
-            }
+            "dimensions": {}
           },
           "node": {
             "name": "FedRAMP 20x VDR Coverage Snapshot",
@@ -63,9 +59,7 @@
             "entity_id": "01a2282e-be66-76e7-a86e-938abc79e0cb",
             "entity_type": "run_configuration",
             "name": "FedRAMP 20x VDR Exposures",
-            "dimensions": {
-              "tap_cares": "run_configuration"
-            }
+            "dimensions": {}
           },
           "node": {
             "name": "FedRAMP 20x VDR Exposures",
