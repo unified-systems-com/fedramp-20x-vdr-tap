@@ -84,6 +84,59 @@ class TestSchemas:
         assert list(err.value.errors) == ["avi"] and "/reportPeriod/to" in str(err.value)
         assert "accepted-vulnerability-info" in str(err.value)
 
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-11")
+    def test_checked_screens_text_changed_after_the_builder(self):
+        docs = _docs(_facts()).by_kind()
+        docs["vdt"]["vulnerabilities"][0]["vulnerabilityDescription"] = "see https://internal.example/x"
+        with pytest.raises(ScreenRejected) as err:
+            schemas.checked(docs)
+        assert err.value.field == "/vulnerabilities/0/vulnerabilityDescription"
+        assert err.value.tracking_id.startswith("vdr-exposure:") and "internal.example" not in str(err.value)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-11")
+    def test_uri_exemption_is_the_top_level_field_only(self):
+        docs = _docs(_facts()).by_kind()
+        docs["vdt"]["vulnerabilities"][0]["certificationPackageOverviewUri"] = "https://internal.example/x"
+        with pytest.raises(ScreenRejected) as err:
+            schemas.checked(docs)
+        assert err.value.field == "/vulnerabilities/0/certificationPackageOverviewUri"
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-11")
+    def test_a_dirty_property_name_is_rejected_by_position(self):
+        docs = _docs(_facts()).by_kind()
+        docs["vdt"]["vulnerabilities"][0]["https://internal.example/x"] = "value"
+        with pytest.raises(ScreenRejected) as err:
+            schemas.checked(docs)
+        assert err.value.field.startswith("/vulnerabilities/0/<property ") and "internal.example" not in str(err.value)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-11")
+    def test_a_schema_error_never_quotes_the_value(self):
+        doc = _docs(_facts()).vdt
+        doc["reportPeriod"]["to"] = 12345  # wrong type, carrying a value the message must not quote
+        errors = schemas.validate("vdt", doc)
+        assert errors and all("12345" not in e for e in errors)
+        docs = _docs(_facts()).by_kind()
+        docs["vdt"]["reportPeriod"]["to"] = "see https://secret.example/x"
+        with pytest.raises(ScreenRejected) as err:
+            schemas.checked(docs)
+        assert "secret.example" not in str(err.value)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-11")
+    def test_the_uri_exemption_is_for_a_string_only(self):
+        docs = _docs(_facts()).by_kind()
+        docs["vdt"]["certificationPackageOverviewUri"] = {"note": "see https://secret.example/x"}
+        with pytest.raises(ScreenRejected) as err:
+            schemas.checked(docs)
+        assert err.value.field == "/certificationPackageOverviewUri/note"
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-11")
+    def test_a_dirty_tracking_id_is_not_echoed(self):
+        docs = _docs(_facts()).by_kind()
+        docs["vdt"]["vulnerabilities"][0]["providerTrackingId"] = "https://secret.example/x"
+        with pytest.raises(ScreenRejected) as err:
+            schemas.checked(docs)
+        assert err.value.tracking_id == "vdt" and "secret.example" not in str(err.value)
+
     @pytest.mark.spec("req-fedramp-20x-vdr-report-action-4")
     def test_checked_requires_all_three_documents(self):
         docs = _docs(_facts()).by_kind()
@@ -126,6 +179,13 @@ class TestScreen:
         ("redis01:6379 open", "host_port"),
         ("in /etc/app/config.yml", "unix_path"),
         ("C:\\Program Files\\app", "windows_path"),
+        ("access \\\\server\\share\\config", "windows_path"),
+        ("visit www.internal.example/admin", "url"),
+        ("www.internal.example", "url"),
+        ("www.intranet", "url"),
+        ("\\\\?\\UNC\\server\\share", "windows_path"),
+        ("\\\\.\\pipe\\name", "windows_path"),
+        ("see intranet.corp.example/wiki", "url"),
     ])
     def test_matches(self, text, pattern):
         assert screen(text) == pattern

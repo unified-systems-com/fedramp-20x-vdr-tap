@@ -12,6 +12,8 @@ import re
 #: Pattern name -> expression. Ordered so the most specific name is reported first.
 PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("url", re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)),
+    # A URL without a scheme: "www." anything, or a dotted name ending in letters followed by a path.
+    ("url", re.compile(r"\bwww\.[a-z0-9-]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/\S*", re.IGNORECASE)),
     ("email", re.compile(r"\b[\w.+-]+@[\w-]+(\.[\w-]+)+\b")),
     ("ipv4", re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")),
     # Full eight-group form, or any form with "::". A clock time ("12:00:00") is neither.
@@ -26,6 +28,8 @@ PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     # "redis01:6379"). A clock time ("12:00") starts with a digit and does not match.
     ("host_port", re.compile(r"(?<![\w.:-])[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*:\d{2,5}\b", re.IGNORECASE)),
     ("windows_path", re.compile(r"\b[a-z]:\\", re.IGNORECASE)),
+    # A UNC share (\\server\share), or a device or extended-length path (\\?\UNC\..., \\.\pipe\...).
+    ("windows_path", re.compile(r"\\\\[\w.$-]+\\[\w.$-]+|\\\\[?.]\\")),
     ("unix_path", re.compile(r"(?:^|[\s(\"'=])(?:~|\.{1,2})?/[\w.-]+/[\w./-]*")),
 )
 
@@ -44,6 +48,40 @@ class ScreenRejected(ValueError):
     def __init__(self, tracking_id: str, field: str, pattern: str) -> None:
         self.tracking_id, self.field, self.pattern = tracking_id, field, pattern
         super().__init__(f"{tracking_id}: {field} holds a {pattern}; fix the text at its source (VER-RPT-NID)")
+
+
+#: The one location whose value is a URI by schema and configured by the operator, not taken from findings: the
+#: document's top-level `certificationPackageOverviewUri`. Exempt by path, so the same key elsewhere is screened.
+URI_PATH = ("certificationPackageOverviewUri",)
+_TRACKING = re.compile(r"^vdr-exposure:[0-9a-f]{64}$")
+
+
+def screen_document(kind: str, document: object) -> None:
+    """Screen every string in a built document, so text changed after the builder cannot pass the gate.
+
+    Raises `ScreenRejected` naming the record's tracking id (or the document kind) and the JSON pointer.
+    """
+
+    def walk(node: object, path: list[str], tracking: str) -> None:
+        if isinstance(node, dict):
+            candidate = node.get("providerTrackingId")
+            # Name a record by its id only when the id has the builder's shape, so a rejection never echoes text.
+            if isinstance(candidate, str) and _TRACKING.match(candidate):
+                tracking = candidate
+            for n, (key, value) in enumerate(node.items()):
+                # A property name is text too; a dirty one is reported by position, never by name.
+                if screen(str(key)) is not None:
+                    require_clean(tracking, "/" + "/".join([*path, f"<property {n}>"]), str(key))
+                if (*path, str(key)) == URI_PATH and isinstance(value, str):
+                    continue  # the operator's URI string; validation checks it is a URI
+                walk(value, [*path, str(key)], tracking)
+        elif isinstance(node, list):
+            for i, value in enumerate(node):
+                walk(value, [*path, str(i)], tracking)
+        elif isinstance(node, str):
+            require_clean(tracking, "/" + "/".join(path), node)
+
+    walk(document, [], kind)
 
 
 def require_clean(tracking_id: str, field: str, text: str) -> str:

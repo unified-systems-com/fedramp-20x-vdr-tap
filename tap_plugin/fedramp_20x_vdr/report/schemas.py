@@ -22,6 +22,8 @@ from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
+from .screen import screen_document
+
 #: The three report kinds and the vendored file each validates against.
 KIND_FILES: dict[str, str] = {
     "vdt": "fedramp-vulnerability-detail-report-schema-2026-06-24.json",
@@ -102,13 +104,17 @@ class SchemaRejected(ValueError):
 
 
 def checked(documents: dict[str, dict[str, Any]]) -> dict[str, tuple[str, str]]:
-    """Validate every document; return each kind's `($id, $schemaVersion)` to record, or raise `SchemaRejected`.
+    """Validate and screen every document; return each kind's `($id, $schemaVersion)` to record.
 
-    The one gate a run passes before keeping anything: all documents valid, or none kept.
+    The one gate a run passes before keeping anything: all three documents present, valid and screened, or none
+    kept. Raises `SchemaRejected` or `ScreenRejected`.
     """
     missing, extra = set(KIND_FILES) - set(documents), set(documents) - set(KIND_FILES)
     if missing or extra:
         raise SchemaRejected({k: ["document missing" if k in missing else "unknown document kind"] for k in sorted(missing | extra)})
+    # Screen first, so no screened text can reach a schema error message (VER-RPT-NID).
+    for kind, doc in documents.items():
+        screen_document(kind, doc)  # raises ScreenRejected, whoever built the document
     errors = {kind: errs for kind, doc in documents.items() if (errs := validate(kind, doc))}
     if errors:
         raise SchemaRejected(errors)
@@ -116,7 +122,14 @@ def checked(documents: dict[str, dict[str, Any]]) -> dict[str, tuple[str, str]]:
 
 
 def validate(kind: str, document: dict[str, Any]) -> list[str]:
-    """Every schema error in `document`, as `<JSON pointer>: <message>`; empty when it is valid."""
+    """Every schema error in `document`, as `<JSON pointer>: fails <keyword> (<schema value>)`; empty when valid.
+
+    The message is built from the schema side only. jsonschema's own message quotes the offending value, which could
+    be exactly the text the screen exists to keep out of logs.
+    """
     validator = Draft202012Validator(schema(kind), registry=_registry(), format_checker=format_checker())
     errors = sorted(validator.iter_errors(document), key=lambda e: list(e.absolute_path))
-    return [f"/{'/'.join(str(p) for p in e.absolute_path)}: {e.message}" for e in errors]
+    return [
+        f"/{'/'.join(str(p) for p in e.absolute_path)}: fails {e.validator} ({json.dumps(e.validator_value)[:120]})"
+        for e in errors
+    ]
