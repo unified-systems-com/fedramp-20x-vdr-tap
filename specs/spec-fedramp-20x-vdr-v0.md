@@ -320,7 +320,7 @@ The effective value of a factor is what every deadline and incident rule uses. I
 
 **A factor counts as set only when evidence backs it.** A non-null factor with no `CITES_FACTOR_EVIDENCE` edge for that factor, whose evidence the evaluated finding does not also cite through `CITES_COMPLIANCE_EVIDENCE`, or on an evaluation whose `evaluator` or `evaluated_at` is null, is unsupported and reads as `null`, that is, as the worst case, in every incident Search. The invariant "a factor leaves null only with an evidence edge" is therefore enforced where the result is read and not merely audited afterwards. Whether Gryphon can express that test inside one incident query (a `NOT EXISTS` over the evidence edge, combined with the `IS NULL OR` predicates) is not verified. If it cannot, the incident Searches are not shipped and are not marked `Implemented`: the gap goes to Gryphon as a missing capability (`gryphon-defect-response`), and no split into two Searches that depends on a page showing both is accepted as a substitute (`req-fedramp-20x-vdr-incidents-6`). A person can back only `likely_exploitable` and `internet_reachable`, until PAIN has a basis list; a method backs any of the three with `CITES_METHOD_INPUT` (`req-fedramp-20x-vdr-method-3`), so method-set PAIN places an evaluation in the incident Searches (`-method-5`).
 
-In a Search the null case is written as `IS NULL OR = <value>`; no stored column holds an effective value. The class in v0 is one input to the shipped Searches, declared as `$fedramp_class` with the default `d` where a Search input can carry a default, and as a literal in the Search otherwise. It is deliberately the single place to change when a node that records the class exists (`req-fedramp-20x-vdr-class`, Backlog). A Search says on its face that the class was assumed.
+In a Search the null case is written as `IS NULL OR = <value>`; no stored column holds an effective value. The class is one input to the shipped Searches, declared as `$fedramp_class`, required and with no default (`req-fedramp-20x-vdr-class-explicit`). It is deliberately the single place to change when a node that records the class exists (`req-fedramp-20x-vdr-class`, Backlog).
 
 **Fail closed for the partly evaluated case.** An exact deadline for an evaluation with some factors set needs the timeframe row for its own effective values, which needs a default for null inside a lookup that Gryphon does not have today (`req-fedramp-20x-vdr-partial`, Backlog). Setting a factor must never take a finding out of the deadline Searches, so v0 applies the worst-case row (class D, N5, `lev_irv`) to **every** open evaluation whatever its factors say. Observed in the four timeframe tables as read on 2026-10-16: every row and every column is non-decreasing as a factor is lowered (PAIN from N5 toward N2, exposure from `lev_irv` to `nlev`), so the worst-case row gives the earliest deadline any evaluation can have. It is a bound, never later than the true deadline. A Search lists every evaluation with at least one factor set and marks its deadline as the worst-case bound.
 
@@ -535,7 +535,7 @@ Three clocks matter and each runs from a different instant. The evaluation deadl
 
 #### Implementation
 
-Deadlines are shipped as one `module` Search runner, `vdr-deadlines` (`tap_plugin/fedramp_20x_vdr/searches/clocks.py`), whose `view` input selects one of the Searches below; the instance's Search nodes name the runner and set the view. It is computed on read, never stored. Detection time is `first_detected_at` on `compliance_finding` (available since `compliance_core` v0.8.4, Issue# 43 - compliance-core-tap). The runner does the date arithmetic itself, from the evaluations of one scheme (`scheme`, default `max`) of the open exposures, reading each exposure's finding for `first_detected_at`, with the class (`fedramp_class`, default `d`, reported as assumed) and the comparison instant (`now`, default the present) as inputs. Gryphon's temporal offset (Issue# 1064 - tap) was verified to work on 2026-10-21 but is not used: the evidence-backed factors the incident Searches need are already one function (`backed_factors`), and a runner keeps both Searches on one code path.
+Deadlines are shipped as one `module` Search runner, `vdr-deadlines` (`tap_plugin/fedramp_20x_vdr/searches/clocks.py`), whose `view` input selects one of the Searches below; the instance's Search nodes name the runner and set the view. It is computed on read, never stored. Detection time is `first_detected_at` on `compliance_finding` (available since `compliance_core` v0.8.4, Issue# 43 - compliance-core-tap). The runner does the date arithmetic itself, from the evaluations of one scheme (`scheme`, default `max`) of the open exposures, reading each exposure's finding for `first_detected_at`, with the class (`fedramp_class`, required, `req-fedramp-20x-vdr-class-explicit`) and the comparison instant (`now`, default the present) as inputs. Gryphon's temporal offset (Issue# 1064 - tap) was verified to work on 2026-10-21 but is not used: the evidence-backed factors the incident Searches need are already one function (`backed_factors`), and a runner keeps both Searches on one code path.
 
 | Search | Meaning |
 | --- | --- |
@@ -596,7 +596,7 @@ A card or a chart needs counts and the deadline Searches return lists. `vdr-summ
 
 #### Implementation
 
-Inputs: `view` (`counts`, the default, or `by_view`), `now`, `fedramp_class` (default `d`) and `scheme` (default `max`). `counts` returns one row: `evaluations` (the scheme's evaluations of open exposures), `evaluation_overdue`, `remediation_overdue`, `acceptance_reached`, `evaluated`, `detection_unobserved`, `incidents_internet_reachable` and `incidents_non_internet_reachable`. `by_view` returns the same numbers as eight rows of `view`, `label` and `count`. Each count is the row total of the Search of that name.
+Inputs: `view` (`counts`, the default, or `by_view`), `now`, `fedramp_class` (required, `req-fedramp-20x-vdr-class-explicit`) and `scheme` (default `max`). `counts` returns one row: `evaluations` (the scheme's evaluations of open exposures), `evaluation_overdue`, `remediation_overdue`, `acceptance_reached`, `evaluated`, `detection_unobserved`, `incidents_internet_reachable` and `incidents_non_internet_reachable`. `by_view` returns the same numbers as eight rows of `view`, `label` and `count`. Each count is the row total of the Search of that name.
 
 #### Acceptance Criteria
 
@@ -635,10 +635,10 @@ Rejected: a panel form that writes when submitted (an export is a run with a rec
 
 | Field | Meaning |
 | --- | --- |
-| `fedramp_id` | The offering's FedRAMP ID (CDS-CSO-FID). It goes into each file's name and each report node. The 2026-06-24 schemas have no field for it. |
+| `fedramp_id` | The offering's FedRAMP ID (CDS-CSO-FID), pattern `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. It goes into each file's path and each report node, so it must be one safe path segment. The 2026-06-24 schemas have no field for it. |
 | `certification_package_overview_uri` | `format: uri`. Written into every document, because the schemas require it. |
 | `fedramp_class` | One of the classes the timeframe rows cover (`req-fedramp-20x-vdr-class-explicit`). |
-| `scheme` | The evaluation scheme the documents report, such as `stackarmor` or `max`. A run reads only that scheme's evaluations (`req-fedramp-20x-vdr-method-4`). |
+| `scheme` | The evaluation scheme the documents report, such as `stackarmor` or `max`, pattern `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` for the same reason. A run reads only that scheme's evaluations (`req-fedramp-20x-vdr-method-4`). A scheme name outside the pattern cannot be reported until this field widens. |
 | `reporting_start` | `format: date-time`. Where this offering's first `vdt` and `avi` periods begin, and the start of every `mrh` document. |
 
 **One run**, in order:
@@ -700,7 +700,7 @@ Entity type `fedramp_20x_vdr__vdr_report`, run-minted: its key includes `run_id`
 | `run_configuration_id`, `run_configuration_version` | The configuration and the revision the run pinned. |
 | `record_count` | The number of records in the document; `0` is valid (`req-fedramp-20x-vdr-period-4`). |
 
-**The body.** Each document is a new file, stored through `ctx.files` at `fedramp_20x_vdr/<fedramp_id>/<scheme>/<kind>/<fedramp_id>-<kind>-<generated_at as YYYYMMDDTHHMMSSZ>.json`, with media type `application/json`. It is a new file every time, never a new version of an old one (`req-tap-files-hold`). `FILE_CONTENTS` runs from the `tap_file` to the `vdr_report`, carrying the file's `sha256`. The manifest declares `[file_store] required = true`.
+**The body.** Each document is a new file, stored through `ctx.files` at `fedramp_20x_vdr/<fedramp_id>/<scheme>/<kind>/<fedramp_id>-<kind>-<generated_at as YYYYMMDDTHHMMSSZ>-<run_id>.json`, with media type `application/json`. The `run_id` makes the path unique to the run, so two runs that start in the same second, and race for one period, never name the same file. It is a new file every time, never a new version of an old one (`req-tap-files-hold`). `FILE_CONTENTS` runs from the `tap_file` to the `vdr_report`, carrying the file's `sha256`. The manifest declares `[file_store] required = true`.
 
 **Kept (CDS-CSO-HAD; FRR-ADS-09, three years).** The file store deletes nothing (`req-tap-files-immutable`). This plugin never deletes a report node or its file, and relies on core never sweeping run-minted nodes. If core ever proposes a retention sweep, it must exempt these nodes, or be ruled on with this requirement in view (accepted residual, regscale r203).
 
@@ -711,6 +711,7 @@ Entity type `fedramp_20x_vdr__vdr_report`, run-minted: its key includes `run_id`
 | req-fedramp-20x-vdr-report-1 | One Node, One File | Proposed | Each kept document has one `vdr_report` node joined to its file by `FILE_CONTENTS`, whose `sha256` equals the file's. | |
 | req-fedramp-20x-vdr-report-2 | States What Made It | Proposed | Every report node carries the configuration revision's offering facts, class, scheme and `reporting_start`, and editing the configuration afterwards changes no existing report. | |
 | req-fedramp-20x-vdr-report-3 | FedRAMP ID Carried | Proposed | Every file name and every report node carry the configured `fedramp_id`. | |
+| req-fedramp-20x-vdr-report-5 | Paths Are Safe And Unique | Proposed | A configuration whose `fedramp_id` or `scheme` holds `/`, `\`, `..` or a leading `.` is refused. Two runs started in the same second write different paths, and the winner's bytes keep their digest. | Review round 1 on PR #60. |
 | req-fedramp-20x-vdr-report-4 | Kept | Proposed | No code path in the plugin deletes a `vdr_report` or its file. | |
 
 ### Pinned Schemas
@@ -802,7 +803,7 @@ This is the exact deadline for a rated exposure, computed in Python from `deadli
 - a CVSS vector;
 - any free text a method returns.
 
-Two provider-authored texts remain the provider's responsibility, and the report page says so: the `name` of a finding with no vulnerability, and an exception's `description`.
+Two texts come from the provider rather than from the allowlist: the `name` of a finding with no vulnerability, and an exception's `description`. Both pass a screen before they are written. A text holding a URL, an IP address, a `host:port`, a file-system path or an email address is not written, and the run fails, naming the exposure, the field and which pattern matched, never echoing the text. The self-test applies the same screen. So the provider fixes the text at its source and runs again, rather than the report carrying it. The screen catches the common exploit-enabling shapes; it cannot judge prose, so the report page still says these two texts are the provider's.
 
 #### Acceptance Criteria
 
@@ -818,6 +819,7 @@ Two provider-authored texts remain the provider's responsibility, and the report
 | req-fedramp-20x-vdr-mapping-8 | Overdue Explained | Proposed | Each of the three overdue causes yields `isOverdue` true with its explanation, under the configured class. | |
 | req-fedramp-20x-vdr-mapping-9 | Reductions From History | Proposed | PAIN versions N5, N3, N3, N2 give two reduction events. An exposure never rated has no `painReductionEvents`; one rated and never reduced has `[]`. | |
 | req-fedramp-20x-vdr-mapping-10 | Nothing Exploit-Enabling | Proposed | A finding whose description, `source_key` and component name each contain a marker string yields three documents in which no marker appears. | |
+| req-fedramp-20x-vdr-mapping-11 | Provider Texts Screened | Proposed | A finding with no vulnerability whose `name` holds a URL, and an accepted exception whose `description` holds an IP address, each fail the run naming the exposure, the field and the pattern; neither text appears in the run report or any stored file. | Review round 1 on PR #60. |
 
 ### Period Chain
 ----
@@ -900,7 +902,7 @@ One page per kept report: its heading, the document itself, and a download.
 
 #### Implementation
 
-Built with the `add-page` skill on core's HTML panel, which takes a Search's output. A `vdr-report-markup` `module` Search renders one report's stored bytes as escaped plain monospace JSON (ruled 2026-11-24, Q121). It reads the bytes through the file store, and it moves to core's json panel when tap#1364 ships. The heading shows the FedRAMP ID, kind, scheme, class, period, schema id and version, and the run that made it. The page states that two texts in the document are the provider's own: a finding's `name` where it has no vulnerability, and an exception's description.
+Built with the `add-page` skill on core's HTML panel, which takes a Search's output. A `vdr-report-markup` `module` Search renders one report's stored bytes as escaped plain monospace JSON (ruled 2026-11-24, Q121). It reads the bytes through the file store, and it moves to core's json panel when tap#1364 ships. The heading shows the FedRAMP ID, kind, scheme, class, period, schema id and version, and the run that made it. The page states that two texts in the document are the provider's own, screened but not judged: a finding's `name` where it has no vulnerability, and an exception's description (`req-fedramp-20x-vdr-mapping-11`).
 
 #### Acceptance Criteria
 
