@@ -28,8 +28,8 @@ PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     # "redis01:6379"). A clock time ("12:00") starts with a digit and does not match.
     ("host_port", re.compile(r"(?<![\w.:-])[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*:\d{2,5}\b", re.IGNORECASE)),
     ("windows_path", re.compile(r"\b[a-z]:\\", re.IGNORECASE)),
-    # A UNC share: \\server\share.
-    ("windows_path", re.compile(r"\\\\[\w.$-]+\\[\w.$-]+")),
+    # A UNC share (\\server\share), or a device or extended-length path (\\?\UNC\..., \\.\pipe\...).
+    ("windows_path", re.compile(r"\\\\[\w.$-]+\\[\w.$-]+|\\\\[?.]\\")),
     ("unix_path", re.compile(r"(?:^|[\s(\"'=])(?:~|\.{1,2})?/[\w.-]+/[\w./-]*")),
 )
 
@@ -68,7 +68,10 @@ def screen_document(kind: str, document: object) -> None:
             # Name a record by its id only when the id has the builder's shape, so a rejection never echoes text.
             if isinstance(candidate, str) and _TRACKING.match(candidate):
                 tracking = candidate
-            for key, value in node.items():
+            for n, (key, value) in enumerate(node.items()):
+                # A property name is text too; a dirty one is reported by position, never by name.
+                if screen(str(key)) is not None:
+                    require_clean(tracking, "/" + "/".join([*path, f"<property {n}>"]), str(key))
                 if (*path, str(key)) == URI_PATH:
                     continue
                 walk(value, [*path, str(key)], tracking)

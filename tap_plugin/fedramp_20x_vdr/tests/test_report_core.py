@@ -102,6 +102,14 @@ class TestSchemas:
         assert err.value.field == "/vulnerabilities/0/certificationPackageOverviewUri"
 
     @pytest.mark.spec("req-fedramp-20x-vdr-mapping-11")
+    def test_a_dirty_property_name_is_rejected_by_position(self):
+        docs = _docs(_facts()).by_kind()
+        docs["vdt"]["vulnerabilities"][0]["https://internal.example/x"] = "value"
+        with pytest.raises(ScreenRejected) as err:
+            schemas.checked(docs)
+        assert err.value.field.startswith("/vulnerabilities/0/<property ") and "internal.example" not in str(err.value)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-11")
     def test_a_dirty_tracking_id_is_not_echoed(self):
         docs = _docs(_facts()).by_kind()
         docs["vdt"]["vulnerabilities"][0]["providerTrackingId"] = "https://secret.example/x"
@@ -155,6 +163,8 @@ class TestScreen:
         ("visit www.internal.example/admin", "url"),
         ("www.internal.example", "url"),
         ("www.intranet", "url"),
+        ("\\\\?\\UNC\\server\\share", "windows_path"),
+        ("\\\\.\\pipe\\name", "windows_path"),
         ("see intranet.corp.example/wiki", "url"),
     ])
     def test_matches(self, text, pattern):
