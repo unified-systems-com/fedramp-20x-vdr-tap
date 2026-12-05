@@ -22,6 +22,8 @@ from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
+from .screen import screen_document
+
 #: The three report kinds and the vendored file each validates against.
 KIND_FILES: dict[str, str] = {
     "vdt": "fedramp-vulnerability-detail-report-schema-2026-06-24.json",
@@ -102,9 +104,10 @@ class SchemaRejected(ValueError):
 
 
 def checked(documents: dict[str, dict[str, Any]]) -> dict[str, tuple[str, str]]:
-    """Validate every document; return each kind's `($id, $schemaVersion)` to record, or raise `SchemaRejected`.
+    """Validate and screen every document; return each kind's `($id, $schemaVersion)` to record.
 
-    The one gate a run passes before keeping anything: all documents valid, or none kept.
+    The one gate a run passes before keeping anything: all three documents present, valid and screened, or none
+    kept. Raises `SchemaRejected` or `ScreenRejected`.
     """
     missing, extra = set(KIND_FILES) - set(documents), set(documents) - set(KIND_FILES)
     if missing or extra:
@@ -112,6 +115,8 @@ def checked(documents: dict[str, dict[str, Any]]) -> dict[str, tuple[str, str]]:
     errors = {kind: errs for kind, doc in documents.items() if (errs := validate(kind, doc))}
     if errors:
         raise SchemaRejected(errors)
+    for kind, doc in documents.items():
+        screen_document(kind, doc)  # raises ScreenRejected (VER-RPT-NID), whoever built the document
     return {kind: schema_identity(kind) for kind in documents}
 
 

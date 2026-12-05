@@ -84,6 +84,15 @@ class TestSchemas:
         assert list(err.value.errors) == ["avi"] and "/reportPeriod/to" in str(err.value)
         assert "accepted-vulnerability-info" in str(err.value)
 
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-11")
+    def test_checked_screens_text_changed_after_the_builder(self):
+        docs = _docs(_facts()).by_kind()
+        docs["vdt"]["vulnerabilities"][0]["vulnerabilityDescription"] = "see https://internal.example/x"
+        with pytest.raises(ScreenRejected) as err:
+            schemas.checked(docs)
+        assert err.value.field == "/vulnerabilities/0/vulnerabilityDescription"
+        assert err.value.tracking_id.startswith("vdr-exposure:") and "internal.example" not in str(err.value)
+
     @pytest.mark.spec("req-fedramp-20x-vdr-report-action-4")
     def test_checked_requires_all_three_documents(self):
         docs = _docs(_facts()).by_kind()
@@ -126,6 +135,10 @@ class TestScreen:
         ("redis01:6379 open", "host_port"),
         ("in /etc/app/config.yml", "unix_path"),
         ("C:\\Program Files\\app", "windows_path"),
+        ("access \\\\server\\share\\config", "windows_path"),
+        ("visit www.internal.example/admin", "url"),
+        ("www.internal.example", "url"),
+        ("see intranet.corp.example/wiki", "url"),
     ])
     def test_matches(self, text, pattern):
         assert screen(text) == pattern
