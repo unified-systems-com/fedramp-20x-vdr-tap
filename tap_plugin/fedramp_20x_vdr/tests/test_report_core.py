@@ -183,6 +183,8 @@ class TestScreen:
         ("visit www.internal.example/admin", "url"),
         ("www.internal.example", "url"),
         ("www.intranet", "url"),
+        ("//fileserver/share/config", "windows_path"),
+        ("see //fileserver/share/x", "windows_path"),
         ("\\\\?\\UNC\\server\\share", "windows_path"),
         ("\\\\.\\pipe\\name", "windows_path"),
         ("see intranet.corp.example/wiki", "url"),
