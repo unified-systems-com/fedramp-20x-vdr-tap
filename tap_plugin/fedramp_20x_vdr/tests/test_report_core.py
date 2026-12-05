@@ -74,6 +74,16 @@ class TestSchemas:
         for kind, doc in _docs(_facts()).by_kind().items():
             assert schemas.validate(kind, doc) == [], kind
 
+    @pytest.mark.spec("req-fedramp-20x-vdr-report-action-4")
+    def test_checked_returns_identities_or_rejects_all(self):
+        docs = _docs(_facts()).by_kind()
+        assert schemas.checked(docs)["vdt"] == schemas.schema_identity("vdt")
+        docs["avi"]["reportPeriod"]["to"] = "soon"
+        with pytest.raises(schemas.SchemaRejected) as err:
+            schemas.checked(docs)
+        assert list(err.value.errors) == ["avi"] and "/reportPeriod/to" in str(err.value)
+        assert "accepted-vulnerability-info" in str(err.value)
+
     @pytest.mark.spec("req-fedramp-20x-vdr-schemas-3")
     def test_a_malformed_uri_is_a_schema_error_not_a_crash(self):
         doc = _docs(_facts()).vdt

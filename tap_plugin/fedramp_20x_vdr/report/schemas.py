@@ -92,6 +92,26 @@ def _registry() -> Registry:
     return Registry().with_resources(resources_)
 
 
+class SchemaRejected(ValueError):
+    """A document failed its FedRAMP schema; nothing may be kept (`req-fedramp-20x-vdr-report-action-4`)."""
+
+    def __init__(self, errors: dict[str, list[str]]) -> None:
+        self.errors = errors
+        lines = [f"{schema(kind)['$id']} {e}" for kind, errs in errors.items() for e in errs]
+        super().__init__("document failed its FedRAMP schema: " + "; ".join(lines))
+
+
+def checked(documents: dict[str, dict[str, Any]]) -> dict[str, tuple[str, str]]:
+    """Validate every document; return each kind's `($id, $schemaVersion)` to record, or raise `SchemaRejected`.
+
+    The one gate a run passes before keeping anything: all documents valid, or none kept.
+    """
+    errors = {kind: errs for kind, doc in documents.items() if (errs := validate(kind, doc))}
+    if errors:
+        raise SchemaRejected(errors)
+    return {kind: schema_identity(kind) for kind in documents}
+
+
 def validate(kind: str, document: dict[str, Any]) -> list[str]:
     """Every schema error in `document`, as `<JSON pointer>: <message>`; empty when it is valid."""
     validator = Draft202012Validator(schema(kind), registry=_registry(), format_checker=format_checker())
