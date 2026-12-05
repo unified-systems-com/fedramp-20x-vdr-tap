@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.5.1](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.0...v0.5.1) (2026-12-05)
+
+
+### Features
+
+* **report:** one validate-all gate returning schema identities (PR [#62](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/62) round 2) ([39c6a89](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/39c6a8965115313b4cf923b87cee8b4286a350bd))
+* **report:** pinned FedRAMP schemas and the pure report core ([a273bca](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/a273bcaad5b00a938be6999f2a6c38a86a279bc5))
+* **report:** pinned FedRAMP schemas and the pure report core ([0aa09f7](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/0aa09f7d86728108809797f4db63d7fa03ac3901))
+
+
+### Bug Fixes
+
+* **grift:** seeded CARES nodes inherit their dimension from core ([c64ab3c](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/c64ab3c5f95180fc711995ab0d9749b2910ae819))
+* **grift:** seeded CARES nodes inherit their dimension from core ([35534cb](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/35534cb299f9c07438738cc4221b009a398b9cdb))
+* **report:** exempt the operator URI by path; never echo a dirty tracking id (PR [#63](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/63) round 1) ([7170658](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/717065877d53abf0de6d72825b74bdc8fb690e45))
+* **report:** extended-length UNC paths; screen property names (PR [#63](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/63) round 2) ([d54b567](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/d54b5675390cb4726386f4c40ec310c57b884604))
+* **report:** screen before validating; schema errors never quote values (PR [#63](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/63) round 3) ([36d1e47](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/36d1e47b96f956158e089c735da5653a0215279e))
+* **report:** single-label host:port, configured MAV days, malformed URI (PR [#62](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/62) round 1) ([b921bb3](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/b921bb324b718bdcdb1b1286afa5c82cd4fd662a))
+* **report:** the gate requires all three documents; mrh shares the self-test limit (PR [#62](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/62) round 3) ([571305a](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/571305af3a49fc9b6a0afd00d811f33e70ae2c7e))
+* **report:** the gate screens every string; UNC paths and scheme-less URLs ([fdf36bc](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/fdf36bcc3ebda94b48c5637e966c9cff3ab1c6cf))
+* **report:** the gate screens every string; UNC paths and scheme-less URLs (PR [#62](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/62) round 4) ([fa8fea8](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/fa8fea8835e5c218f30f1c85de0e49e17f93d71e))
+
+
+### Documentation
+
+* **spec:** chain is a guard token, transitions from history, no implemented drift (review round 2) ([a78add6](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/a78add6eabd9b5c73e73cc64af6dfcb4f8186d11))
+* **spec:** period end at claim read, latest reclose, disjoint dispositions (review round 3) ([9f3df0d](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/9f3df0d1950ada58a4afeb698c6d1abf1841ba2a))
+* **spec:** report unevaluated exposures, every chain claim bumps ([c52f850](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/c52f85001537a8019c83188a787ed42a9bf0cb9c))
+* **spec:** report unevaluated exposures, every chain claim bumps (PR [#60](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/60) round 4) ([3a353af](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/3a353af43fb384dc111d9b9756fc4f18eeb1ec37))
+* **spec:** screen provider texts, safe unique report paths (review round 1) ([50fe3ba](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/50fe3baa5d4eee2909a5ba33135039320d68afb9))
+* **spec:** the advance bumps too, so one winner per read version (PR [#61](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/61) round 1) ([75bc135](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/75bc135a262cd306fa34f1f312b3b7b42c2fa37f))
+* **spec:** unevaluated coverage spans closed and mrh records (PR [#61](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/61) round 2) ([faae4b1](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/faae4b114f1f11c44772e8ac869288f1785dcca6))
+* **spec:** VDR report as a CARES action ([f86fc6a](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/f86fc6aa32b849e7679eb46ffb9e795e63e9e48e))
+* **spec:** VDR report as a CARES action ([741d4fa](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/741d4fa971c2283ab35127d7c1d3f483a152dcfc))
+
 ## [0.5.0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.4.0...v0.5.0) (2026-12-03)
 
 
