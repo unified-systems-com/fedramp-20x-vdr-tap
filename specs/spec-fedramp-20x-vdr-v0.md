@@ -693,7 +693,7 @@ Entity type `fedramp_20x_vdr__vdr_report`, run-minted: its key includes `run_id`
 | Field | Meaning |
 | --- | --- |
 | `run_id`, `kind` | The `ActionJob` that made it, and `vdt`, `avi` or `mrh`. |
-| `generated_at` | The job's `task_started_at`, shared by the run's three documents. |
+| `generated_at` | The database time at which the run read the chain after its claim (`req-fedramp-20x-vdr-period`), shared by the run's three documents. Not `task_started_at`: a run that started earlier but claimed later must not end its period before a report kept in between. |
 | `period_from`, `period_to` | For `vdt` and `avi`, the document's `reportPeriod`. For `mrh`, from `reporting_start` to `generated_at`. `period_to` always equals `generated_at`. |
 | `schema_id`, `schema_version` | The document schema's `$id` and `$schemaVersion`. |
 | `fedramp_id`, `certification_package_overview_uri`, `fedramp_class`, `scheme`, `reporting_start` | Copied from the configuration revision the run pinned. A report states what it was generated with, and the configuration can change later. |
@@ -711,7 +711,7 @@ Entity type `fedramp_20x_vdr__vdr_report`, run-minted: its key includes `run_id`
 | req-fedramp-20x-vdr-report-1 | One Node, One File | Proposed | Each kept document has one `vdr_report` node joined to its file by `FILE_CONTENTS`, whose `sha256` equals the file's. | |
 | req-fedramp-20x-vdr-report-2 | States What Made It | Proposed | Every report node carries the configuration revision's offering facts, class, scheme and `reporting_start`, and editing the configuration afterwards changes no existing report. | |
 | req-fedramp-20x-vdr-report-3 | FedRAMP ID Carried | Proposed | Every file name and every report node carry the configured `fedramp_id`. | |
-| req-fedramp-20x-vdr-report-5 | Paths Are Safe And Unique | Proposed | A configuration whose `fedramp_id` or `scheme` holds `/`, `\`, `..` or a leading `.` is refused. Two runs started in the same second write different paths, and the winner's bytes keep their digest. | Review round 1 on PR #60. |
+| req-fedramp-20x-vdr-report-5 | Paths Are Safe And Unique | Proposed | A configuration whose `fedramp_id` or `scheme` holds `/` or `\`, starts with `.`, or is longer than 64 characters is refused; an inner `..`, with no separator, stays one segment and is allowed. Two runs started in the same second write different paths, and the winner's bytes keep their digest. | Review round 1 on PR #60. |
 | req-fedramp-20x-vdr-report-4 | Kept | Proposed | No code path in the plugin deletes a `vdr_report` or its file. | |
 
 ### Pinned Schemas
@@ -756,8 +756,8 @@ Rejected: reporting an unknown LEV, IRV or PAIN as the worst case (the worst cas
 | --- | --- | --- |
 | 1 | `false-positive` | An exception in force of kind `false-positive`, or `not-affected` with any justification except `inline_mitigations_already_exist`. |
 | 2 | `remediated` | The exposure is `closed`, or its finding is `resolved`. |
-| 3 | `accepted` | An exception in force of kind `accepted-risk` or `operational-requirement`. Or the exposure is open, not fully mitigated, and its anchor plus the `VER-TFR-MAV` row's hours (192 days) is not after `generated_at`. |
-| 4 | `fully-mitigated` | An exception in force of kind `not-affected` with `inline_mitigations_already_exist`, or `mitigated` with a backed rating of N0. |
+| 3 | `fully-mitigated` | An exception in force of kind `not-affected` with `inline_mitigations_already_exist`, or `mitigated` with a backed rating of N0. |
+| 4 | `accepted` | An exception in force of kind `accepted-risk` or `operational-requirement`. Or the exposure is open and its anchor plus the `VER-TFR-MAV` row's hours (192 days) is not after `generated_at`; rows 1 to 3 have already taken every record that is a false positive, remediated or fully mitigated, so "not fully mitigated" is the table order itself. |
 | 5 | `partially-mitigated` | Any other exception in force of kind `mitigated`. compliance_core does not say whether a mitigation is full, so the smaller claim is made. |
 | 6 | `active` | Otherwise. |
 
@@ -767,7 +767,7 @@ The **anchor** is `evaluationCompletedAt`, else `detectedAt`: the earlier bound,
 - every exposure that is currently `active`, `accepted` or mitigated;
 - every exposure whose disposition became `false-positive` or `remediated` inside the period.
 
-**When a disposition changed** comes from `grid_histories`, never from current state alone. `remediated` takes the time of the first version in which the exposure's `status` became `closed` or its finding's `status` became `resolved`. `false-positive` takes the time of the first version in which a covering exception of that kind was in force. A transition with that time after `period_from` and at or before `period_to` puts the record in the period. A record already `remediated` or `false-positive` before `period_from` is left out of the period documents and stays in `mrh`.
+**When a disposition changed** comes from `grid_histories`, never from current state alone. `remediated` takes the time of the latest transition into its current state: the last version in which the exposure's `status` became `closed` or its finding's `status` became `resolved`. An exposure closed, reopened (`req-fedramp-20x-vdr-exposure-collector-4`) and closed again is reported in the period of its last closing. `false-positive` likewise takes the time of the latest version in which a covering exception of that kind came into force. A transition with that time after `period_from` and at or before `period_to` puts the record in the period. A record already `remediated` or `false-positive` before `period_from` is left out of the period documents and stays in `mrh`.
 
 The `mrh` document lists every exposure evaluated under the scheme since `reporting_start`, at its latest disposition.
 
@@ -815,12 +815,13 @@ Every text the documents carry passes one screen before it is written: each fiel
 | req-fedramp-20x-vdr-mapping-2 | Same Id As The Emitter | Proposed | An exposure's `providerTrackingId` equals the `external_id` `regscale` sends for it, and stays the same across runs and a change to its title or status. | |
 | req-fedramp-20x-vdr-mapping-3 | Required Fields Always Filled | Proposed | Every record has `providerTrackingId`, `detectedAt`, `detectionSource` and `vulnerabilityDescription`, including one whose finding has no `first_detected_at` and no vulnerability. | |
 | req-fedramp-20x-vdr-mapping-4 | Unknown Is Omitted | Proposed | An unrated exposure has no `currentRating`. With LEV not backed, there is no `isLikelyExploitable`. The supplementary text names each absence. | |
-| req-fedramp-20x-vdr-mapping-5 | Disposition Precedence | Proposed | A table test covers each row of the disposition table and each pair of overlapping conditions. | |
+| req-fedramp-20x-vdr-mapping-5 | Disposition Precedence | Proposed | A table test covers each row of the disposition table and each pair of overlapping conditions; a fully mitigated open exposure past 192 days is `fully-mitigated` in the detail report, and a partially mitigated one is `accepted`. | Order fixed in review round 3 on PR #60. |
 | req-fedramp-20x-vdr-mapping-6 | Accepted Two Ways | Proposed | An `accepted-risk` exception in force puts the record in Accepted Vulnerability Info, with the exception's description as rationale. An open exposure 192 days past its anchor goes there with the VER-TFR-MAV rationale. An expired exception returns the record to the detail report. | Absorbs the former Backlog row Accepted Vulnerability Record (VER-RPT-AVI). |
 | req-fedramp-20x-vdr-mapping-7 | False Positives Reported, Not Rated | Proposed | A false positive appears in the detail report with `finalDisposition` `False Positive`, and no `currentRating` or `overdueStatus`. | |
 | req-fedramp-20x-vdr-mapping-8 | Overdue Explained | Proposed | Each of the three overdue causes yields `isOverdue` true with its explanation, under the configured class. | |
 | req-fedramp-20x-vdr-mapping-9 | Reductions From History | Proposed | PAIN versions N5, N3, N3, N2 give two reduction events. An exposure never rated has no `painReductionEvents`; one rated and never reduced has `[]`. | |
 | req-fedramp-20x-vdr-mapping-12 | Closed Inside The Period | Proposed | An exposure closed halfway through a period appears in that period's `vdt` as `remediated`, and not in the next period's; one closed before the period appears in neither, and in `mrh`. | Review round 2 on PR #60. |
+| req-fedramp-20x-vdr-mapping-13 | Reclosed Reported Again | Proposed | An exposure closed in period 1, reopened, and closed again in period 2 appears as `remediated` in both periods' `vdt`, each at its own closing. | Review round 3 on PR #60. |
 | req-fedramp-20x-vdr-mapping-10 | Nothing Exploit-Enabling | Proposed | A finding whose description, `source_key` and component name each contain a marker string yields three documents in which no marker appears. | |
 | req-fedramp-20x-vdr-mapping-11 | Every Text Screened | Proposed | A URL, IP address, path or `host:port` placed in turn in a finding's `name`, an exception's `description`, a scanner's `name`, a vulnerability's `title` and a finding's `source` each fails the run naming the exposure, the field and the pattern; no such text appears in the run report or any stored file. | Review rounds 1 and 2 on PR #60. |
 
@@ -838,7 +839,7 @@ Rejected: `ctx.previous_run()`, which sees only one configuration's own runs, so
 
 Entity type `fedramp_20x_vdr__vdr_report_chain`, persistent, one per `(fedramp_id, scheme, kind)` for `vdt` and `avi`. `NATURAL_KEY = ("fedramp_id", "scheme", "kind")`. `HEADS_VDR_REPORT` runs from it to the last report that advanced it. It is a guard and nothing else: its one other field, `head_run_id`, names the run that last advanced it, and no period is ever read from it.
 
-- **Start comes from the kept reports.** A run's `vdt` or `avi` period starts at the `period_to` of the latest kept `vdr_report` of that FedRAMP ID, scheme and kind, whichever configuration kept it. When none exists, it starts at the configuration's `reporting_start`. It ends at `generated_at`. Neither a missing nor a reset chain node can move a start.
+- **Start comes from the kept reports.** A run's `vdt` or `avi` period starts at the `period_to` of the latest kept `vdr_report` of that FedRAMP ID, scheme and kind, whichever configuration kept it. When none exists, it starts at the configuration's `reporting_start`. It ends at `generated_at`, the database time of the read that follows the claim. Any report kept before that read ended at or before its own read, so a start never follows its end. As a backstop, a period whose start is not before its end fails the run, keeping nothing. Neither a missing nor a reset chain node can move a start.
 - **Claim, then read.** A run first writes the chain node with `head_run_id` null, in its own batch. The grid has no create-only write (a create-only import mode is Issue# 1394 - tap), so this write may land on an existing node and bump its version. That is harmless, because the node holds no period: it only makes every run that read the node earlier hold a stale version. After the claim, the run reads the node's version and then the kept reports, in that order, so its start reflects every report kept before its claim.
 - **Guarded advance.** The report batch updates each chain node, setting `head_run_id` to this run, with `entity_expected_version` set to the version read after the claim (`req-tap-cares-action-writes-5`). If any other run claimed or advanced the chain after that read, the batch is rejected whole and the run fails, keeping nothing but the stored files. The next run starts where the last kept report ended.
 - **Empty periods are reported** (ruled 2026-12-05, Q168d). A period with no records still produces its documents. A missing period reads as a gap, and an empty one says nothing was open.
@@ -854,6 +855,7 @@ Entity type `fedramp_20x_vdr__vdr_report_chain`, persistent, one per `(fedramp_i
 | req-fedramp-20x-vdr-period-4 | Empty Period Reported | Proposed | A period with no records produces three valid documents with `record_count` 0, and the chain advances. | |
 | req-fedramp-20x-vdr-period-5 | Failed Run Leaves No Gap | Proposed | A run whose report batch fails after storing files is followed by a run whose periods start at the last kept report's `period_to`. | |
 | req-fedramp-20x-vdr-period-7 | A Late Claim Moves No Period | Proposed | A run that claims after another run has advanced the chain starts its periods at the winner's `period_to`, and a run that read the chain before that claim is refused. A first run that claims and then fails leaves the next run starting at `reporting_start`. | Review round 2 on PR #60. |
+| req-fedramp-20x-vdr-period-8 | No Inverted Period | Proposed | Run A starts first and pauses before claiming; run B, of another configuration for the same offering, starts later and keeps its reports; A then claims. A's periods start at B's `period_to` and end after it, or A fails; no kept report has `period_from` at or after `period_to`. | Review round 3 on PR #60. |
 | req-fedramp-20x-vdr-period-6 | Chain Check | Proposed | On a grid seeded with a gap, an overlap and a fork, `vdr-report-chain` lists each, and on a clean chain it lists none. | |
 
 ### Explicit Class
