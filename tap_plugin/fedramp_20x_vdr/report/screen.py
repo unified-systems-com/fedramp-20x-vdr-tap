@@ -30,6 +30,8 @@ PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("windows_path", re.compile(r"\b[a-z]:\\", re.IGNORECASE)),
     # A UNC share (\\server\share), or a device or extended-length path (\\?\UNC\..., \\.\pipe\...).
     ("windows_path", re.compile(r"\\\\[\w.$-]+\\[\w.$-]+|\\\\[?.]\\")),
+    # A forward-slash network share ("//fileserver/share"); a URL's "://" is excluded by the look-behind.
+    ("windows_path", re.compile(r"(?<![:\w/])//[\w.$-]+/[\w.$-]+")),
     ("unix_path", re.compile(r"(?:^|[\s(\"'=])(?:~|\.{1,2})?/[\w.-]+/[\w./-]*")),
 )
 
