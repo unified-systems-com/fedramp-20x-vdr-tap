@@ -489,7 +489,7 @@ The unit is one **finding on one owner**. A finding is already one vulnerability
 | req-fedramp-20x-vdr-reach-12 | Read Rules | Implemented | The runner reads through `tap_grid.gryphon.read_scope` with the caller's `db_alias`, and a tombstoned node contributes nothing. | As `dimension-coverage` in `compliance_core`. |
 | req-fedramp-20x-vdr-reach-13 | Importable And Keyed | Implemented | `reach_rows` is importable and the runner is registered as `tap_plugin.fedramp_20x_vdr.searches.reach:vdr-reach`. | The instance's Search pins this literal. |
 | req-fedramp-20x-vdr-reach-15 | Container Is Carried | Implemented | Every row carries `container_id` and `container`, including a row whose owner is a program, so one finding on one package in two containers is two rows even when the same program owns it in both; a row with `owner_kind` `none` carries them null. | The uniqueness of 'one row per finding per owner' (`reach-1`) rests on the pair. |
-| req-fedramp-20x-vdr-reach-14 | Dependency Floor | Implemented | `depends_on` and the dependency floor name `computing_core` 0.13.0: `RUNS_PACKAGE` first shipped in 0.10.2, and 0.13.0 is the first release that keys `program` (`req-fedramp-20x-vdr-exposure`). | Floor raised from 0.10.2 on 2026-11-29 (Q151). |
+| req-fedramp-20x-vdr-reach-14 | Dependency Floor | Implemented | `depends_on` and the dependency floor name `computing_core` 0.13.1: `RUNS_PACKAGE` first shipped in 0.10.2, 0.13.0 is the first release that keys `program` (`req-fedramp-20x-vdr-exposure`), and 0.13.1 is its release on the TAP 0.7.1 floor. | Floor raised from 0.10.2 on 2026-11-29 (Q151); to 0.13.1 on 2026-12-07 (tap#1760). |
 
 ### PAIN Levels And Deadlines
 ----
