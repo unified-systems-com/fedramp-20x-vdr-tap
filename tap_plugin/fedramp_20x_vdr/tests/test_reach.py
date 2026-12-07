@@ -346,7 +346,8 @@ class TestScope:
         package = Path(reach.__file__).parents[1]
         manifest = (package / "tap-plugin.toml").read_text()
         assert 'slug = "computing_core"' in manifest and "v0.10.2" in manifest and "v0.13.0" in manifest
-        assert '"computing-core-tap>=0.13.0' in (package.parents[1] / "pyproject.toml").read_text()
+        assert 'min_version = "0.13.1"' in manifest
+        assert '"computing-core-tap>=0.13.1' in (package.parents[1] / "pyproject.toml").read_text()
 
     @pytest.mark.spec("req-fedramp-20x-vdr-reach-12")
     @pytest.mark.parametrize(

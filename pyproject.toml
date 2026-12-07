@@ -7,9 +7,10 @@ name = "fedramp-20x-vdr-tap"
 description = "TAP FedRAMP 20x VDR plugin — per-finding vulnerability evaluation (LEV, IRV, PAIN), the remediation timeframe tables as data, and the deadlines they imply."
 requires-python = ">=3.14"
 dynamic = ["version"]
-# Floor 0.9.1: compliance_core's run-report release (tap >=0.6.4), which this plugin's run-report cut-over needs. Floor 0.13.0: computing_core's first release that keys
+# Floor 0.9.3 and 0.13.1: compliance_core's and computing_core's releases on the TAP 0.7.1 floor (tap#1760). compliance_core 0.9.1 was its
+# run-report release (tap >=0.6.4), which this plugin's run-report cut-over needs; computing_core 0.13.0 was its first release that keys
 # program by (runs_on, program_name, path, entry), which the exposures rely on to reference a program owner.
-dependencies = ["compliance-core-tap>=0.9.1,<0.10", "computing-core-tap>=0.13.0,<0.14"]
+dependencies = ["compliance-core-tap>=0.9.3,<0.10", "computing-core-tap>=0.13.1,<0.14"]
 
 [project.entry-points."tap.plugins"]
 fedramp_20x_vdr = "tap_plugin.fedramp_20x_vdr.apps:FedrampVdrConfig"
