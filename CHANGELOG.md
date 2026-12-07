@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.2](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.1...v0.5.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* raise the tap floor to v0.7.1 with compliance-core 0.9.3 and computing-core 0.13.1 (tap[#1760](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/1760)) ([509a587](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/509a58725e92bd4614ad3394c9e65722f5d25ed3))
+* raise the tap floor to v0.7.1 with compliance-core 0.9.3 and computing-core 0.13.1 (tap[#1760](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/1760)) ([2f6b5a5](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/2f6b5a565f8424730d6dea12918a675494a1a798))
+
 ## [0.5.1](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.0...v0.5.1) (2026-12-05)
 
 
