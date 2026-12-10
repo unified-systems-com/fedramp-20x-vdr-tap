@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.3](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.2...v0.5.3) (2026-12-10)
+
+
+### Bug Fixes
+
+* migrate the owner_kind help text that now names host ([3c785f0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/3c785f0b399a78b7ee8e801d56687e557ce66380))
+* reach owns a finding on the host it was found on (SAV-1) ([5417579](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/54175791d148b95f00f6e394d1966b75fc2b92d2))
+* reach owns a finding on the host it was found on, and a host owns with no container ([78db2a1](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/78db2a1655d6d8ef122f11c1f86e553154bee7fb))
+
 ## [0.5.2](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.1...v0.5.2) (2026-12-07)
 
 
