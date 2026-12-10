@@ -37,7 +37,7 @@ from tap_grid.models import Search
 
 from ..deadlines import acceptance_hours, deadline_hours, evaluation_hours
 from ..evaluations import ALL_FACTORS, EVALUATES_EDGE, backed_factors
-from ..exposures import AFFECTS_EDGE, EXPOSES_EDGE, OWNED_BY_EDGE, RUNS_IN_EDGE
+from ..exposures import AFFECTS_EDGE, EXPOSES_EDGE, OWNED_BY_EDGE, OWNED_BY_HOST_EDGE, RUNS_IN_EDGE
 from ..levels import COLUMN_LEV_IRV, LEVELS
 from ..models.vdr_evaluation import VdrEvaluation
 from ..models.vdr_exposure import VdrExposure
@@ -142,7 +142,7 @@ def _open_evaluations(scheme: str, *, db_alias: str, finding_id: str | None = No
         return []
     targets: dict[str, dict[str, str]] = {x: {} for x in exposures}  # exposure -> {edge type: target id}
     for x, target, edge_type in edges.filter(
-        edge_type__in=[EXPOSES_EDGE, AFFECTS_EDGE, RUNS_IN_EDGE, OWNED_BY_EDGE], from_entity_id__in=sorted(exposures)
+        edge_type__in=[EXPOSES_EDGE, AFFECTS_EDGE, RUNS_IN_EDGE, OWNED_BY_EDGE, OWNED_BY_HOST_EDGE], from_entity_id__in=sorted(exposures)
     ).values_list("from_entity_id", "to_entity_id", "edge_type"):
         targets[str(x)][edge_type] = str(target)
     findings = {
@@ -169,9 +169,11 @@ def _open_evaluations(scheme: str, *, db_alias: str, finding_id: str | None = No
         if finding_id is not None and str(finding.entity_id) != finding_id:
             continue
         container = linked.get(RUNS_IN_EDGE)
-        owner = linked.get(OWNED_BY_EDGE) if exposure.owner_kind == "program" else (
-            container if exposure.owner_kind == "container" else None
-        )
+        owner = {
+            "program": linked.get(OWNED_BY_EDGE),
+            "host": linked.get(OWNED_BY_HOST_EDGE),
+            "container": container,
+        }.get(exposure.owner_kind)
         out.append(
             {
                 "id": evaluation_id,

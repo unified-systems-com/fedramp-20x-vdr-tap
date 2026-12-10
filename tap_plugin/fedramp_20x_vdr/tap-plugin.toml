@@ -6,8 +6,8 @@ name = "TAP FedRAMP 20x VDR"
 description = "The normalized, per-exposure FedRAMP 20x Vulnerability Detection and Response results (LEV, IRV, PAIN) of every evaluation method, the remediation timeframe tables as data, and the deadlines they imply."
 
 depends_on = [
-    { slug = "compliance_core", min_version = "0.9.3", note = "vocabulary dependency: the exposure and evaluation edges target compliance_core__compliance_finding and compliance_core__compliance_evidence, and the exposure collector reads findings and their CONCERNS_COMPLIANCE_VULNERABILITY edges. Needs those types registered and boot-ordered ahead. Also: the coverage snapshot collector subclasses compliance_core's SearchSnapshotCollector, first shipped in v0.8.7. Floor v0.9.3: its release on the TAP 0.7.1 floor (tap#1760)." },
-    { slug = "computing_core", min_version = "0.13.1", note = "vocabulary dependency: the finding reach follows RUNS_PACKAGE, REQUIRES_PACKAGE, INSTALLS_PACKAGE, RUNS_IMAGE, RUNS_PROGRAM and LOADS_LIBRARY between computing_core packages, hosts, programs and libraries, and OWNED_BY_PROGRAM targets computing_core__program. RUNS_PACKAGE first shipped in v0.10.2. v0.13.0 is the first release that keys program by (runs_on, program_name, path, entry), so a program owner can be referenced on an exposure (req-fedramp-20x-vdr-exposure). Floor v0.13.1: its release on the TAP 0.7.1 floor (tap#1760)." },
+    { slug = "compliance_core", min_version = "0.9.4", note = "vocabulary dependency: the exposure and evaluation edges target compliance_core__compliance_finding and compliance_core__compliance_evidence, the exposure collector reads findings and their CONCERNS_COMPLIANCE_VULNERABILITY edges, and the reach reads FOUND_ON_COMPLIANCE_TARGET (first shipped in v0.9.4). Needs those types registered and boot-ordered ahead. Also: the coverage snapshot collector subclasses compliance_core's SearchSnapshotCollector, first shipped in v0.8.7. Floor v0.9.4: the found-on edge (fedramp-20x-vdr-tap#68)." },
+    { slug = "computing_core", min_version = "0.13.1", note = "vocabulary dependency: the finding reach follows RUNS_PACKAGE, REQUIRES_PACKAGE, INSTALLS_PACKAGE, RUNS_IMAGE, RUNS_PROGRAM and LOADS_LIBRARY between computing_core packages, hosts, programs and libraries, OWNED_BY_PROGRAM targets computing_core__program and OWNED_BY_HOST targets computing_core__host. RUNS_PACKAGE first shipped in v0.10.2. v0.13.0 is the first release that keys program by (runs_on, program_name, path, entry), so a program owner can be referenced on an exposure (req-fedramp-20x-vdr-exposure). Floor v0.13.1: its release on the TAP 0.7.1 floor (tap#1760)." },
 ]
 
 # Pure Python, no cryptography and no native dependencies.
@@ -30,6 +30,7 @@ EXPOSES_COMPLIANCE_FINDING__fedramp_20x_vdr = "edges/EXPOSES_COMPLIANCE_FINDING_
 AFFECTS_COMPONENT__fedramp_20x_vdr = "edges/AFFECTS_COMPONENT__fedramp_20x_vdr.edge.json"
 RUNS_IN_CONTAINER__fedramp_20x_vdr = "edges/RUNS_IN_CONTAINER__fedramp_20x_vdr.edge.json"
 OWNED_BY_PROGRAM__fedramp_20x_vdr = "edges/OWNED_BY_PROGRAM__fedramp_20x_vdr.edge.json"
+OWNED_BY_HOST__fedramp_20x_vdr = "edges/OWNED_BY_HOST__fedramp_20x_vdr.edge.json"
 
 [grift]
 dimension = "grift/dimension.grift.json"
@@ -48,4 +49,4 @@ vdr-method-inputs-check = "tap_plugin.fedramp_20x_vdr.methods.vdr_method_inputs_
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in — depends_on closure + self, offline, credential-free. The consumer flips self to editable."
-sha256 = "af2feb640ce55b2847f22252c3391a2d2555d6851efb75e2289efad6e06e9ad9"
+sha256 = "e1bcca6f2f0338047ae84a6204d57116a97b96d2f3534e5b5da44f96831a2052"

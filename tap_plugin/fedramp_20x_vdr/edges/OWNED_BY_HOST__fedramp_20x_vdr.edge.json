@@ -1,0 +1,17 @@
+{
+  "slug": "OWNED_BY_HOST__fedramp_20x_vdr",
+  "name": "Owned By Host",
+  "description": "A VDR exposure is owned by this host: the host the finding is on, when no container runs it as an image and no program it runs owns the component. Present exactly when the exposure's owner_kind is host. The host type belongs to computing_core, which this plugin depends on.",
+  "sources": [
+    "fedramp_20x_vdr__vdr_exposure"
+  ],
+  "targets": [
+    "computing_core__host"
+  ],
+  "identity": {
+    "discriminators": []
+  },
+  "default_dimensions": {
+    "fedramp.rule": "vdr"
+  }
+}

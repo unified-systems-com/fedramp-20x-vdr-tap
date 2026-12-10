@@ -44,6 +44,7 @@ from ...exposures import (
     EXPOSURE_KEY_FIELDS,
     EXPOSURE_TYPE,
     OWNED_BY_EDGE,
+    OWNED_BY_HOST_EDGE,
     RUNS_IN_EDGE,
     ExposureRow,
     Key,
@@ -311,6 +312,8 @@ class VdrExposuresCollector(CollectorBase):
                 edges.append(self._edge(f"runs-in-{index}", ref, RUNS_IN_EDGE, exposure.container_id))
             if exposure.key[3] == "program" and exposure.owner_id:
                 edges.append(self._edge(f"owned-by-{index}", ref, OWNED_BY_EDGE, exposure.owner_id))
+            elif exposure.key[3] == "host" and exposure.owner_id:
+                edges.append(self._edge(f"owned-by-host-{index}", ref, OWNED_BY_HOST_EDGE, exposure.owner_id))
             opening.append(([self._node(ref, exposure.fields, "open", exposure.name, opened_at)], edges))
         # A status change re-sends the node under its key with every field it holds; its edges are kept as they are.
         for prefix, keys, status in (("reopen", reopen, "open"), ("close", close, "closed")):

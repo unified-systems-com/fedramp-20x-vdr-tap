@@ -41,6 +41,7 @@ EXPOSES_EDGE = "EXPOSES_COMPLIANCE_FINDING__fedramp_20x_vdr"
 AFFECTS_EDGE = "AFFECTS_COMPONENT__fedramp_20x_vdr"
 RUNS_IN_EDGE = "RUNS_IN_CONTAINER__fedramp_20x_vdr"
 OWNED_BY_EDGE = "OWNED_BY_PROGRAM__fedramp_20x_vdr"
+OWNED_BY_HOST_EDGE = "OWNED_BY_HOST__fedramp_20x_vdr"
 
 #: The exposure's natural key, in declared order; an evaluation copies it and adds `scheme`.
 EXPOSURE_KEY_FIELDS: tuple[str, ...] = VdrExposure.NATURAL_KEY
@@ -224,7 +225,7 @@ def exposure_rows(rows: list[dict[str, Any]], *, db_alias: str = "default") -> E
         kind = row.get("owner_kind") or "none"
         container_ref = _ref_of(refs, row.get("container_id"), lost)
         owner_ref: str | None
-        if kind == "program":
+        if kind in ("program", "host"):
             owner_ref = _ref_of(refs, row.get("owner_id"), lost)
         elif kind == "container":
             # The owner is the container: one node, one reference, counted once.
@@ -233,14 +234,14 @@ def exposure_rows(rows: list[dict[str, Any]], *, db_alias: str = "default") -> E
             owner_ref = ""
         if kind != "none" and (owner_ref is None or container_ref is None):
             kind, owner_ref = "none", ""
-        owner_id = row.get("owner_id") if kind == "program" else None
+        owner_id = row.get("owner_id") if kind in ("program", "host") else None
         container_id = row.get("container_id") if container_ref else None
         key: Key = (source, source_key, component_ref or "", kind, owner_ref or "", container_ref or "")
         for etype in lost:
             degraded[etype] += 1
         if container_ref:
             place = row.get("container") or ""
-        elif kind == "program":
+        elif kind in ("program", "host"):
             place = row.get("owner") or ""
         else:
             place = ""
@@ -288,10 +289,17 @@ def _merged_reach(reach: list[dict[str, Any]]) -> dict[str, Any]:
             "owner": None,
             "container_id": None,
             "container": None,
+            "host_id": None,
+            "host": None,
+            "found_on_id": None,
+            "found_on": None,
             "programs": [],
         }
     out: dict[str, Any] = {}
-    for name in ("vuln_id", "component", "component_id", "owner_id", "owner", "container_id", "container"):
+    for name in (
+        "vuln_id", "component", "component_id", "owner_id", "owner", "container_id", "container", "host_id", "host",
+        "found_on_id", "found_on",
+    ):
         values = {r.get(name) for r in reach}
         out[name] = values.pop() if len(values) == 1 else None
     programs: dict[str, dict[str, str]] = {}
