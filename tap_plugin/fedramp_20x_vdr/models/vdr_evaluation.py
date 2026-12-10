@@ -79,7 +79,7 @@ class VdrEvaluation(BaseModel):
         "finding_source": {"type": "string", "minLength": 1, "maxLength": 64},
         "finding_source_key": {"type": "string", "minLength": 1, "maxLength": 512},
         "component_ref": {"type": "string", "maxLength": 1024},
-        "owner_kind": {"type": "string", "enum": ["program", "container", "none"]},
+        "owner_kind": {"type": "string", "enum": ["program", "container", "host", "none"]},
         "owner_ref": {"type": "string", "maxLength": 1024},
         "container_ref": {"type": "string", "maxLength": 1024},
         "scheme": {"type": "string", "minLength": 1, "maxLength": 64},

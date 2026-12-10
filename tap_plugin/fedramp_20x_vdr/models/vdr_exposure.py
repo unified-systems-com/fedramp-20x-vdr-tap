@@ -8,7 +8,7 @@ from tap_grid.event_time import NO_EVENT_TIME, NoEventTime
 from tap_grid.models import BaseModel
 
 #: The owner kinds of a reach row (`req-fedramp-20x-vdr-reach`).
-OWNER_KINDS: tuple[str, ...] = ("program", "container", "none")
+OWNER_KINDS: tuple[str, ...] = ("program", "container", "host", "none")
 #: `open` while the reach holds the row, `closed` after it stops (`req-fedramp-20x-vdr-exposure-5`).
 STATUSES: tuple[str, ...] = ("open", "closed")
 
@@ -64,6 +64,10 @@ class VdrExposure(BaseModel):
             "nodes": [{"type": "computing_core__program"}],
             "edges": [{"type": "OWNED_BY_PROGRAM__fedramp_20x_vdr"}],
         },
+        {
+            "nodes": [{"type": "computing_core__host"}],
+            "edges": [{"type": "OWNED_BY_HOST__fedramp_20x_vdr"}],
+        },
     ]
     INBOUND_EDGES: ClassVar[list[dict[str, Any]]] = [
         {
@@ -114,7 +118,7 @@ class VdrExposure(BaseModel):
         help_text="The component (package or library) the finding is on, as a node reference; empty when none.",
     )
     owner_kind = models.CharField(
-        max_length=16, blank=True, default="", help_text="`program`, `container` or `none`, from the reach row."
+        max_length=16, blank=True, default="", help_text="`program`, `container`, `host` or `none`, from the reach row."
     )
     owner_ref = models.CharField(
         max_length=1024,

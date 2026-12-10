@@ -348,6 +348,9 @@ class TestScope:
         assert 'slug = "computing_core"' in manifest and "v0.10.2" in manifest and "v0.13.0" in manifest
         assert 'min_version = "0.13.1"' in manifest
         assert '"computing-core-tap>=0.13.1' in (package.parents[1] / "pyproject.toml").read_text()
+        # The reach reads compliance_core's found-on edge, first shipped in 0.9.4 (req-fedramp-20x-vdr-reach-16).
+        assert 'slug = "compliance_core", min_version = "0.9.4"' in manifest
+        assert '"compliance-core-tap>=0.9.4' in (package.parents[1] / "pyproject.toml").read_text()
 
     @pytest.mark.spec("req-fedramp-20x-vdr-reach-12")
     @pytest.mark.parametrize(
@@ -387,3 +390,165 @@ class TestScope:
         create_edge(two, finding, CARRIES)
         rows = _by(reach_rows(), finding)
         assert sorted(r["component_id"] for r in rows) == sorted([str(one.pk), str(two.pk)])
+
+
+FOUND_ON = reach.FOUND_ON_EDGE
+
+
+def _vm(name: str) -> Entity:
+    """A VM host as a scanner writes it: an aws-ec2 computing_core host that no container runs as an image."""
+    return _node(C + "host", {"stable_id": f"i-{name}", "kind": "virtual_machine"}, dimensions={"tap.computing.host_type": "aws-ec2"})
+
+
+def _found_on(finding: Entity, target: Entity) -> None:
+    create_edge(finding, target, FOUND_ON)
+
+
+class TestFoundOn:
+    """SAV-1 (fedramp-20x-vdr-tap#68): where a finding was found decides its host; a VM host owns with no container."""
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-16")
+    def test_v1_a_shared_package_yields_one_row_on_the_host_the_finding_was_found_on(self) -> None:
+        w = World()
+        openssl = w.package("openssl-libs", "rpm")
+        host_a, host_b = _vm("host-a"), _vm("host-b")
+        for host in (host_a, host_b):
+            _edge(host, "INSTALLS_PACKAGE", openssl)
+        f1 = w.finding(openssl, "F-1")
+        _found_on(f1, host_a)
+        (row,) = _by(reach_rows(), f1)
+        assert (row["owner_kind"], row["owner_id"], row["host_id"], row["container_id"]) == (
+            "host", str(host_a.pk), str(host_a.pk), None
+        )
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-16")
+    def test_v2_a_second_finding_on_the_other_host_is_one_more_row_never_four(self) -> None:
+        w = World()
+        openssl = w.package("openssl-libs", "rpm")
+        host_a, host_b = _vm("host-a"), _vm("host-b")
+        for host in (host_a, host_b):
+            _edge(host, "INSTALLS_PACKAGE", openssl)
+        f1, f2 = w.finding(openssl, "F-1"), w.finding(openssl, "F-2")
+        _found_on(f1, host_a)
+        _found_on(f2, host_b)
+        rows = reach_rows()
+        assert len(rows) == 2
+        assert [r["owner_id"] for r in _by(rows, f1)] == [str(host_a.pk)]
+        assert [r["owner_id"] for r in _by(rows, f2)] == [str(host_b.pk)]
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-17")
+    def test_v3_with_no_programs_and_no_containers_every_finding_reaches_its_host(self) -> None:
+        w = World()
+        hosts = [_vm(f"h{i}") for i in range(3)]
+        findings = []
+        for i, host in enumerate(hosts):
+            package = w.package(f"pkg-{i}", "rpm")
+            _edge(host, "INSTALLS_PACKAGE", package)
+            finding = w.finding(package, f"F-{i}")
+            _found_on(finding, host)
+            findings.append(finding)
+        rows = reach_rows()
+        assert {r["owner_kind"] for r in rows} == {"host"}
+        assert all(_by(rows, f) for f in findings)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-16")
+    def test_v4_the_row_count_equals_the_finding_count_never_a_multiple(self) -> None:
+        w = World()
+        shared = w.package("glibc", "rpm")
+        hosts = [_vm(f"h{i}") for i in range(4)]
+        for host in hosts:
+            _edge(host, "INSTALLS_PACKAGE", shared)
+        findings = [w.finding(shared, f"F-{i}") for i in range(4)]
+        for finding, host in zip(findings, hosts, strict=True):
+            _found_on(finding, host)
+        assert len(reach_rows()) == len(findings)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-16")
+    def test_a_vm_finding_is_never_credited_to_unrelated_containers(self) -> None:
+        """The cross-crediting defect: an image some container runs installs the same package node."""
+        w = World()
+        openssl = w.package("openssl-libs", "rpm")
+        vm = _vm("host-a")
+        image = w.image_host("web")
+        for host in (vm, image):
+            _edge(host, "INSTALLS_PACKAGE", openssl)
+        w.container("web", image)
+        finding = w.finding(openssl, "F-1")
+        _found_on(finding, vm)
+        (row,) = _by(reach_rows(), finding)
+        assert (row["owner_kind"], row["owner_id"], row["container_id"]) == ("host", str(vm.pk), None)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-17")
+    def test_a_found_on_image_host_is_owned_by_the_containers_that_run_it(self) -> None:
+        w = World()
+        openssl = w.package("openssl-libs", "rpm")
+        image = w.image_host("web")
+        _edge(image, "INSTALLS_PACKAGE", openssl)
+        container = w.container("web", image)
+        finding = w.finding(openssl, "F-1")
+        _found_on(finding, image)
+        (row,) = _by(reach_rows(), finding)
+        assert (row["owner_kind"], row["owner_id"], row["host_id"]) == ("container", str(container.pk), str(image.pk))
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-17")
+    def test_a_program_the_host_runs_refines_the_owner(self) -> None:
+        w = World()
+        root, dep = w.package("tap"), w.package("django")
+        _edge(root, "REQUIRES_PACKAGE", dep)
+        program = w.program("tap-web")
+        _edge(program, "RUNS_PACKAGE", root)
+        vm = _vm("host-a")
+        _edge(vm, "INSTALLS_PACKAGE", dep)
+        _edge(vm, "RUNS_PROGRAM", program)
+        finding = w.finding(dep, "F-1")
+        _found_on(finding, vm)
+        (row,) = _by(reach_rows(), finding)
+        assert (row["owner_kind"], row["owner_id"], row["host_id"], row["container_id"]) == (
+            "program", str(program.pk), str(vm.pk), None
+        )
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-16")
+    def test_a_found_on_host_owns_the_finding_even_when_the_grid_holds_no_install_edge(self) -> None:
+        w = World()
+        openssl = w.package("openssl-libs", "rpm")
+        vm = _vm("host-a")
+        finding = w.finding(openssl, "F-1")
+        _found_on(finding, vm)
+        (row,) = _by(reach_rows(), finding)
+        assert (row["owner_kind"], row["owner_id"]) == ("host", str(vm.pk))
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-16")
+    def test_a_found_on_finding_with_no_carrier_is_owned_by_its_host_with_no_component(self) -> None:
+        w = World()
+        vm = _vm("host-a")
+        finding = _node(FINDING, {"source": "t", "source_key": "F-1", "name": "F-1", "status": "open"})
+        create_edge(finding, w.vuln, CONCERNS)
+        _found_on(finding, vm)
+        (row,) = _by(reach_rows(), finding)
+        assert (row["owner_kind"], row["owner_id"], row["component_id"]) == ("host", str(vm.pk), None)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-16")
+    def test_a_found_on_target_that_is_not_a_host_is_an_ownerless_row_naming_it(self) -> None:
+        """Q14 (2026-12-10): any target is where the finding is; a non-host target is named, never fanned out."""
+        w = World()
+        openssl = w.package("openssl-libs", "rpm")
+        other = w.package("not-a-host")  # any node type that is not a computing_core host
+        _edge(_vm("host-a"), "INSTALLS_PACKAGE", openssl)
+        finding = w.finding(openssl, "F-1")
+        _found_on(finding, other)
+        (row,) = _by(reach_rows(), finding)
+        assert (row["owner_kind"], row["owner_id"], row["found_on_id"]) == ("none", None, str(other.pk))
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-3")
+    def test_with_no_found_on_edge_a_finding_fans_out_to_every_installing_host_vm_hosts_own(self) -> None:
+        """Q11a: a Grype finding has no host, so every host that installs the package gets a row."""
+        w = World()
+        openssl = w.package("openssl-libs", "rpm")
+        vm = _vm("host-a")
+        image = w.image_host("web")
+        for host in (vm, image):
+            _edge(host, "INSTALLS_PACKAGE", openssl)
+        container = w.container("web", image)
+        finding = w.finding(openssl, "F-1")
+        got = sorted((r["owner_kind"], r["owner_id"]) for r in _by(reach_rows(), finding))
+        assert got == sorted([("host", str(vm.pk)), ("container", str(container.pk))])

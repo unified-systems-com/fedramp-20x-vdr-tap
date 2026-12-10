@@ -540,3 +540,43 @@ class TestOpenExposureRows:
         assert rows[host_ref("container-b")]["programs"] == []
         _run(collector)
         assert list({r["container_ref"] for r in open_exposure_rows()}) == [host_ref("container-a")]
+
+
+class TestHostOwner:
+    """SAV-1 (fedramp-20x-vdr-tap#68): a VM host owns an exposure with no container."""
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-exposure-3")
+    @pytest.mark.spec("req-fedramp-20x-vdr-exposure-6")
+    def test_a_host_owner_is_referenced_and_gets_its_edge(self, isolate_collector_registry: Any) -> None:
+        w = World()
+        package = w.package("openssl")
+        vm = _node(C + "host", {"stable_id": "i-0a", "kind": "virtual_machine"}, dimensions={"tap.computing.host_type": "aws-ec2"})
+        _edge(vm, "INSTALLS_PACKAGE", package)
+        finding = w.finding(package, "f1")
+        create_edge(finding, vm, reach.FOUND_ON_EDGE)
+        job = _run(_collector())
+        (x,) = _exposures().values()
+        vm_ref = node_ref(C + "host", {HOST_TYPE: "aws-ec2", "stable_id": "i-0a"})
+        assert (x.owner_kind, x.owner_ref, x.container_ref) == ("host", vm_ref, "")
+        assert _targets(x, exposures.OWNED_BY_HOST_EDGE) == [str(vm.pk)]
+        assert _targets(x, exposures.RUNS_IN_EDGE) == [] and _targets(x, exposures.OWNED_BY_EDGE) == []
+        assert "UNREFERENCEABLE_NODES" not in _codes(job, "warn")
+        assert Entity.objects.get(pk=x.entity_id).name == f"f1 on {vm.name}"
+        (row,) = open_exposure_rows()
+        assert (row["owner_kind"], row["host_id"], row["in_reach"]) == ("host", str(vm.pk), True)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-exposure-6")
+    def test_two_hosts_sharing_a_package_are_two_exposures_only_where_found(self, isolate_collector_registry: Any) -> None:
+        w = World()
+        package = w.package("openssl")
+        vms = [
+            _node(C + "host", {"stable_id": f"i-0{n}", "kind": "virtual_machine"}, dimensions={"tap.computing.host_type": "aws-ec2"})
+            for n in "ab"
+        ]
+        for vm in vms:
+            _edge(vm, "INSTALLS_PACKAGE", package)
+        for n, vm in zip("12", vms, strict=True):
+            create_edge(w.finding(package, f"f{n}"), vm, reach.FOUND_ON_EDGE)
+        _run(_collector())
+        got = sorted((x.finding_source_key, x.owner_kind) for x in vdr.VdrExposure.objects.live())
+        assert got == [("f1", "host"), ("f2", "host")]
