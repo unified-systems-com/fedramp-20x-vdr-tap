@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.7](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.6...v0.5.7) (2026-12-11)
+
+
+### Bug Fixes
+
+* accept computing_core 0.14.x and pin CI to v0.14.1 ([86c4bd6](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/86c4bd6208e794ee998e7b41e466d61996629624))
+* accept computing_core 0.14.x and pin CI to v0.14.1 ([831805a](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/831805ace95d993553d273247da2a466f7e67dd9))
+
 ## [0.5.6](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.5...v0.5.6) (2026-12-11)
 
 
