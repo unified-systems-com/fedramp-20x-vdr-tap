@@ -66,7 +66,7 @@ FedRAMP's rules ask a provider to evaluate each detected vulnerability and then 
 | req-fedramp-20x-vdr-deadlines | [Deadlines](#deadlines) | Implemented | Evaluation deadline, remediation deadline, overdue and acceptance flags as Searches. Needs `first_detected_at` (Issue# 43 - compliance-core-tap, v0.8.4); the runner does the date arithmetic. |
 | req-fedramp-20x-vdr-incidents | [Reportable Incidents](#reportable-incidents) | Implemented | The internet-reachable and non-internet-reachable incident rules as Searches. Ship condition: each is one Search that applies the evidence test itself (`-incidents-6`). |
 | req-fedramp-20x-vdr-summary | [Summary Counts](#summary-counts) | Implemented | The `vdr-summary` `module` Search runner: the counts of the deadline and incident Searches for one scheme, for cards and charts. |
-| req-fedramp-20x-vdr-report-action | [Report Action](#report-action) | In Development | The CARES action `vdr_report`: configuration, one run, history behind one function, the cut-down self-test, a measured deadline. |
+| req-fedramp-20x-vdr-report-action | [Report Action](#report-action) | Implemented | The CARES action `vdr_report`: configuration, one run, history behind one function, the cut-down self-test, a measured deadline. |
 | req-fedramp-20x-vdr-report | [Report Documents](#report-documents) | In Development | `vdr_report`, run-minted, one per kept document and the format record of its file. Promoted from Backlog. |
 | req-fedramp-20x-vdr-schemas | [Pinned Schemas](#pinned-schemas) | In Development | FedRAMP's schemas vendored and pinned; every document validated offline, formats checked, before anything is kept. |
 | req-fedramp-20x-vdr-mapping | [Document Field Mapping](#document-field-mapping) | In Development | Every document field from grid facts, one record per exposure; disposition, accepted, overdue, PAIN reductions from history. Absorbs Accepted Vulnerability Record. |
@@ -620,7 +620,7 @@ Inputs: `view` (`counts`, the default, or `by_view`), `now`, `fedramp_class` (de
 ----
 RID: `req-fedramp-20x-vdr-report-action`
 
-Status: `In Development`
+Status: `Implemented`
 
 FedRAMP asks a provider to send three VDR documents each period: the Vulnerability Detail Report, Accepted Vulnerability Info, and Historical VER Activity. This plugin builds them as a CARES action (`tap_cares/specs/spec-tap-cares-action.md` in core). An action is scheduled like a collector. It does work on the grid that is neither a collection nor an emission. One run builds the three documents for one offering and one scheme, validates them, and keeps each one as a file and a `vdr_report` node (ruled by George 2026-12-04, regscale r200 and r206).
 
