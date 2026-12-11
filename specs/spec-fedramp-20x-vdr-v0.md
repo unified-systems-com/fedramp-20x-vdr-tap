@@ -66,11 +66,11 @@ FedRAMP's rules ask a provider to evaluate each detected vulnerability and then 
 | req-fedramp-20x-vdr-deadlines | [Deadlines](#deadlines) | Implemented | Evaluation deadline, remediation deadline, overdue and acceptance flags as Searches. Needs `first_detected_at` (Issue# 43 - compliance-core-tap, v0.8.4); the runner does the date arithmetic. |
 | req-fedramp-20x-vdr-incidents | [Reportable Incidents](#reportable-incidents) | Implemented | The internet-reachable and non-internet-reachable incident rules as Searches. Ship condition: each is one Search that applies the evidence test itself (`-incidents-6`). |
 | req-fedramp-20x-vdr-summary | [Summary Counts](#summary-counts) | Implemented | The `vdr-summary` `module` Search runner: the counts of the deadline and incident Searches for one scheme, for cards and charts. |
-| req-fedramp-20x-vdr-report-action | [Report Action](#report-action) | In Development | The CARES action `vdr_report`: configuration, one run, history behind one function, the cut-down self-test, a measured deadline. |
+| req-fedramp-20x-vdr-report-action | [Report Action](#report-action) | Implemented | The CARES action `vdr_report`: configuration, one run, history behind one function, the cut-down self-test, a measured deadline. |
 | req-fedramp-20x-vdr-report | [Report Documents](#report-documents) | In Development | `vdr_report`, run-minted, one per kept document and the format record of its file. Promoted from Backlog. |
 | req-fedramp-20x-vdr-schemas | [Pinned Schemas](#pinned-schemas) | In Development | FedRAMP's schemas vendored and pinned; every document validated offline, formats checked, before anything is kept. |
 | req-fedramp-20x-vdr-mapping | [Document Field Mapping](#document-field-mapping) | In Development | Every document field from grid facts, one record per exposure; disposition, accepted, overdue, PAIN reductions from history. Absorbs Accepted Vulnerability Record. |
-| req-fedramp-20x-vdr-period | [Period Chain](#period-chain) | In Development | Periods chain per FedRAMP ID, scheme and kind across configurations, guarded by a versioned chain node; empty periods reported. |
+| req-fedramp-20x-vdr-period | [Period Chain](#period-chain) | Implemented | Periods chain per FedRAMP ID, scheme and kind across configurations, guarded by a versioned chain node; empty periods reported. |
 | req-fedramp-20x-vdr-class-explicit | [Explicit Class](#explicit-class) | Proposed | No default class anywhere: the action's configuration names it and the shipped Searches require it; timeframe rows re-read before shipping. |
 | req-fedramp-20x-vdr-page-reports | [Reports Page](#reports-page) | Proposed | The kept reports, newest first, with report and download links. |
 | req-fedramp-20x-vdr-page-report | [Report Page](#report-page) | Proposed | One kept report: heading, the document as plain monospace JSON, download. |
@@ -620,7 +620,7 @@ Inputs: `view` (`counts`, the default, or `by_view`), `now`, `fedramp_class` (de
 ----
 RID: `req-fedramp-20x-vdr-report-action`
 
-Status: `In Development`
+Status: `Implemented`
 
 FedRAMP asks a provider to send three VDR documents each period: the Vulnerability Detail Report, Accepted Vulnerability Info, and Historical VER Activity. This plugin builds them as a CARES action (`tap_cares/specs/spec-tap-cares-action.md` in core). An action is scheduled like a collector. It does work on the grid that is neither a collection nor an emission. One run builds the three documents for one offering and one scheme, validates them, and keeps each one as a file and a `vdr_report` node (ruled by George 2026-12-04, regscale r200 and r206).
 
@@ -677,9 +677,9 @@ A failure at step 6 leaves stored files with no report, a state core accepts (`r
 | req-fedramp-20x-vdr-report-action-1 | Registered | Implemented | `vdr_report` is registered under scope `fedramp_20x_vdr` at `ready()`, reconciles to one `Action` node, and declares every item in the table above. | |
 | req-fedramp-20x-vdr-report-action-2 | Every Setting Required | Implemented | A configuration missing any of the five fields, or with an empty one, is refused by the configuration service, naming each missing field. | |
 | req-fedramp-20x-vdr-report-action-3 | One Run, Three Reports | Implemented | A run on a grid with evaluations of the configured scheme closes `complete` with three stored files and three `vdr_report` nodes, one of each kind, each carrying the run's `run_id`. | |
-| req-fedramp-20x-vdr-report-action-4 | Invalid Means Nothing Kept | In Development | With one document made invalid, the run fails naming the schema `$id` and the JSON pointer, and no file or report node is written; the chain claim, which holds no period, is the only write. | |
-| req-fedramp-20x-vdr-report-action-5 | Incomplete History Fails | In Development | With one evaluation's history incomplete, the run fails naming that evaluation, and nothing is kept. | |
-| req-fedramp-20x-vdr-report-action-6 | History Behind One Function | In Development | `grid_histories` is the plugin's only caller of `timeline`, and a run calls it once per subject kind with every subject the documents report. | A bulk read later changes only it. |
+| req-fedramp-20x-vdr-report-action-4 | Invalid Means Nothing Kept | Implemented | With one document made invalid, the run fails naming the schema `$id` and the JSON pointer, and no file or report node is written; the chain claim, which holds no period, is the only write. | |
+| req-fedramp-20x-vdr-report-action-5 | Incomplete History Fails | Implemented | With one evaluation's history incomplete, the run fails naming that evaluation, and nothing is kept. | |
+| req-fedramp-20x-vdr-report-action-6 | History Behind One Function | Implemented | `grid_histories` is the plugin's only caller of `timeline`, and a run calls it once per subject kind with every subject the documents report. | A bulk read later changes only it. |
 | req-fedramp-20x-vdr-report-action-7 | Self-Test Is Cut Down | Implemented | On a grid with many evaluations, a self-test builds three valid documents of at most one record each, and leaves the file store, the grid and the chain unchanged. On a grid with no evaluations of the scheme, each document has zero records and validates. | Ruled 2026-12-05, Q169. |
 | req-fedramp-20x-vdr-report-action-8 | Self-Test Names The Mismatch | Implemented | A configuration whose class has no timeframe rows, or whose scheme has neither evaluations nor a registered method, fails the self-test with that cause named. | |
 | req-fedramp-20x-vdr-report-action-9 | Deadline Measured | Implemented | The declared `DEADLINE` is the one George approved from a recorded measured run, and the run's duration and history-read share are recorded with it. | Ruled 2026-12-05, Q168e. Measured on synthetic grids (atc2 Q-r7d option c), approved as 30 minutes on atc2 Q28. |
@@ -720,7 +720,7 @@ Entity type `fedramp_20x_vdr__vdr_report`, run-minted: its key includes `run_id`
 | req-fedramp-20x-vdr-report-2 | States What Made It | Implemented | Every report node carries the configuration revision's offering facts, class, scheme and `reporting_start`, and editing the configuration afterwards changes no existing report. | |
 | req-fedramp-20x-vdr-report-3 | FedRAMP ID Carried | Implemented | Every file name and every report node carry the configured `fedramp_id`. | |
 | req-fedramp-20x-vdr-report-5 | Paths Are Safe And Unique | Implemented | A configuration whose `fedramp_id` or `scheme` holds `/` or `\`, starts with `.`, or is longer than 64 characters is refused; an inner `..`, with no separator, stays one segment and is allowed. Two runs started in the same second write different paths, and the winner's bytes keep their digest. | Review round 1 on PR #60. |
-| req-fedramp-20x-vdr-report-4 | Kept | In Development | No code path in the plugin deletes a `vdr_report` or its file. | |
+| req-fedramp-20x-vdr-report-4 | Kept | Implemented | No code path in the plugin deletes a `vdr_report` or its file. | |
 
 ### Pinned Schemas
 ----
@@ -838,7 +838,7 @@ Every text the documents carry passes one screen before it is written: each fiel
 ----
 RID: `req-fedramp-20x-vdr-period`
 
-Status: `In Development`
+Status: `Implemented`
 
 VER-RPT-PER asks that each report cover everything since the last one. The chain belongs to the offering, not to a configuration. It is kept per FedRAMP ID, scheme and kind, so replacing a configuration neither restarts nor forks it (ruled by George 2026-12-05, Q168a and Q168b).
 
@@ -852,7 +852,7 @@ Entity type `fedramp_20x_vdr__vdr_report_chain`, persistent, one per `(fedramp_i
 - **Claim, then read.** A run first writes the chain node with `last_claim_run_id` set to its own run id, in its own batch. Because every claim writes a value no other run writes, every claim changes the node and bumps its version, whatever the grid does with a write that changes nothing. The claim touches no edge, so a run that claims and then fails leaves the head where it was. The grid has no create-only write (a create-only import mode is Issue# 1394 - tap), so this write may land on an existing node and bump its version. That is harmless, because the node holds no period: it only makes every run that read the node earlier hold a stale version. After the claim, the run reads the node's version and then the kept reports, in that order, so its start reflects every report kept before its claim.
 - **Guarded advance.** The report batch writes `last_advance_run_id` (this run's id) on each chain node and moves its `HEADS_VDR_REPORT` edge to this run's report, with `entity_expected_version` on the node set to the version read after the claim (`req-tap-cares-action-writes-5`). Because the advance also writes a value no other run writes, a committed advance always bumps the version. So of any runs that read the same version, at most one advance commits, and the rest fail on the version check, whatever order the claims and reads fell in. If any other run claimed or advanced the chain after that read, the batch is rejected whole and the run fails, keeping nothing but the stored files. The next run starts where the last kept report ended.
 - **Empty periods are reported** (ruled 2026-12-05, Q168d). A period with no records still produces its documents. A missing period reads as a gap, and an empty one says nothing was open.
-- **A check.** A `module` Search, `vdr-report-chain`, lists every gap, overlap, or pair of reports with the same predecessor in the kept reports of each offering, scheme and kind.
+- **A check.** A `module` Search, `vdr-report-chain` (`searches/report_chain.py`), lists every gap, overlap, or pair of reports with the same predecessor (`fork`: two reports starting at one instant) in the kept reports of each offering, scheme and kind, in chain order; optional inputs `fedramp_id` and `scheme` narrow it. A clean chain returns no rows.
 
 #### Acceptance Criteria
 
@@ -860,13 +860,13 @@ Entity type `fedramp_20x_vdr__vdr_report_chain`, persistent, one per `(fedramp_i
 | --- | --- | :---: | --- | --- |
 | req-fedramp-20x-vdr-period-1 | First Starts At The Configured Start | Implemented | With no chain node, the first `vdt` and `avi` periods start at `reporting_start`. | |
 | req-fedramp-20x-vdr-period-2 | Survives A New Configuration | Implemented | After configuration A keeps a report, a new configuration B for the same FedRAMP ID and scheme starts its periods at A's `period_to`, whatever B's `reporting_start`. | |
-| req-fedramp-20x-vdr-period-3 | Second Writer Refused | Proposed | Two configurations for one offering and scheme run at once: exactly one keeps its reports, the other's report batch is rejected and its run fails, and the chain shows no overlap. | |
+| req-fedramp-20x-vdr-period-3 | Second Writer Refused | Implemented | Two configurations for one offering and scheme run at once: exactly one keeps its reports, the other's report batch is rejected and its run fails, and the chain shows no overlap. | |
 | req-fedramp-20x-vdr-period-4 | Empty Period Reported | Implemented | A period with no records produces three valid documents with `record_count` 0, and the chain advances. | |
-| req-fedramp-20x-vdr-period-5 | Failed Run Leaves No Gap | In Development | A run whose report batch fails after storing files is followed by a run whose periods start at the last kept report's `period_to`. | |
-| req-fedramp-20x-vdr-period-7 | A Late Claim Moves No Period | Proposed | A run that claims after another run has advanced the chain starts its periods at the winner's `period_to`, and a run that read the chain before that claim is refused. A first run that claims and then fails leaves the next run starting at `reporting_start`. | Review round 2 on PR #60. |
-| req-fedramp-20x-vdr-period-8 | No Inverted Period | Proposed | Run A starts first and pauses before claiming; run B, of another configuration for the same offering, starts later and keeps its reports; A then claims. A's periods start at B's `period_to` and end after it, or A fails; no kept report has `period_from` at or after `period_to`. | Review round 3 on PR #60. |
-| req-fedramp-20x-vdr-period-9 | Every Claim And Advance Bumps | Proposed | Runs A and B claim in turn and then both read the same version before either advances: exactly one keeps its reports and the other's report batch is rejected on the version check, and after a run that claims and then fails, `HEADS_VDR_REPORT` still points at the last kept report. | Review round 4 on PR #60, Q170. |
-| req-fedramp-20x-vdr-period-6 | Chain Check | Proposed | On a grid seeded with a gap, an overlap and a fork, `vdr-report-chain` lists each, and on a clean chain it lists none. | |
+| req-fedramp-20x-vdr-period-5 | Failed Run Leaves No Gap | Implemented | A run whose report batch fails after storing files is followed by a run whose periods start at the last kept report's `period_to`. | |
+| req-fedramp-20x-vdr-period-7 | A Late Claim Moves No Period | Implemented | A run that claims after another run has advanced the chain starts its periods at the winner's `period_to`, and a run that read the chain before that claim is refused. A first run that claims and then fails leaves the next run starting at `reporting_start`. | Review round 2 on PR #60. |
+| req-fedramp-20x-vdr-period-8 | No Inverted Period | Implemented | Run A starts first and pauses before claiming; run B, of another configuration for the same offering, starts later and keeps its reports; A then claims. A's periods start at B's `period_to` and end after it, or A fails; no kept report has `period_from` at or after `period_to`. | Review round 3 on PR #60. |
+| req-fedramp-20x-vdr-period-9 | Every Claim And Advance Bumps | Implemented | Runs A and B claim in turn and then both read the same version before either advances: exactly one keeps its reports and the other's report batch is rejected on the version check, and after a run that claims and then fails, `HEADS_VDR_REPORT` still points at the last kept report. | Review round 4 on PR #60, Q170. |
+| req-fedramp-20x-vdr-period-6 | Chain Check | Implemented | On a grid seeded with a gap, an overlap and a fork, `vdr-report-chain` lists each, and on a clean chain it lists none. | |
 
 ### Explicit Class
 ----
