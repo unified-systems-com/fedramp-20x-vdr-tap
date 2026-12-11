@@ -58,4 +58,4 @@ vdr-report-chain = "tap_plugin.fedramp_20x_vdr.searches.report_chain.vdr_report_
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in — depends_on closure + self, offline, credential-free. The consumer flips self to editable."
-sha256 = "2960fba02c54308196df7963e38e6fb2c07f06fe2ebfc77fd2d2fb9780b4babd"
+sha256 = "d241b803938c51496141c8fc64c589a8e0be0829f141b16b1785482ec9b2e752"
