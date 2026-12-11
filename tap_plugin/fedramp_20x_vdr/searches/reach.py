@@ -23,7 +23,8 @@ anything yields one row with no owner, so the gap shows; nothing is dropped.
 The row: `finding_id`, `vuln_id`, `component`, `component_id`, `owner_kind` (`program`, `container`, `host` or `none`),
 `owner_id`, `owner`, `container_id`, `container`, `host_id`, `host` (the host the row is on: the found-on host, the
 installing host, or the image host of the container), `found_on_id`, `found_on` (a found-on target that is not a host,
-on a `none` row) and `programs` (the `{id, name}` of every program involved). Open findings with a
+on a `none` row), `programs` (the `{id, name}` of every program involved), and `vex`, `vex_stream` and
+`vex_unjoined_reason`, the vendor VEX statements on the row's package stream (`req-fedramp-20x-vdr-vex`, `searches/vex.py`). Open findings with a
 `CONCERNS_COMPLIANCE_VULNERABILITY` edge only, the set the VDR-max collector covers. It reads the edges of the types it
 follows in bulk (not narrowed to the selected findings) and walks each runner's programs once; the result limit is applied
 after the rows are computed, so it bounds the answer and not the work. It has not been measured on a large grid.
@@ -289,7 +290,11 @@ def reach_rows(inputs: dict[str, Any] | None = None, *, db_alias: str = "default
             r["component_id"] or "",
         )
     )
-    return rows if max_results is None else rows[:max_results]
+    rows = rows if max_results is None else rows[:max_results]
+    # Vendor VEX statements on each row's package stream (req-fedramp-20x-vdr-vex): cited, never deciding.
+    from .vex import vex_for
+
+    return vex_for(rows, db_alias=db_alias)
 
 
 def _base(finding: str, vuln_id: str, carrier: str | None, names: dict[str, str]) -> dict[str, Any]:

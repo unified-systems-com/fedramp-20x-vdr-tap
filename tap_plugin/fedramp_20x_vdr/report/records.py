@@ -97,6 +97,8 @@ class ExposureFacts:
     kev_due_date: date | None = None
     epss_score: float | None = None
     epss_date: date | None = None
+    #: The current vendor VEX statements on the exposure's package stream (`req-fedramp-20x-vdr-vex`), cited only.
+    vex: tuple[Mapping[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -213,7 +215,19 @@ def _supplementary(facts: ExposureFacts, scheme: str) -> str:
             parts.append("IRV not evaluated")
     if facts.detected_at is None:
         parts.append("The source gave no detection time")
+    for statement in facts.vex:  # req-fedramp-20x-vdr-vex-7: every current statement, whatever its status (Q40)
+        parts.append(vendor_statement(statement))
     return "; ".join(parts)
+
+
+def vendor_statement(statement: Mapping[str, Any]) -> str:
+    """One vendor VEX statement as the report cites it: author, status, justification, and the advisory for `fixed`."""
+    text = f"vendor statement: {statement.get('author') or statement.get('source') or 'unknown'} says {statement.get('status')}"
+    if statement.get("justification"):
+        text += f", {statement['justification']}"
+    if statement.get("status") == "fixed" and statement.get("action_statement"):
+        text += f" ({statement['action_statement']})"
+    return text
 
 
 def detail(
