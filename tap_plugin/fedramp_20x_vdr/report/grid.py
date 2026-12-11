@@ -35,8 +35,14 @@ class IncompleteHistory(RuntimeError):
         super().__init__(f"history not complete for {len(self.subjects)} subject(s): {', '.join(self.subjects)}")
 
 
-def grid_histories(subjects: Iterable[str], fields: Sequence[str]) -> dict[str, list[tuple[datetime, dict[str, Any]]]]:
+def grid_histories(
+    subjects: Iterable[str], fields: Sequence[str], *, as_of: datetime | None = None
+) -> dict[str, list[tuple[datetime, dict[str, Any]]]]:
     """`{subject: [(recorded_at, values), ...]}`, oldest first, for the versions that changed one of `fields`.
+
+    With `as_of`, a version recorded after it is left out, so the report reads every subject as it stood at its own
+    `generated_at` (Issue# 84 - fedramp-20x-vdr-tap): a write committed after the clock read but before this read cannot
+    move a record out of the report it belongs to.
 
     The one caller of `timeline` (`req-fedramp-20x-vdr-report-action-6`). A subject whose history is not complete
     fails the read, naming every such subject: a partial history would under-report a reduction or drop a record
@@ -51,7 +57,11 @@ def grid_histories(subjects: Iterable[str], fields: Sequence[str]) -> dict[str, 
         if not line.complete:
             incomplete.append(subject)
             continue
-        out[subject] = [(e.recorded_at, dict(e.values)) for e in line.entries if e.change != "-"]
+        out[subject] = [
+            (e.recorded_at, dict(e.values))
+            for e in line.entries
+            if e.change != "-" and (as_of is None or e.recorded_at <= as_of)
+        ]
     if incomplete:
         raise IncompleteHistory(incomplete)
     return out
@@ -93,6 +103,16 @@ def _created(ids: Iterable[str], *, db_alias: str) -> dict[str, datetime]:
     from tap_grid.models import Entity
 
     return {str(pk): at for pk, at in Entity.objects.using(db_alias).filter(pk__in=sorted(set(ids))).values_list("pk", "created_at")}
+
+
+def _value_at(versions: list[tuple[datetime, dict[str, Any]]], field: str, current: Any) -> Any:
+    """`field`'s value in the last version given (the versions are already cut at `as_of`), else `current`."""
+    value = current
+    found = False
+    for _at, vals in versions:
+        if field in vals:
+            value, found = vals[field], True
+    return value if found else current
 
 
 def _latest_into(versions: list[tuple[datetime, dict[str, Any]]], field: str, values: set[str]) -> datetime | None:
@@ -200,10 +220,11 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
     backed = backed_factors(sorted(exposures), scheme=scheme, db_alias=db_alias)
 
     # History: one call per subject kind (req-fedramp-20x-vdr-report-action-6).
-    pain_history = grid_histories(evaluation_of.values(), ["pain"])
-    exposure_history = grid_histories(exposures, ["status"])
-    finding_history = grid_histories(findings, ["status"])
-    exception_history = grid_histories(in_force, ["status", "expires_at"])
+    # Every history is cut at generated_at, and the statuses below are read from it: the report is of one instant.
+    pain_history = grid_histories(evaluation_of.values(), ["pain"], as_of=generated_at)
+    exposure_history = grid_histories(exposures, ["status"], as_of=generated_at)
+    finding_history = grid_histories(findings, ["status"], as_of=generated_at)
+    exception_history = grid_histories(in_force, ["status", "expires_at"], as_of=generated_at)
 
     out: list[ExposureFacts] = []
     for xid, x in exposures.items():
@@ -214,8 +235,10 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
         factors = backed.get(xid, {})
         evaluation = evaluations.get(evaluation_of.get(xid, ""))
         all_backed = evaluation is not None and all(factors.get(f) is not None for f in factors)
-        finding_open = finding.status != "resolved"
-        is_open = x.status != "closed" and finding_open
+        if not exposure_history.get(xid):
+            continue  # recorded only after generated_at: it did not exist at this report's instant
+        finding_open = _value_at(finding_history.get(fid, []), "status", finding.status) != "resolved"
+        is_open = _value_at(exposure_history[xid], "status", x.status) != "closed" and finding_open
         closed_at = None
         if not is_open:
             times = [
