@@ -524,7 +524,7 @@ Today the statements come from `vuln_mosaic` (v0.12.1, Amazon Linux's per-CVE da
 | `repository` | The package purl's `repository_id` qualifier, else `"core"` (Q39d option a). The default is a documented guess: a package from an opt-in repository whose purl does not say so (on Amazon Linux 2, `kernel-5.10` is a stream of its own) matches the `core` stream's statements and not its own. |
 | `name` | The source package's `name` through `<package> DERIVES_FROM_SOURCE_PACKAGE <source_package>` (Q39c option a; for rpm it waits on Issue# 139 - computing-core-tap), else the package's own `name`. |
 
-**`DISTRO_TOKENS`**, a documented, open table in `vex.py` (Q39e option a), from `(os_id, version_id)` to the token a statement writer uses as `distro`. The documented rows are `("amzn", "2018.03")` → `amzn1`, `("amzn", "2")` → `amzn2` and `("amzn", "2023")` → `amzn2023`. A row is added when a new release or statement source needs one, by a reviewed PR that names the writer's own spelling as its evidence. An operating system the table does not hold matches no statement, and the row says so.
+**`DISTRO_TOKENS`**, a documented, open table in `vex.py` (Q39e option a), from `(os_id, version_id)` to the token a statement writer uses as `distro`. The documented rows are `("amzn", "2018.03")` → `amzn1`, `("amzn", "2")` → `amzn2` and `("amzn", "2023")` → `amzn2023`. A row is added when a new release or statement source needs one, by a reviewed PR that names the writer's own spelling as its evidence. An operating system the table does not hold matches no statement, and the row says so. `computing_core` does not limit a host to one `RUNS_OPERATING_SYSTEM` edge. A host whose live operating systems map to more than one token therefore joins nothing, and the row says so. A host whose several operating systems all map to one token joins that token.
 
 **The statements.** For the row's stream, every `compliance_core__compliance_vex_statement` with `state` `current` that has a live `SCOPED_TO_COMPLIANCE_VEX_PRODUCT` edge to that stream and a live `ASSESSES_COMPLIANCE_VULNERABILITY` edge to the row's vulnerability. A `withdrawn` statement is never read. A statement withdrawn after one run therefore drops off the row at the next read, and the history keeps what was cited before.
 
@@ -535,11 +535,12 @@ Today the statements come from `vuln_mosaic` (v0.12.1, Amazon Linux's per-CVE da
   - `not_a_package`: the carrier is a library or other node;
   - `no_host`: the row has no host;
   - `no_operating_system`: the host runs no `computing_core__operating_system`;
-  - `distro_not_mapped`: its `(os_id, version_id)` is not in `DISTRO_TOKENS`.
+  - `distro_not_mapped`: no live operating system's `(os_id, version_id)` is in `DISTRO_TOKENS`;
+  - `distro_ambiguous`: its live operating systems map to more than one token.
 
 None of the three is part of the exposure's natural key, so a statement arriving or withdrawn mints, closes and changes no exposure.
 
-**The report.** `exposure_facts` reads the same join at `generated_at`. For each current statement of status `not_affected` or `fixed`, `supplementaryRiskInformation` adds one entry to its allowlist (`req-fedramp-20x-vdr-mapping`):
+**The report.** `exposure_facts` reads the same join at `generated_at`. For each current statement, whatever its status (`not_affected`, `affected`, `fixed`, `under_investigation`, or a value a writer adds later), `supplementaryRiskInformation` adds one entry to its allowlist (`req-fedramp-20x-vdr-mapping`; George answered atc2 Q40 "40  yes", 2026-12-11):
 - `vendor statement: <author> says <status>`;
 - then `, <justification>` when the statement has one;
 - then for `fixed`, the advisory ids from `action_statement`.
@@ -557,10 +558,10 @@ The text passes through the screen like every other text (`req-fedramp-20x-vdr-m
 | req-fedramp-20x-vdr-vex-1 | Stream From The Host | Approved for Development | A package-carried row on an `amzn` `2023` host with no source package and no `repository_id` joins stream `{rpm, amzn2023, core, <package name>}`. With a `DERIVES_FROM_SOURCE_PACKAGE` edge it joins the source package's name, and with a purl `repository_id` it joins that repository. | Q39c, Q39d. |
 | req-fedramp-20x-vdr-vex-2 | Current Statements On The Vulnerability | Approved for Development | A current statement scoped to the row's stream and assessing the row's vulnerability is in `vex`. One scoped to the stream but assessing another vulnerability is not, and neither is one that is `withdrawn`. | |
 | req-fedramp-20x-vdr-vex-3 | Withdrawal Reverts | Approved for Development | A statement re-sent `withdrawn` is absent from the next read's `vex`, and the row and its exposure are otherwise unchanged. | |
-| req-fedramp-20x-vdr-vex-4 | An Unjoined Row Says Why | Approved for Development | A row with no join has `vex` empty, `vex_stream` null and a `vex_unjoined_reason` of `not_a_package`, `no_host`, `no_operating_system` or `distro_not_mapped`. An unmapped operating system matches no statement. | Q39e. |
+| req-fedramp-20x-vdr-vex-4 | An Unjoined Row Says Why | Approved for Development | A row with no join has `vex` empty, `vex_stream` null and a `vex_unjoined_reason` of `not_a_package`, `no_host`, `no_operating_system`, `distro_not_mapped` or `distro_ambiguous`. An unmapped operating system matches no statement. A host with two live operating systems that map to different tokens joins nothing (`distro_ambiguous`). Two that map to one token join it. | Q39e. |
 | req-fedramp-20x-vdr-vex-5 | Mark And Cite Only | Approved for Development | With a current `not_affected` statement on its row, an exposure keeps its key, evaluation and disposition. The disposition changes only when an approved `not-affected` exception cites the statement, through the existing table. | Q39a. |
 | req-fedramp-20x-vdr-vex-6 | Fixed Is Cited Only | Approved for Development | A current `fixed` statement is cited with its advisory, and the exposure stays open while its finding is open. | Q39b option a. |
-| req-fedramp-20x-vdr-vex-7 | The Report Cites The Vendor | Approved for Development | A record whose exposure has a current `not_affected` or `fixed` statement carries it in `supplementaryRiskInformation` as specified, screened. Its disposition, rating and document are the same as without the statement. | |
+| req-fedramp-20x-vdr-vex-7 | The Report Cites The Vendor | Approved for Development | A record whose exposure has a current statement carries it in `supplementaryRiskInformation` as specified, screened, whatever its status. Its disposition, rating and document are the same as without the statement. | Q40. |
 | req-fedramp-20x-vdr-vex-8 | Distro Table Is Documented And Open | Approved for Development | `DISTRO_TOKENS` holds the documented rows, each with its evidence in a comment, and nothing outside the table maps an operating system to a token. | |
 | req-fedramp-20x-vdr-vex-9 | Read Only | Approved for Development | The join writes no node or edge and reads through `tap_grid.gryphon.read_scope` with the caller's `db_alias`. A tombstoned statement, edge or stream contributes nothing. | As `reach-12`. |
 
