@@ -57,4 +57,4 @@ vdr-method-inputs-check = "tap_plugin.fedramp_20x_vdr.methods.vdr_method_inputs_
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in — depends_on closure + self, offline, credential-free. The consumer flips self to editable."
-sha256 = "d0ec507868c473e348673280cf5a52afdd67b3da235d70766969cc6dac5ce183"
+sha256 = "4f386acde789e37052a74a3329efe8c7a9ac1ade0993bab07ee1b210e557ceb0"
