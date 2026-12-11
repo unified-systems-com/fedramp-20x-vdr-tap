@@ -379,7 +379,9 @@ def _race(seeded: Any, monkeypatch: Any, hook: str) -> tuple[Any, Any]:
         from tap_auth.actors import acting_as
 
         out = real(*args, **kwargs)
-        if "b" not in state:
+        state["entries"] = state.get("entries", 0) + 1
+        if "started" not in state:  # set before B starts, so B passing this hook never starts another run
+            state["started"] = True
             with acting_as(operator):
                 state["b"] = _run(seeded, config_b)
         return out
@@ -388,6 +390,7 @@ def _race(seeded: Any, monkeypatch: Any, hook: str) -> tuple[Any, Any]:
     job_a = _run(seeded, config_a)
     monkeypatch.setattr(mod, hook, real)
     assert "b" in state, job_a.failure
+    assert state["entries"] == 2  # exactly A and B passed the hook: no third run
     return job_a, state["b"]
 
 
