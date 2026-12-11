@@ -1,0 +1,240 @@
+"""The report action's grid read: exposures and what they reach, reduced to `ExposureFacts` (req-fedramp-20x-vdr-mapping).
+
+Everything is read through `tap_grid.gryphon.read_scope` with the caller's `db_alias`, on the run's own thread
+(`req-tap-cares-collector-parallel` rule 14). Every history read goes through `grid_histories`, the plugin's only
+caller of `tap_grid.history.timeline` (`req-fedramp-20x-vdr-report-action-6`), so a bulk read later replaces one
+function.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
+from datetime import datetime
+from typing import Any
+
+from ..deadlines import acceptance_hours, deadline_hours, evaluation_hours
+from ..evaluations import backed_factors
+from .records import ExceptionFacts, ExposureFacts, Timeframes
+
+EXPOSURE_TYPE = "fedramp_20x_vdr__vdr_exposure"
+EVALUATION_TYPE = "fedramp_20x_vdr__vdr_evaluation"
+EXPOSES = "EXPOSES_COMPLIANCE_FINDING__fedramp_20x_vdr"
+EVALUATES = "EVALUATES_EXPOSURE__fedramp_20x_vdr"
+CONCERNS = "CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core"
+DETECTS = "DETECTS_COMPLIANCE_FINDING__compliance_core"
+GRANTS = "GRANTS_COMPLIANCE_EXCEPTION_INSTANCE__compliance_core"
+COVERS = "COVERS_COMPLIANCE_FINDING__compliance_core"
+
+_KEY = ("finding_source", "finding_source_key", "component_ref", "owner_kind", "owner_ref", "container_ref")
+
+
+class IncompleteHistory(RuntimeError):
+    """A subject's history is not complete, so a transition time read from it could be wrong; nothing is kept."""
+
+    def __init__(self, subjects: Sequence[str]) -> None:
+        self.subjects = sorted(subjects)
+        super().__init__(f"history not complete for {len(self.subjects)} subject(s): {', '.join(self.subjects)}")
+
+
+def grid_histories(subjects: Iterable[str], fields: Sequence[str]) -> dict[str, list[tuple[datetime, dict[str, Any]]]]:
+    """`{subject: [(recorded_at, values), ...]}`, oldest first, for the versions that changed one of `fields`.
+
+    The one caller of `timeline` (`req-fedramp-20x-vdr-report-action-6`). A subject whose history is not complete
+    fails the read, naming every such subject: a partial history would under-report a reduction or drop a record
+    that closed inside the period.
+    """
+    from tap_grid.history import timeline
+
+    out: dict[str, list[tuple[datetime, dict[str, Any]]]] = {}
+    incomplete: list[str] = []
+    for subject in sorted(set(subjects)):
+        line = timeline(subject, fields=list(fields))
+        if not line.complete:
+            incomplete.append(subject)
+            continue
+        out[subject] = [(e.recorded_at, dict(e.values)) for e in line.entries if e.change != "-"]
+    if incomplete:
+        raise IncompleteHistory(incomplete)
+    return out
+
+
+def timeframes(fedramp_class: str, *, db_alias: str) -> Timeframes:
+    """The configured class's timeframe rows as plain values (`req-fedramp-20x-vdr-timeframe`)."""
+    return Timeframes(
+        fedramp_class=fedramp_class,
+        evaluation_hours=evaluation_hours(fedramp_class, db_alias=db_alias),
+        acceptance_hours=acceptance_hours(db_alias=db_alias),
+        deadline_hours=lambda pain, column: deadline_hours(fedramp_class, pain, column, db_alias=db_alias),
+    )
+
+
+def _pairs(edge_type: str, *, sources: Iterable[str] | None = None, targets: Iterable[str] | None = None,
+           db_alias: str) -> list[tuple[str, str]]:  # fmt: skip
+    from tap_grid.gryphon import read_scope
+
+    rel = read_scope.edge_relation(read_scope.DEFAULT_SCOPE, db_alias=db_alias).filter(edge_type=edge_type)
+    if sources is not None:
+        rel = rel.filter(from_entity_id__in=sorted(set(sources)))
+    if targets is not None:
+        rel = rel.filter(to_entity_id__in=sorted(set(targets)))
+    return [(str(a), str(b)) for a, b in rel.values_list("from_entity_id", "to_entity_id")]
+
+
+def _nodes(model: type, ids: Iterable[str], *, db_alias: str) -> dict[str, Any]:
+    from tap_grid.gryphon import read_scope
+
+    wanted = sorted(set(ids))
+    if not wanted:
+        return {}
+    rel = read_scope.node_relation(read_scope.DEFAULT_SCOPE, model, db_alias=db_alias).filter(entity_id__in=wanted)
+    return {str(row.entity_id): row for row in rel}
+
+
+def _created(ids: Iterable[str], *, db_alias: str) -> dict[str, datetime]:
+    from tap_grid.models import Entity
+
+    return {str(pk): at for pk, at in Entity.objects.using(db_alias).filter(pk__in=sorted(set(ids))).values_list("pk", "created_at")}
+
+
+def _latest_into(versions: list[tuple[datetime, dict[str, Any]]], field: str, values: set[str]) -> datetime | None:
+    """The time of the latest version in which `field` became one of `values` (from another value, or first)."""
+    found: datetime | None = None
+    before: Any = object()
+    for at, vals in versions:
+        if field in vals:
+            now = vals[field]
+            if now in values and before not in values:
+                found = at
+            before = now
+    return found
+
+
+def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> list[ExposureFacts]:
+    """Every exposure the grid holds, open and closed, with what its documents need, as of `generated_at`.
+
+    An exposure is reported whether or not `scheme` evaluated it (`req-fedramp-20x-vdr-mapping`): with no
+    evaluation, its factors are unknown and omitted. Which records fall in which period is the report core's call.
+    """
+    from tap_plugin.compliance_core.models.compliance_exception import ComplianceException
+    from tap_plugin.compliance_core.models.compliance_finding import ComplianceFinding
+    from tap_plugin.compliance_core.models.compliance_scanner import ComplianceScanner
+    from tap_plugin.compliance_core.models.compliance_vulnerability import ComplianceVulnerability
+
+    from tap_grid.gryphon import read_scope
+
+    from ..models.vdr_evaluation import VdrEvaluation
+    from ..models.vdr_exposure import VdrExposure
+
+    exposures = {
+        str(row.entity_id): row
+        for row in read_scope.node_relation(read_scope.DEFAULT_SCOPE, VdrExposure, db_alias=db_alias)
+    }
+    if not exposures:
+        return []
+    finding_of = dict(_pairs(EXPOSES, sources=exposures, db_alias=db_alias))
+    findings = _nodes(ComplianceFinding, finding_of.values(), db_alias=db_alias)
+    created = _created([*finding_of.values()], db_alias=db_alias)
+
+    vulns_of: dict[str, list[str]] = defaultdict(list)
+    for finding, vuln in _pairs(CONCERNS, sources=findings, db_alias=db_alias):
+        vulns_of[finding].append(vuln)
+    vulns = _nodes(ComplianceVulnerability, [v for vs in vulns_of.values() for v in vs], db_alias=db_alias)
+
+    scanner_of: dict[str, list[str]] = defaultdict(list)
+    for scanner, finding in _pairs(DETECTS, targets=findings, db_alias=db_alias):
+        scanner_of[finding].append(scanner)
+    scanners = _nodes(ComplianceScanner, [s for ss in scanner_of.values() for s in ss], db_alias=db_alias)
+
+    instance_findings = _pairs(COVERS, targets=findings, db_alias=db_alias)
+    exception_of_instance = {i: e for e, i in _pairs(GRANTS, targets={i for i, _ in instance_findings}, db_alias=db_alias)}
+    exceptions = _nodes(ComplianceException, exception_of_instance.values(), db_alias=db_alias)
+    in_force = {
+        x: e for x, e in exceptions.items()
+        if e.status == "active" and (e.expires_at is None or e.expires_at > generated_at)
+    }  # fmt: skip
+    covering: dict[str, set[str]] = defaultdict(set)
+    for instance, finding in instance_findings:
+        exc = exception_of_instance.get(instance)
+        if exc in in_force:
+            covering[finding].add(exc)
+
+    evaluation_of: dict[str, str] = {}
+    evaluations = {
+        str(row.entity_id): row
+        for row in read_scope.node_relation(read_scope.DEFAULT_SCOPE, VdrEvaluation, db_alias=db_alias).filter(
+            scheme=scheme
+        )
+    }
+    for evaluation, exposure in _pairs(EVALUATES, sources=evaluations, targets=exposures, db_alias=db_alias):
+        evaluation_of[exposure] = evaluation
+    backed = backed_factors(sorted(exposures), scheme=scheme, db_alias=db_alias)
+
+    # History: one call per subject kind (req-fedramp-20x-vdr-report-action-6).
+    pain_history = grid_histories(evaluation_of.values(), ["pain"])
+    exposure_history = grid_histories(exposures, ["status"])
+    finding_history = grid_histories(findings, ["status"])
+    exception_history = grid_histories(in_force, ["status", "expires_at"])
+
+    out: list[ExposureFacts] = []
+    for xid, x in exposures.items():
+        fid = finding_of.get(xid)
+        finding = findings.get(fid) if fid else None
+        if finding is None:
+            continue  # an exposure with no finding names nothing that can be reported
+        factors = backed.get(xid, {})
+        evaluation = evaluations.get(evaluation_of.get(xid, ""))
+        all_backed = evaluation is not None and all(factors.get(f) is not None for f in factors)
+        finding_open = finding.status != "resolved"
+        is_open = x.status != "closed" and finding_open
+        closed_at = None
+        if not is_open:
+            times = [
+                _latest_into(exposure_history.get(xid, []), "status", {"closed"}),
+                _latest_into(finding_history.get(fid, []), "status", {"resolved"}),
+            ]
+            closed_at = max((t for t in times if t is not None), default=None)
+        exc_facts = tuple(
+            ExceptionFacts(
+                kind=in_force[e].kind,
+                justification=in_force[e].justification,
+                description=in_force[e].description or "",
+                in_force_since=_latest_into(exception_history.get(e, []), "status", {"active"})
+                or in_force[e].granted_at
+                or generated_at,
+            )
+            for e in sorted(covering.get(fid, ()))
+        )
+        linked = [vulns[v] for v in sorted(vulns_of.get(fid, [])) if v in vulns]
+        names = [scanners[s].name for s in sorted(scanner_of.get(fid, [])) if s in scanners and scanners[s].name]
+        kev = any(bool(v.kev) for v in linked)
+        epss = [v for v in linked if v.epss_score is not None]
+        pain_versions = tuple(
+            (at, vals.get("pain")) for at, vals in pain_history.get(evaluation_of.get(xid, ""), []) if "pain" in vals
+        )
+        out.append(
+            ExposureFacts(
+                key={f: str(getattr(x, f) or "") for f in _KEY},
+                open=is_open,
+                detected_at=finding.first_detected_at,
+                created_at=created.get(fid, generated_at),
+                detection_source=names[0] if names else finding.source,
+                finding_name=finding.name or "",
+                vulnerabilities=tuple((v.vuln_id, v.title or "") for v in linked),
+                evaluated=evaluation is not None,
+                likely_exploitable=factors.get("likely_exploitable"),
+                internet_reachable=factors.get("internet_reachable"),
+                pain=factors.get("pain"),
+                evaluated_at=evaluation.evaluated_at if all_backed and evaluation is not None else None,
+                pain_versions=pain_versions,
+                closed_at=closed_at,
+                exceptions=exc_facts,
+                cve_ids=tuple(sorted({i for v in linked for i in [v.vuln_id, *(v.aliases or [])] if str(i).startswith("CVE-")})),
+                kev=kev,
+                kev_added=min((v.kev_added for v in linked if v.kev and v.kev_added), default=None),
+                kev_due_date=min((v.kev_due_date for v in linked if v.kev and v.kev_due_date), default=None),
+                epss_score=max((v.epss_score for v in epss), default=None),
+                epss_date=max((v.epss_date for v in epss if v.epss_date), default=None),
+            )
+        )
+    return out
