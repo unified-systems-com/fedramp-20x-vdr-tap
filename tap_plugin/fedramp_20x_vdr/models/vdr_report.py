@@ -1,0 +1,95 @@
+"""VDR report — the format record of one kept FedRAMP VDR document (req-fedramp-20x-vdr-report).
+
+Spec: specs/spec-fedramp-20x-vdr-v0.md (req-fedramp-20x-vdr-report, -report-action, -period).
+"""
+
+from typing import Any, ClassVar
+
+from django.db import models
+
+from tap_grid.event_time import NO_EVENT_TIME, NoEventTime
+from tap_grid.models import BaseModel
+
+KINDS = ("vdt", "avi", "mrh")
+_ID = {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
+
+
+class VdrReport(BaseModel):
+    """One kept VDR document: what the bytes are, for which offering, scheme and period, against which schema.
+
+    Run-minted: `run_id` is in the key and the action context stamps it (req-tap-cares-action-writes-1), so a run
+    keeps one report of each kind. The document itself is a `tap_file`, joined by `FILE_CONTENTS` from the file to
+    this node (req-tap-files-format-record). Everything the run was configured with is copied here, because the
+    configuration can change after the report is kept (req-fedramp-20x-vdr-report-2). Kept: no code path in the
+    plugin deletes one (req-fedramp-20x-vdr-report-4).
+    """
+
+    ENTITY_TYPE: ClassVar[str] = "fedramp_20x_vdr__vdr_report"
+    NATURAL_KEY: ClassVar[tuple[str, ...]] = ("run_id", "kind")
+    # A report states facts about a period; when it was made is `generated_at`, a field of its own.
+    EVENT_TIME: ClassVar[NoEventTime] = NO_EVENT_TIME
+    ENTITY_NAME: ClassVar[str] = "VDR Report"
+    ENTITY_DESCRIPTION: ClassVar[str] = (
+        "One kept FedRAMP 20x VDR document (Vulnerability Detail Report, Accepted Vulnerability Info or Historical "
+        "VER Activity): the format record of its file, with the offering, scheme, period and schema it was built for."
+    )
+    DEFAULT_DIMENSIONS: ClassVar[dict[str, str]] = {"fedramp.rule": "vdr"}
+
+    OUTBOUND_EDGES: ClassVar[list[dict[str, Any]]] = []
+    # The document's file reaches this node by tap_files' FILE_CONTENTS, which the plugin validator does not list as
+    # a core edge type, so it is not declared here; the report action writes it (req-tap-files-format-record).
+    INBOUND_EDGES: ClassVar[list[dict[str, Any]]] = [
+        {
+            "nodes": [{"type": "fedramp_20x_vdr__vdr_report_chain"}],
+            "edges": [{"type": "HEADS_VDR_REPORT__fedramp_20x_vdr"}],
+        },
+    ]
+
+    FIELD_CRUD_SCHEMA: ClassVar[dict[str, Any]] = {
+        "run_id": {"type": "string", "format": "uuid"},
+        "kind": {"type": "string", "enum": list(KINDS)},
+        "generated_at": {"type": "string", "format": "date-time"},
+        "period_from": {"type": "string", "format": "date-time"},
+        "period_to": {"type": "string", "format": "date-time"},
+        "schema_id": {"type": "string", "minLength": 1},
+        "schema_version": {"type": "string", "minLength": 1},
+        "fedramp_id": _ID,
+        "certification_package_overview_uri": {"type": "string", "minLength": 1},
+        "fedramp_class": {"type": "string", "minLength": 1, "maxLength": 3},
+        "scheme": _ID,
+        "reporting_start": {"type": "string", "format": "date-time"},
+        "run_configuration_id": {"type": "string", "format": "uuid"},
+        "run_configuration_version": {"type": "integer", "minimum": 1},
+        "record_count": {"type": "integer", "minimum": 0},
+    }
+    FIELD_VALIDATION_SCHEMA: ClassVar[dict[str, Any]] = {
+        name: {"validation": "jsonschema", "schema": schema} for name, schema in FIELD_CRUD_SCHEMA.items()
+    }
+    CREATE_REQUIRED: ClassVar[list[str]] = [
+        "run_id", "kind", "generated_at", "period_from", "period_to", "schema_id", "schema_version", "fedramp_id",
+        "certification_package_overview_uri", "fedramp_class", "scheme", "reporting_start", "run_configuration_id",
+        "run_configuration_version", "record_count",
+    ]  # fmt: skip
+    REPLACE_REQUIRED: ClassVar[list[str]] = CREATE_REQUIRED
+
+    run_id = models.UUIDField(db_index=True)
+    kind = models.CharField(max_length=3)
+    generated_at = models.DateTimeField()
+    period_from = models.DateTimeField()
+    period_to = models.DateTimeField()
+    schema_id = models.TextField()
+    schema_version = models.CharField(max_length=32)
+    fedramp_id = models.CharField(max_length=64, db_index=True)
+    certification_package_overview_uri = models.TextField()
+    fedramp_class = models.CharField(max_length=3)
+    scheme = models.CharField(max_length=64, db_index=True)
+    reporting_start = models.DateTimeField()
+    run_configuration_id = models.UUIDField()
+    run_configuration_version = models.PositiveIntegerField()
+    record_count = models.PositiveIntegerField()
+
+    class Meta(BaseModel.Meta):
+        db_table = "fedramp_20x_vdr__vdr_report"
+
+    def get_name(self) -> str:
+        return f"{self.fedramp_id} {self.scheme} {self.kind} {self.generated_at:%Y-%m-%dT%H:%M:%SZ}"

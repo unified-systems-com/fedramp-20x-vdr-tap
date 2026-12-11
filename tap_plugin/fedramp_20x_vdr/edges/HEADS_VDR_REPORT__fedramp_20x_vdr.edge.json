@@ -1,0 +1,17 @@
+{
+  "slug": "HEADS_VDR_REPORT__fedramp_20x_vdr",
+  "name": "Heads VDR Report",
+  "description": "From an offering's report chain (one FedRAMP ID, scheme and kind) to the kept report that last advanced it. Only the report action's guarded advance writes it; a run that claims and then fails leaves it where it was (req-fedramp-20x-vdr-period).",
+  "sources": [
+    "fedramp_20x_vdr__vdr_report_chain"
+  ],
+  "targets": [
+    "fedramp_20x_vdr__vdr_report"
+  ],
+  "identity": {
+    "discriminators": []
+  },
+  "default_dimensions": {
+    "fedramp.rule": "vdr"
+  }
+}

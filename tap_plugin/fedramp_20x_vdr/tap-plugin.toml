@@ -20,6 +20,9 @@ status = "compatible"
 fedramp_20x_vdr__vdr_exposure = "tap_plugin.fedramp_20x_vdr.models.vdr_exposure.VdrExposure"
 fedramp_20x_vdr__vdr_evaluation = "tap_plugin.fedramp_20x_vdr.models.vdr_evaluation.VdrEvaluation"
 fedramp_20x_vdr__vdr_timeframe = "tap_plugin.fedramp_20x_vdr.models.vdr_timeframe.VdrTimeframe"
+# The report action's kept documents and the guard on their periods (req-fedramp-20x-vdr-report, -period).
+fedramp_20x_vdr__vdr_report = "tap_plugin.fedramp_20x_vdr.models.vdr_report.VdrReport"
+fedramp_20x_vdr__vdr_report_chain = "tap_plugin.fedramp_20x_vdr.models.vdr_report_chain.VdrReportChain"
 
 [edges]
 EVALUATES_EXPOSURE__fedramp_20x_vdr = "edges/EVALUATES_EXPOSURE__fedramp_20x_vdr.edge.json"
@@ -31,6 +34,11 @@ AFFECTS_COMPONENT__fedramp_20x_vdr = "edges/AFFECTS_COMPONENT__fedramp_20x_vdr.e
 RUNS_IN_CONTAINER__fedramp_20x_vdr = "edges/RUNS_IN_CONTAINER__fedramp_20x_vdr.edge.json"
 OWNED_BY_PROGRAM__fedramp_20x_vdr = "edges/OWNED_BY_PROGRAM__fedramp_20x_vdr.edge.json"
 OWNED_BY_HOST__fedramp_20x_vdr = "edges/OWNED_BY_HOST__fedramp_20x_vdr.edge.json"
+HEADS_VDR_REPORT__fedramp_20x_vdr = "edges/HEADS_VDR_REPORT__fedramp_20x_vdr.edge.json"
+
+# The report action keeps each document as a file in core's store (req-fedramp-20x-vdr-report).
+[file_store]
+required = true
 
 [grift]
 dimension = "grift/dimension.grift.json"

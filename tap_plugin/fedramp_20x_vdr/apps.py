@@ -63,3 +63,22 @@ class FedrampVdrConfig(TapPluginConfig):
                 "records are seeded by the playground; a grid missing either fails the run and writes nothing."
             ),
         )
+
+        # The VDR report action (req-fedramp-20x-vdr-report-action): builds, validates and keeps the three FedRAMP
+        # documents for one offering and scheme. Configurable: an operator makes its configurations; none is seeded.
+        from tap_plugin.fedramp_20x_vdr.actions.vdr_report.action import VdrReportAction
+
+        from tap_cares.registry import register_action
+
+        register_action(
+            "vdr_report",
+            VdrReportAction,
+            scope="fedramp_20x_vdr",
+            name="FedRAMP 20x VDR Report",
+            description=(
+                "Builds the three FedRAMP 20x VDR documents (Vulnerability Detail Report, Accepted Vulnerability "
+                "Info, Historical VER Activity) for one offering and one evaluation scheme, validates them against "
+                "FedRAMP's pinned schemas, and keeps each as a file with a vdr_report record. Reads the grid, calls "
+                "no external service and needs no credential."
+            ),
+        )

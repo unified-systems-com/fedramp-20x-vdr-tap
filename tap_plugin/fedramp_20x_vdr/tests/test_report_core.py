@@ -5,6 +5,8 @@ Spec: specs/spec-fedramp-20x-vdr-v0.md (req-fedramp-20x-vdr-schemas, -mapping, -
 
 from __future__ import annotations
 
+import json
+
 import hashlib
 from datetime import UTC, date, datetime, timedelta
 
@@ -183,6 +185,8 @@ class TestScreen:
         ("visit www.internal.example/admin", "url"),
         ("www.internal.example", "url"),
         ("www.intranet", "url"),
+        ("//fileserver/share/config", "windows_path"),
+        ("see //fileserver/share/x", "windows_path"),
         ("\\\\?\\UNC\\server\\share", "windows_path"),
         ("\\\\.\\pipe\\name", "windows_path"),
         ("see intranet.corp.example/wiki", "url"),
@@ -318,10 +322,13 @@ class TestMapping:
         ({"exceptions": (_exc("accepted-risk", description="ask admin@corp.example.com"),)}, "acceptanceRationale"),
     ])
     def test_every_text_screened(self, override, field):
-        with pytest.raises(ScreenRejected) as err:
-            _docs(_facts(**override))
-        assert err.value.field == field
-        assert "intranet" not in str(err.value) and "10.0.0.5" not in str(err.value)
+        """A match is cut, marked and recorded; the run does not fail (George, Q19 b; Q21 a(i), b, c)."""
+        docs = _docs(_facts(**override))
+        [cut] = docs.removals
+        assert cut.field == field and cut.tracking_id.startswith("vdr-exposure:")
+        body = json.dumps(docs.by_kind())
+        assert cut.removed not in body and f"[removed: {cut.pattern}]" in body
+        assert schemas.checked(docs.by_kind())  # the scrubbed documents pass the final gate
 
     @pytest.mark.spec("req-fedramp-20x-vdr-mapping-12")
     def test_closed_inside_the_period_only(self):
@@ -369,3 +376,23 @@ class TestDocuments:
             assert schemas.validate(kind, doc) == [], kind
         rec = docs.vdt["vulnerabilities"][0]
         assert rec["currentRating"] == 3 and rec["painReductionEvents"][0]["rating"] == 3
+
+
+class TestScrub:
+    """Remove, mark and record (George, Q19 b; Q21 a(i), b verbatim, c marker)."""
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-11")
+    @pytest.mark.parametrize("text,out,cuts", [
+        ("see 203.0.113.5:8443 for the proof", "see [removed: ipv4] for the proof", [("ipv4", "203.0.113.5:8443")]),
+        ("db01.example:8443", "[removed: host_port]", [("host_port", "db01.example:8443")]),
+        ("C:\\x\\y and /opt/app/lib", "[removed: windows_path] and [removed: unix_path]",
+         [("windows_path", "C:\\x\\y"), ("unix_path", "/opt/app/lib")]),
+        ("Due 2026-12-01 12:00:00 UTC", "Due 2026-12-01 12:00:00 UTC", []),
+    ])  # fmt: skip
+    def test_a_match_is_cut_whole_marked_and_recorded_verbatim(self, text, out, cuts):
+        from tap_plugin.fedramp_20x_vdr.report.screen import screen, scrub
+
+        removals: list = []
+        assert scrub("vdr-exposure:" + "0" * 64, "f", text, removals) == out
+        assert [(r.pattern, r.removed) for r in removals] == cuts
+        assert all(r.field == "f" for r in removals) and screen(out) is None

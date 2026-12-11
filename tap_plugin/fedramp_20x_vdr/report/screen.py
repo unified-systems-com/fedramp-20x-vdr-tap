@@ -1,13 +1,19 @@
 """The exploit-enabling text screen (VER-RPT-NID, `req-fedramp-20x-vdr-mapping-11`).
 
-Every text a report carries passes `screen` before it is written. A match fails the run, naming the field and the
-pattern and never the text, so the provider fixes it at its source. The screen catches the common exploit-enabling
-shapes; it cannot judge prose.
+Every text a report carries passes `scrub` before it is written. Each match is cut out and replaced in the document
+by a visible marker, `[removed: <pattern>]`, and recorded as a `Removal` that keeps the removed text verbatim with
+the exposure, field and pattern. The action writes each removal to TAP's own run report, never to a FedRAMP
+document, so the run does not fail on a match and the cut can be reviewed later (George, Q19 option b and Q21
+a(i), b verbatim, c marker, 2026-12-11). `screen_document` stays the last gate on a built document: a text that
+reaches it unscrubbed was changed after the builder, and fails the run. The screen catches the common
+exploit-enabling shapes; it cannot judge prose.
 """
 
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
+from typing import Any
 
 #: Pattern name -> expression. Ordered so the most specific name is reported first.
 PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -30,6 +36,8 @@ PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("windows_path", re.compile(r"\b[a-z]:\\", re.IGNORECASE)),
     # A UNC share (\\server\share), or a device or extended-length path (\\?\UNC\..., \\.\pipe\...).
     ("windows_path", re.compile(r"\\\\[\w.$-]+\\[\w.$-]+|\\\\[?.]\\")),
+    # A forward-slash network share ("//fileserver/share"); a URL's "://" is excluded by the look-behind.
+    ("windows_path", re.compile(r"(?<![:\w/])//[\w.$-]+/[\w.$-]+")),
     ("unix_path", re.compile(r"(?:^|[\s(\"'=])(?:~|\.{1,2})?/[\w.-]+/[\w./-]*")),
 )
 
@@ -40,6 +48,71 @@ def screen(text: str) -> str | None:
         if pattern.search(text):
             return name
     return None
+
+
+def marker(pattern: str) -> str:
+    """The visible mark left in a document where the screen cut a `pattern` match (Q21 c)."""
+    return f"[removed: {pattern}]"
+
+
+@dataclass(frozen=True)
+class Removal:
+    """One cut the screen made: the exposure's tracking id, the field, the pattern, and the text removed, verbatim.
+
+    It goes to TAP's run report only, never into a FedRAMP document (Q21 a(i), b).
+    """
+
+    tracking_id: str
+    field: str
+    pattern: str
+    removed: str
+
+
+def _token(text: str, start: int, end: int) -> tuple[int, int]:
+    """`(start, -end)` of the whitespace-delimited token(s) holding text[start:end], so a cut takes a whole path or
+    `host:port`, never a prefix that leaves the rest of it behind."""
+    while start < end and text[start].isspace():
+        start += 1
+    while start > 0 and not text[start - 1].isspace():
+        start -= 1
+    while end < len(text) and not text[end].isspace():
+        end += 1
+    return start, -end
+
+
+def scrub(tracking_id: str, field: str, text: str, removals: list[Removal]) -> str:
+    """`text` with every screen match replaced by its marker; each cut is appended to `removals`.
+
+    Every pattern is matched against the original text, so one pattern's cut never leaves a remnant another reads.
+    Overlapping matches are merged into one cut, named by the pattern whose match starts first and is longest
+    there (`PATTERNS` order breaks a tie), and its whole span is recorded verbatim.
+    """
+    spans = sorted(
+        (*_token(text, m.start(), m.end()), rank, name)
+        for rank, (name, pattern) in enumerate(PATTERNS)
+        for m in pattern.finditer(text)
+    )
+    out: list[str] = []
+    pos = 0
+    cut_end = -1
+    current: list[Any] | None = None
+    for start, neg_end, _rank, name in spans:
+        end = -neg_end
+        if current is not None and start < cut_end:
+            cut_end = max(cut_end, end)  # overlaps the open cut: widen it
+            current[1] = cut_end
+            continue
+        if current is not None:
+            out.append(text[pos : current[0]] + marker(current[2]))
+            removals.append(Removal(tracking_id, field, current[2], text[current[0] : current[1]]))
+            pos = current[1]
+        current, cut_end = [start, end, name], end
+    if current is not None:
+        out.append(text[pos : current[0]] + marker(current[2]))
+        removals.append(Removal(tracking_id, field, current[2], text[current[0] : current[1]]))
+        pos = current[1]
+    out.append(text[pos:])
+    return "".join(out)
 
 
 class ScreenRejected(ValueError):
