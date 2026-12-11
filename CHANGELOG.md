@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.9](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.8...v0.5.9) (2026-12-11)
+
+
+### Bug Fixes
+
+* the report reads every history as of its generated_at ([d0013fa](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/d0013faf3803c25a232f8935c2b81f925fcafe8b))
+* the report reads every history as of its generated_at ([395b41b](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/395b41b14e97a51a07c29850496047540ffc1671))
+
 ## [0.5.8](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.7...v0.5.8) (2026-12-11)
 
 
