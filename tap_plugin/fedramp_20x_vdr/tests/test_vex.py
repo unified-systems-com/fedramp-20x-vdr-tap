@@ -118,7 +118,14 @@ class TestJoin:
         assert _row(two)["vex"] == [] and _row(two)["vex_stream"] is None
         assert _row(same)["vex_unjoined_reason"] is None and len(_row(same)["vex"]) == 1
         assert _row(lib_finding)["vex_unjoined_reason"] == "not_a_package"
-        assert set(vex.UNJOINED_REASONS) >= {"not_a_package", "no_host", "no_operating_system", "distro_not_mapped", "distro_ambiguous"}
+        mixed = e.finding(e.package(e.host(("amzn", "2023"), ("ubuntu", "24.04")), "curl"))
+        assert _row(mixed)["vex_unjoined_reason"] == "distro_ambiguous" and _row(mixed)["vex"] == []
+        two_sources = e.package(e.host(("amzn", "2023")), "curl", source="curl")
+        extra = _node(C + "source_package", {"ecosystem": "rpm", "name": "libcurl", "version": "9"})
+        create_edge(two_sources, extra, "DERIVES_FROM_SOURCE_PACKAGE__computing_core")
+        split = e.finding(two_sources)
+        assert _row(split)["vex_unjoined_reason"] == "source_ambiguous" and _row(split)["vex"] == []
+        assert set(vex.UNJOINED_REASONS) >= {"not_a_package", "no_host", "no_operating_system", "distro_not_mapped", "distro_ambiguous", "source_ambiguous"}
 
     @pytest.mark.spec("req-fedramp-20x-vdr-vex-8")
     def test_the_distro_table_is_the_only_mapping(self) -> None:

@@ -46,8 +46,11 @@ NOT_A_PACKAGE = "not_a_package"
 NO_HOST = "no_host"
 NO_OPERATING_SYSTEM = "no_operating_system"
 DISTRO_NOT_MAPPED = "distro_not_mapped"
+#: The host's live operating systems do not all map to one token: two tokens, or a mapped one beside an unmapped one.
 DISTRO_AMBIGUOUS = "distro_ambiguous"
-UNJOINED_REASONS = (NOT_A_PACKAGE, NO_HOST, NO_OPERATING_SYSTEM, DISTRO_NOT_MAPPED, DISTRO_AMBIGUOUS)
+#: The package draws DERIVES_FROM_SOURCE_PACKAGE to more than one source name, so its stream cannot be chosen.
+SOURCE_AMBIGUOUS = "source_ambiguous"
+UNJOINED_REASONS = (NOT_A_PACKAGE, NO_HOST, NO_OPERATING_SYSTEM, DISTRO_NOT_MAPPED, DISTRO_AMBIGUOUS, SOURCE_AMBIGUOUS)
 
 StreamKey = tuple[str, str, str, str]
 
@@ -96,15 +99,18 @@ def _distros(hosts: list[str], *, db_alias: str) -> dict[str, str | tuple[str, .
         tokens = {DISTRO_TOKENS[r] for r in live if r in DISTRO_TOKENS}
         if not tokens:
             out[host] = (DISTRO_NOT_MAPPED,)
-        elif len(tokens) > 1:
-            out[host] = (DISTRO_AMBIGUOUS,)
+        elif len(tokens) > 1 or any(r not in DISTRO_TOKENS for r in live):
+            out[host] = (DISTRO_AMBIGUOUS,)  # fail closed: every live operating system must map to the one token
         else:
             out[host] = tokens.pop()
     return out
 
 
-def _package_parts(packages: list[str], *, db_alias: str) -> dict[str, tuple[str, str, str]]:
-    """`{package: (ecosystem, repository, name)}`: the source package's name when one is drawn, else the package's."""
+def _package_parts(packages: list[str], *, db_alias: str) -> dict[str, tuple[str, str, str] | tuple[str]]:
+    """`{package: (ecosystem, repository, name)}`: the source package's name when one is drawn, else the package's.
+
+    A package drawn to more than one source name maps to the reason, as a 1-tuple: it joins nothing.
+    """
     from tap_plugin.computing_core.models import Package, SourcePackage
 
     scope = read_scope.DEFAULT_SCOPE
@@ -124,11 +130,13 @@ def _package_parts(packages: list[str], *, db_alias: str) -> dict[str, tuple[str
         .filter(entity_id__in=source_ids)
         .values_list("entity_id", "name")
     }
-    out: dict[str, tuple[str, str, str]] = {}
+    out: dict[str, tuple[str, str, str] | tuple[str]] = {}
     for package, (ecosystem, repository, name) in own.items():
         names = sorted({source_names[s] for s in sources.get(package, ()) if s in source_names})
-        # One source per binary by construction; if several were drawn, the first in order is taken, stably.
-        out[package] = (ecosystem, repository, names[0] if names else name)
+        if len(names) > 1:
+            out[package] = (SOURCE_AMBIGUOUS,)  # fail closed: never pick one source's statements
+        else:
+            out[package] = (ecosystem, repository, names[0] if names else name)
     return out
 
 
@@ -228,7 +236,11 @@ def vex_for(rows: list[dict[str, Any]], *, db_alias: str) -> list[dict[str, Any]
         if isinstance(distro, tuple):
             row["vex_unjoined_reason"] = distro[0]
             continue
-        ecosystem, repository, name = parts[carrier]
+        part = parts[carrier]
+        if len(part) == 1:
+            row["vex_unjoined_reason"] = part[0]
+            continue
+        ecosystem, repository, name = part
         key: StreamKey = (ecosystem, distro, repository, name)
         row["vex_stream"] = {"ecosystem": ecosystem, "distro": distro, "repository": repository, "name": name}
         joined[i] = (key, row["vuln_id"])
