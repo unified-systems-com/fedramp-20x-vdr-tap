@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.5](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.4...v0.5.5) (2026-12-11)
+
+
+### Features
+
+* the report action's DEADLINE is the approved 30 minutes ([7523952](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/752395217fccb476b2df9ea650f575df61b18e90))
+* the vdr_report action builds, validates and keeps the three VDR documents (SAV-7) ([d4c1edd](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/d4c1edd052a431c957e8411c32ea36c4a937c038))
+
 ## [0.5.4](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.3...v0.5.4) (2026-12-11)
 
 
