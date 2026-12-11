@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.4](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.3...v0.5.4) (2026-12-11)
+
+
+### Features
+
+* a no-owner reach row says why it has no owner ([42758ca](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/42758ca4a2381935f89c000c8fa1cd2e6a3fcb6c))
+* a no-owner reach row says why it has no owner (SAV-6, SAV-4 V2) ([1bad1a1](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/1bad1a171f3ef3b62b4083e266edaeb7e561c337))
+
 ## [0.5.3](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.2...v0.5.3) (2026-12-10)
 
 
