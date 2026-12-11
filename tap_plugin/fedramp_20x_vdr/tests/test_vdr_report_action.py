@@ -365,7 +365,30 @@ def test_the_chain_check_lists_a_gap_an_overlap_and_a_fork_and_nothing_on_a_clea
     _kept("BAD", "vdt", "2026-02-05T00:00:00+00:00", "2026-03-01T00:00:00+00:00")  # gap
     _kept("BAD", "vdt", "2026-02-20T00:00:00+00:00", "2026-04-01T00:00:00+00:00")  # overlap
     _kept("BAD", "vdt", "2026-02-20T00:00:00+00:00", "2026-04-02T00:00:00+00:00")  # fork
-    assert [r["issue"] for r in chain_issues(db_alias="default", fedramp_id="BAD")] == ["gap", "fork", "overlap"]
+    assert [r["issue"] for r in chain_issues(db_alias="default", fedramp_id="BAD")] == ["gap", "overlap", "fork"]
+
+
+def _race(seeded: Any, monkeypatch: Any, hook: str) -> tuple[Any, Any]:
+    """Run A of one configuration; inside A, at `hook`, an operator runs B (another configuration, same offering)."""
+    from tap_plugin.fedramp_20x_vdr.actions.vdr_report import action as mod
+
+    config_a, config_b = _configure(), _configure(reporting_start="2025-06-01T00:00:00Z")
+    operator, real, state = _operator(), getattr(mod, hook), {}
+
+    def b_runs_here(*args: Any, **kwargs: Any) -> Any:
+        from tap_auth.actors import acting_as
+
+        out = real(*args, **kwargs)
+        if "b" not in state:
+            with acting_as(operator):
+                state["b"] = _run(seeded, config_b)
+        return out
+
+    monkeypatch.setattr(mod, hook, b_runs_here)
+    job_a = _run(seeded, config_a)
+    monkeypatch.setattr(mod, hook, real)
+    assert "b" in state, job_a.failure
+    return job_a, state["b"]
 
 
 @pytest.mark.spec("req-fedramp-20x-vdr-period-3")
@@ -373,26 +396,14 @@ def test_the_chain_check_lists_a_gap_an_overlap_and_a_fork_and_nothing_on_a_clea
 @pytest.mark.spec("req-fedramp-20x-vdr-period-7")
 @pytest.mark.spec("req-fedramp-20x-vdr-period-9")
 def test_two_writers_one_keeps_the_other_is_refused_and_the_next_starts_at_the_winner(seeded: Any, monkeypatch: Any) -> None:
-    """Run A claims and reads; run B (another configuration, same offering) runs whole; A's advance is refused."""
-    from tap_files.models import TapFile
-    from tap_plugin.fedramp_20x_vdr.actions.vdr_report import action as mod
+    """A claims and reads its periods; B runs whole; A builds, holds its files, and its advance is refused."""
     from tap_plugin.fedramp_20x_vdr.searches.report_chain import chain_issues
 
-    config_a, config_b = _configure(), _configure(reporting_start="2025-06-01T00:00:00Z")
-    real_now = mod._db_now
-    state: dict[str, Any] = {}
+    from tap_files.models import TapFile
 
-    def a_reads_then_b_runs(db_alias: str) -> Any:
-        now = real_now(db_alias)
-        if "b" not in state:
-            state["b"] = _run(seeded, config_b)  # B claims after A's read, keeps its reports, advances the chain
-        return now
-
-    monkeypatch.setattr(mod, "_db_now", a_reads_then_b_runs)
-    job_a = _run(seeded, config_a)
-    monkeypatch.setattr(mod, "_db_now", real_now)
-    job_b = state["b"]
-    assert job_b.conclusion == "complete" and job_a.conclusion != "complete"
+    job_a, job_b = _race(seeded, monkeypatch, "_period_starts")
+    assert job_b.conclusion == "complete" and job_a.conclusion != "complete", job_a.failure
+    assert "version" in job_a.failure.lower()
     assert _reports(job_a) == {} and sorted(_reports(job_b)) == ["avi", "mrh", "vdt"]
     assert TapFile.objects.count() == 6  # A's held files stay, with no report: a state core accepts (period-5)
     heads = {str(e.to_entity_id) for e in Edge.objects.filter(edge_type="HEADS_VDR_REPORT__fedramp_20x_vdr")}
@@ -403,17 +414,60 @@ def test_two_writers_one_keeps_the_other_is_refused_and_the_next_starts_at_the_w
     assert chain_issues(db_alias="default", fedramp_id=SETTINGS["fedramp_id"]) == []  # period-3: no overlap
 
 
+@pytest.mark.spec("req-fedramp-20x-vdr-period-8")
+def test_a_run_whose_read_precedes_a_kept_report_never_keeps_an_inverted_period(seeded: Any, monkeypatch: Any) -> None:
+    """A reads its clock, then B keeps reports; A's periods would start after they end, so A fails, keeping nothing."""
+    from tap_plugin.fedramp_20x_vdr.searches.report_chain import chain_issues
+
+    job_a, job_b = _race(seeded, monkeypatch, "_db_now")
+    assert job_b.conclusion == "complete" and job_a.conclusion != "complete"
+    assert "does not run forward" in job_a.failure and _reports(job_a) == {}
+    assert all(r.period_from < r.period_to for r in vdr.VdrReport.objects.all())
+    assert chain_issues(db_alias="default", fedramp_id=SETTINGS["fedramp_id"]) == []
+
+
+def _operator() -> Any:
+    """A tap_admin operator, who may start runs (`cares.run_actions`)."""
+    from django.contrib.auth.models import Group
+
+    from tap_auth import sync
+    from tap_auth.models import User
+
+    sync.sync_auth()
+    user = User.objects.create_user(username=f"vdr-operator-{uuid.uuid4().hex[:6]}", password="x")
+    user.groups.add(Group.objects.get(name="tap_admin"))
+    return user
+
+
+def _ready_self_test(monkeypatch: Any) -> None:
+    """The self-test runs the same build first; a test that breaks the build for `act` keeps the self-test ready."""
+    from datetime import UTC, datetime
+
+    from tap_plugin.fedramp_20x_vdr.actions.vdr_report.action import VdrReportAction
+
+    from tap_cares.collectors.readiness import CollectorReadinessStatus, CollectorSelfTestResult
+
+    monkeypatch.setattr(
+        VdrReportAction, "self_test",
+        classmethod(lambda cls, config: CollectorSelfTestResult(
+            status=CollectorReadinessStatus.READY, summary="stubbed", checked_at=datetime.now(UTC))),
+    )  # fmt: skip
+
+
 @pytest.mark.spec("req-fedramp-20x-vdr-report-action-4")
 def test_an_invalid_document_keeps_nothing_but_the_claim(seeded: Any, monkeypatch: Any) -> None:
-    from tap_files.models import TapFile
     from tap_plugin.fedramp_20x_vdr.report import schemas
+
+    from tap_files.models import TapFile
+
+    _ready_self_test(monkeypatch)
 
     def reject(documents: Any) -> Any:
         raise schemas.SchemaRejected({"avi": ["/reportPeriod/to: invalid"]})
 
     monkeypatch.setattr(schemas, "checked", reject)
     job = _run(seeded, _configure())
-    assert job.conclusion != "complete" and "/reportPeriod/to" in json.dumps(job.report)
+    assert job.conclusion != "complete" and "/reportPeriod/to" in job.failure, job.failure
     assert not vdr.VdrReport.objects.exists() and not TapFile.objects.exists()
     assert vdr.VdrReportChain.objects.count() == 2 and not Edge.objects.filter(
         edge_type="HEADS_VDR_REPORT__fedramp_20x_vdr"
@@ -433,8 +487,9 @@ def test_an_incomplete_history_fails_naming_the_subject_and_keeps_nothing(seeded
         return type(line)(**{**line.__dict__, "complete": False})
 
     monkeypatch.setattr(history, "timeline", partial)
+    _ready_self_test(monkeypatch)
     job = _run(seeded, _configure())
-    assert job.conclusion != "complete" and "history not complete" in json.dumps(job.report)
+    assert job.conclusion != "complete" and "history not complete" in job.failure
     assert not vdr.VdrReport.objects.exists() and not TapFile.objects.exists()
 
 
