@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.5.8](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.7...v0.5.8) (2026-12-11)
+
+
+### Features
+
+* reach rows and the report cite vendor VEX statements ([da007ee](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/da007ee2ffb8afec0a07352aad4d35a3362584e4))
+* reach rows and the report cite vendor VEX statements ([67ae596](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/67ae596ea2660b60685c71501919e56fac0679fc))
+
+
+### Bug Fixes
+
+* the VEX join fails closed on a mixed OS host or two source names ([e803bad](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/e803bad6dd9a9483d4c6c9763a1cc8972861e307))
+
+
+### Documentation
+
+* spec the VDR side of VEX, reach rows cite vendor statements ([c29cb47](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/c29cb470230ae7e7ee954e000e5d9ce3b37fba3e))
+* spec the VDR side of VEX, reach rows cite vendor statements ([1f047d7](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/1f047d7b95ab624d13f1cfb741152a25bf882ab5))
+* the report cites every VEX status; two OS tokens on one host join nothing ([8dd8796](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/8dd8796e668e36d0935d879f77acfd37ac9ef5ea))
+
 ## [0.5.7](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.6...v0.5.7) (2026-12-11)
 
 
