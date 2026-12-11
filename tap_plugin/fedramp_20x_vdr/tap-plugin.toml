@@ -53,6 +53,7 @@ vdr-deadlines = "tap_plugin.fedramp_20x_vdr.searches.clocks.vdr_deadlines"
 vdr-incidents = "tap_plugin.fedramp_20x_vdr.searches.clocks.vdr_incidents"
 vdr-summary = "tap_plugin.fedramp_20x_vdr.searches.clocks.vdr_summary"
 vdr-method-inputs-check = "tap_plugin.fedramp_20x_vdr.methods.vdr_method_inputs_check"
+vdr-report-chain = "tap_plugin.fedramp_20x_vdr.searches.report_chain.vdr_report_chain"
 
 [[boot.records]]
 name = "ci"
