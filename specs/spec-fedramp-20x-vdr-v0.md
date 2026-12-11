@@ -636,7 +636,7 @@ Rejected: a panel form that writes when submitted (an export is a run with a rec
 | `SECRETS` | `NO_SECRETS`. The run reads the grid and calls nothing outside it. |
 | `self_test` | The cut-down build below. |
 | Overlap | The action does not overlap itself, so while one run of a configuration is in flight a second is refused (`req-tap-cares-runconfig-concurrency`). Two configurations for one offering are kept apart by the chain (`req-fedramp-20x-vdr-period`). |
-| `DEADLINE` | Set from a measured run on a demo-profile grid, approved by George before the build merges (ruled 2026-12-05, Q168e; the measuring grid per atc2 Q-r7c). Awaiting approval: no value is written here before it is approved, and the class's line is marked awaiting approval. |
+| `DEADLINE` | 30 minutes, approved by George on atc2 Q28 ("go for 30 min"), from measured runs (ruled 2026-12-05, Q168e; the measuring grids per atc2 Q-r7c and Q-r7d). Synthetic grids, full run through the worker: 1,000 exposures 30.4 s, 5,000 exposures 178.3 s, 20,000 exposures 505.1 s; history reads about 80% of build time at each scale. |
 
 **The configuration.** Every field is required and none has a default (`explicit-over-silent-defaults`). An operator makes it under `cares.configure`. The plugin seeds none.
 
@@ -681,7 +681,7 @@ A failure at step 6 leaves stored files with no report, a state core accepts (`r
 | req-fedramp-20x-vdr-report-action-6 | History Behind One Function | In Development | `grid_histories` is the plugin's only caller of `timeline`, and a run calls it once per subject kind with every subject the documents report. | A bulk read later changes only it. |
 | req-fedramp-20x-vdr-report-action-7 | Self-Test Is Cut Down | Implemented | On a grid with many evaluations, a self-test builds three valid documents of at most one record each, and leaves the file store, the grid and the chain unchanged. On a grid with no evaluations of the scheme, each document has zero records and validates. | Ruled 2026-12-05, Q169. |
 | req-fedramp-20x-vdr-report-action-8 | Self-Test Names The Mismatch | Implemented | A configuration whose class has no timeframe rows, or whose scheme has neither evaluations nor a registered method, fails the self-test with that cause named. | |
-| req-fedramp-20x-vdr-report-action-9 | Deadline Measured | Proposed | The declared `DEADLINE` is the one George approved from a recorded playground run, and the run's duration and history-read share are recorded with it. | Ruled 2026-12-05, Q168e. |
+| req-fedramp-20x-vdr-report-action-9 | Deadline Measured | Implemented | The declared `DEADLINE` is the one George approved from a recorded measured run, and the run's duration and history-read share are recorded with it. | Ruled 2026-12-05, Q168e. Measured on synthetic grids (atc2 Q-r7d option c), approved as 30 minutes on atc2 Q28. |
 
 ### Report Documents
 ----

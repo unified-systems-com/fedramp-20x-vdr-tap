@@ -163,9 +163,8 @@ class VdrReportAction(ActionBase):
     """
 
     ACTION_VERSION: ClassVar[int] = 1
-    # AWAITING APPROVAL (req-fedramp-20x-vdr-report-action-9, Q168e): George approves this from a measured run on
-    # the playground grid. No default number: until it is approved the class declares the measurement placeholder
-    # below, and this PR does not merge.
+    # Approved by George, atc2 Q28 ("go for 30 min"), from the measured runs recorded in the spec
+    # (req-fedramp-20x-vdr-report-action-9, Q168e): 20,000 exposures ran in 505 s, history reads about 80% of build.
     DEADLINE: ClassVar[timedelta] = timedelta(minutes=30)
     CONFIG_SCHEMA: ClassVar[dict[str, Any]] = CONFIG_SCHEMA
     CONFIG_SCHEMA_VERSION: ClassVar[int] = 1
