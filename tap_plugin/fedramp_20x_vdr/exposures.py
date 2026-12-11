@@ -293,12 +293,13 @@ def _merged_reach(reach: list[dict[str, Any]]) -> dict[str, Any]:
             "host": None,
             "found_on_id": None,
             "found_on": None,
+            "no_owner_reason": None,
             "programs": [],
         }
     out: dict[str, Any] = {}
     for name in (
         "vuln_id", "component", "component_id", "owner_id", "owner", "container_id", "container", "host_id", "host",
-        "found_on_id", "found_on",
+        "found_on_id", "found_on", "no_owner_reason",
     ):
         values = {r.get(name) for r in reach}
         out[name] = values.pop() if len(values) == 1 else None

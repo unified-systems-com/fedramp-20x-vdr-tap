@@ -58,6 +58,16 @@ FOUND_ON_EDGE = "FOUND_ON_COMPLIANCE_TARGET__compliance_core"
 HOST_TYPE = COMP + "host"
 PACKAGE_TYPE = COMP + "package"
 LIBRARY_TYPE = COMP + "library"
+
+#: Why a row has no owner (`req-fedramp-20x-vdr-reach-18`). An open vocabulary: these are the values reach writes,
+#: documented, and a reader treats any other value as a reason it does not know (atc2 Q-r6a, 2026-12-11).
+FOUND_ON_NOT_A_HOST = "found_on_not_a_host"  # found on a node that is not a computing_core host
+NO_HOST_RECORD = "no_host_record"  # a package no host installs, or a library no program loads
+#: A carrier that is neither a package nor a library (a scanner's own host record, say), with no found-on edge. Its
+#: usual cause is a scanner host with no software inventory: the scanner could only carry the finding itself.
+CARRIER_NOT_FOLLOWED = "carrier_not_followed"
+NO_CARRIER = "no_carrier"  # neither a carrier nor a found-on edge
+NO_OWNER_REASONS = (FOUND_ON_NOT_A_HOST, NO_HOST_RECORD, CARRIER_NOT_FOLLOWED, NO_CARRIER)
 PROGRAM_TYPE = COMP + "program"
 
 DEFAULT_MAX_RESULTS = 1000
@@ -238,7 +248,7 @@ def reach_rows(inputs: dict[str, Any] | None = None, *, db_alias: str = "default
                     if types.get(target) == HOST_TYPE:
                         rows.extend(on_host(_base(finding, vuln_id, carrier, names), carrier, target))
                     else:
-                        rows.append(_none_row(_base(finding, vuln_id, carrier, names), names, target))
+                        rows.append(_none_row(_base(finding, vuln_id, carrier, names), names, target, FOUND_ON_NOT_A_HOST))
             continue
 
         no_owner: list[str | None] = []  # components the grid could not tie to a host, container or program
@@ -260,7 +270,13 @@ def reach_rows(inputs: dict[str, Any] | None = None, *, db_alias: str = "default
         if not finding_carriers:
             no_owner.append(None)
         for carrier in no_owner:
-            rows.append(_none_row(_base(finding, vuln_id, carrier, names), names, None))
+            if carrier is None:
+                reason = NO_CARRIER
+            elif carrier in packages or carrier in libraries:
+                reason = NO_HOST_RECORD
+            else:
+                reason = CARRIER_NOT_FOLLOWED
+            rows.append(_none_row(_base(finding, vuln_id, carrier, names), names, None, reason))
     rows = _dedupe(rows)
     rows.sort(
         key=lambda r: (
@@ -305,12 +321,13 @@ def _row(
         "host": names.get(host, "") if host else None,
         "found_on_id": None,
         "found_on": None,
+        "no_owner_reason": None,
         "programs": programs,
     }
 
 
-def _none_row(base: dict[str, Any], names: dict[str, str], target: str | None) -> dict[str, Any]:
-    """A row with no owner. ``target`` is the node the finding was found on when that is not a host (reach-16)."""
+def _none_row(base: dict[str, Any], names: dict[str, str], target: str | None, reason: str) -> dict[str, Any]:
+    """A row with no owner, and why (`reason`, reach-18). ``target`` is the found-on node when it is not a host."""
     return {
         **base,
         "owner_kind": "none",
@@ -322,6 +339,7 @@ def _none_row(base: dict[str, Any], names: dict[str, str], target: str | None) -
         "host": None,
         "found_on_id": target,
         "found_on": names.get(target, "") if target else None,
+        "no_owner_reason": reason,
         "programs": [],
     }
 

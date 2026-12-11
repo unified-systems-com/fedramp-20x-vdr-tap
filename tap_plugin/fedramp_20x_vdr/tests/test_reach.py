@@ -552,3 +552,58 @@ class TestFoundOn:
         finding = w.finding(openssl, "F-1")
         got = sorted((r["owner_kind"], r["owner_id"]) for r in _by(reach_rows(), finding))
         assert got == sorted([("host", str(vm.pk)), ("container", str(container.pk))])
+
+
+class TestNoOwnerReason:
+    """SAV-6 (stackarmor-vdr-tap#66) and SAV-4's V2 (fedramp-20x-vdr-tap#71): a no-owner row says why (atc2 Q-r6a)."""
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-18")
+    def test_an_owned_row_has_no_reason(self) -> None:
+        w = World()
+        openssl = w.package("openssl-libs", "rpm")
+        _edge(_vm("host-a"), "INSTALLS_PACKAGE", openssl)
+        finding = w.finding(openssl, "F-1")
+        (row,) = _by(reach_rows(), finding)
+        assert (row["owner_kind"], row["no_owner_reason"]) == ("host", None)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-18")
+    def test_a_package_no_host_installs_reads_no_host_record(self) -> None:
+        w = World()
+        finding = w.finding(w.package("loose"), "F-1")
+        (row,) = _by(reach_rows(), finding)
+        assert (row["owner_kind"], row["no_owner_reason"]) == ("none", "no_host_record")
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-18")
+    def test_a_library_no_program_loads_reads_no_host_record(self) -> None:
+        w = World()
+        library = _node(C + "library", {"ecosystem": "generic", "name": "libx", "version": "1", "language": "c",
+                                        "source_kind": "self-built", "path": "/lib/libx.so"})  # fmt: skip
+        finding = w.finding(library, "F-1")
+        (row,) = _by(reach_rows(), finding)
+        assert row["no_owner_reason"] == "no_host_record"
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-18")
+    def test_v1_a_finding_a_scanner_host_record_carries_reads_carrier_not_followed(self) -> None:
+        """A scanner host with no software list carries the finding itself; with no found-on edge, reach can't follow it."""
+        w = World()
+        scanner_host = _vm("qualys-host-record")  # any carrier that is neither a package nor a library
+        finding = w.finding(scanner_host, "F-3")
+        (row,) = _by(reach_rows(), finding)
+        assert (row["owner_kind"], row["no_owner_reason"]) == ("none", "carrier_not_followed")
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-18")
+    def test_a_finding_nothing_carries_reads_no_carrier(self) -> None:
+        w = World()
+        bare = _node(FINDING, {"source": "t", "source_key": "bare", "name": "bare", "status": "open"})
+        create_edge(bare, w.vuln, CONCERNS)
+        (row,) = _by(reach_rows(), bare)
+        assert row["no_owner_reason"] == "no_carrier"
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-18")
+    def test_a_found_on_target_that_is_not_a_host_reads_found_on_not_a_host(self) -> None:
+        w = World()
+        openssl = w.package("openssl-libs", "rpm")
+        finding = w.finding(openssl, "F-1")
+        _found_on(finding, w.package("not-a-host"))
+        (row,) = _by(reach_rows(), finding)
+        assert row["no_owner_reason"] == "found_on_not_a_host"
