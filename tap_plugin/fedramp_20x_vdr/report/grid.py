@@ -23,8 +23,6 @@ EXPOSES = "EXPOSES_COMPLIANCE_FINDING__fedramp_20x_vdr"
 EVALUATES = "EVALUATES_EXPOSURE__fedramp_20x_vdr"
 CONCERNS = "CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core"
 DETECTS = "DETECTS_COMPLIANCE_FINDING__compliance_core"
-GRANTS = "GRANTS_COMPLIANCE_EXCEPTION_INSTANCE__compliance_core"
-COVERS = "COVERS_COMPLIANCE_FINDING__compliance_core"
 
 _KEY = ("finding_source", "finding_source_key", "component_ref", "owner_kind", "owner_ref", "container_ref")
 
@@ -110,6 +108,40 @@ def _latest_into(versions: list[tuple[datetime, dict[str, Any]]], field: str, va
     return found
 
 
+def covering_exceptions(finding_ids: Iterable[str], as_of: datetime, *, db_alias: str) -> dict[str, set[str]]:
+    """`{finding id: {covering exception id}}` at `as_of`, from compliance_core's `finding-exception-coverage` runner.
+
+    The runner returns at most its own `MAX_RESULTS` rows, sorted by finding id; when a call comes back full, every
+    wanted finding after the last row returned is asked for by itself, so none is silently left uncovered. The
+    runner reads open findings only: a resolved finding is reported `remediated`, which no exception changes except
+    a false positive found before it closed.
+    """
+    from tap_plugin.compliance_core.searches.exception_coverage import MAX_RESULTS, finding_exception_coverage
+
+    from tap_grid.models import Search
+
+    wanted = {str(f) for f in finding_ids if f}
+    if not wanted:
+        return {}
+
+    def rows(inputs: dict[str, Any]) -> list[dict[str, Any]]:
+        found: list[dict[str, Any]] = finding_exception_coverage(
+            Search(), {**inputs, "as_of": as_of.isoformat()}, db_alias=db_alias
+        )["rows"]
+        return found
+
+    got = rows({"max_results": MAX_RESULTS})
+    if len(got) >= MAX_RESULTS:
+        last = str(got[-1]["entity_id"])
+        for finding in sorted(f for f in wanted if f > last):
+            got.extend(rows({"entity_id": finding}))
+    out: dict[str, set[str]] = defaultdict(set)
+    for row in got:
+        if row["covered"] and row.get("exception_id") and str(row["entity_id"]) in wanted:
+            out[str(row["entity_id"])].add(str(row["exception_id"]))
+    return out
+
+
 def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> list[ExposureFacts]:
     """Every exposure the grid holds, open and closed, with what its documents need, as of `generated_at`.
 
@@ -146,18 +178,10 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
         scanner_of[finding].append(scanner)
     scanners = _nodes(ComplianceScanner, [s for ss in scanner_of.values() for s in ss], db_alias=db_alias)
 
-    instance_findings = _pairs(COVERS, targets=findings, db_alias=db_alias)
-    exception_of_instance = {i: e for e, i in _pairs(GRANTS, targets={i for i, _ in instance_findings}, db_alias=db_alias)}
-    exceptions = _nodes(ComplianceException, exception_of_instance.values(), db_alias=db_alias)
-    in_force = {
-        x: e for x, e in exceptions.items()
-        if e.status == "active" and (e.expires_at is None or e.expires_at > generated_at)
-    }  # fmt: skip
-    covering: dict[str, set[str]] = defaultdict(set)
-    for instance, finding in instance_findings:
-        exc = exception_of_instance.get(instance)
-        if exc in in_force:
-            covering[finding].add(exc)
+    # Coverage is compliance_core's own computation (its finding-exception-coverage runner, its eight conditions), so
+    # a finding the stackarmor rows call covered and the report calls covered always agree (atc2, hard-things Q-a).
+    covering = covering_exceptions(findings, generated_at, db_alias=db_alias)
+    in_force = _nodes(ComplianceException, {e for es in covering.values() for e in es}, db_alias=db_alias)
 
     evaluation_of: dict[str, str] = {}
     evaluations = {

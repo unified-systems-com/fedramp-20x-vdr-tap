@@ -757,7 +757,7 @@ Rejected: reporting an unknown LEV, IRV or PAIN as the worst case (the worst cas
 
 **`providerTrackingId`.** `vdr-exposure:` followed by the SHA-256 hex digest of the exposure's natural key as canonical JSON (sorted keys, no spaces). It is the same identifier the `regscale` emitter sends as `external_id` (`req-regscale-payload-2`). So a record keeps one identity across runs, reloads, grids and both channels, and no path, host or repository name leaves in it.
 
-**Disposition**, first match wins. An exception is in force when its `status` is `active` and its `expires_at` is null or after `generated_at`. It covers a finding through `GRANTS_COMPLIANCE_EXCEPTION_INSTANCE` and `COVERS_COMPLIANCE_FINDING`.
+**Disposition**, first match wins. An exception is in force for a finding when compliance_core's own `finding-exception-coverage` runner (`req-compliance-core-exception-coverage`, its eight conditions) reports the finding covered by it at `generated_at`. The report calls the runner rather than re-deriving coverage, so a finding the stackarmor rows call covered and the report calls covered always agree (atc2's call on hard-things' Q-a, 2026-12-11). The runner reads open findings only, so a resolved finding is `remediated`. `report/grid.py` `covering_exceptions` pages it the way stackarmor's rulings do, asking for each finding past a full page by itself.
 
 | # | Disposition | When |
 | --- | --- | --- |

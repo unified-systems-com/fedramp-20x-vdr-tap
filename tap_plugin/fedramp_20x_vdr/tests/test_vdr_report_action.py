@@ -104,11 +104,39 @@ def _rated(key: str, cve: str, pain: str, **eval_fields: Any) -> tuple[Entity, E
 
 
 def _except(f: Entity, kind: str, description: str = "ruled by the review board") -> None:
+    """An exception that covers `f` under compliance_core's eight coverage conditions (its own runner decides)."""
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime.now(UTC)
+    [vuln_edge] = Edge.objects.filter(from_entity_id=f.pk, edge_type="CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core")
+    vuln = Entity.objects.get(pk=vuln_edge.to_entity_id)
     exc = node(EXCEPTION, {"source": "t", "source_key": f"x-{f.pk}", "name": "exception", "status": "active",
-                           "kind": kind, "description": description, "granted_at": "2026-11-02T00:00:00+00:00"})  # fmt: skip
-    inst = node(INSTANCE, {"source": "t", "source_key": f"i-{f.pk}", "name": "instance", "anchor_count": 1})
+                           "kind": kind, "description": description, "approver": "reviewer@example.com",
+                           "granted_at": (now - timedelta(days=30)).isoformat(), "verify_within_hours": 24})  # fmt: skip
+    inst = node(INSTANCE, {"source": "t", "source_key": f"i-{f.pk}", "name": "instance", "anchor_count": 1,
+                           "outcome": "held", "verified_at": (now - timedelta(hours=1)).isoformat()})  # fmt: skip
     create_edge(exc, inst, "GRANTS_COMPLIANCE_EXCEPTION_INSTANCE__compliance_core")
+    create_edge(inst, vuln, "EXEMPTS_COMPLIANCE_VULNERABILITY__compliance_core")
+    create_edge(inst, vuln, "SCOPED_TO_COMPLIANCE_EXCEPTION_TARGET__compliance_core")
     create_edge(inst, f, "COVERS_COMPLIANCE_FINDING__compliance_core")
+
+
+def test_an_exception_compliance_core_does_not_count_as_covering_is_not_reported() -> None:
+    """Coverage is compliance_core's runner's: a stale instance check covers nothing, in the report as in the rows."""
+    from datetime import UTC, datetime, timedelta
+
+    from tap_plugin.compliance_core.models import ComplianceExceptionInstance
+    from tap_plugin.fedramp_20x_vdr.report.grid import covering_exceptions
+
+    f, _ = _rated("k1", "CVE-2099-0003", "N3")
+    _except(f, "accepted-risk")
+    now = datetime.now(UTC)
+    assert set(covering_exceptions([str(f.pk)], now, db_alias="default")) == {str(f.pk)}
+    instance = ComplianceExceptionInstance.objects.get(source_key=f"i-{f.pk}")
+    from tap_grid.services import patch_node
+
+    assert patch_node(instance.entity_id, {"verified_at": (now - timedelta(days=3)).isoformat()}).success
+    assert covering_exceptions([str(f.pk)], now, db_alias="default") == {}
 
 
 # -- registration and configuration ------------------------------------------------------------------------------
