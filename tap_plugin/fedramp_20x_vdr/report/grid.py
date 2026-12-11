@@ -27,6 +27,10 @@ DETECTS = "DETECTS_COMPLIANCE_FINDING__compliance_core"
 _KEY = ("finding_source", "finding_source_key", "component_ref", "owner_kind", "owner_ref", "container_ref")
 
 
+#: compliance_core's finding status for a detection the scanner stopped observing without a fix (Q52).
+WITHDRAWN_STATUS = "withdrawn"
+
+
 class IncompleteHistory(RuntimeError):
     """A subject's history is not complete, so a transition time read from it could be wrong; nothing is kept."""
 
@@ -237,8 +241,18 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
         all_backed = evaluation is not None and all(factors.get(f) is not None for f in factors)
         if not exposure_history.get(xid):
             continue  # recorded only after generated_at: it did not exist at this report's instant
-        finding_open = _value_at(finding_history.get(fid, []), "status", finding.status) != "resolved"
-        is_open = _value_at(exposure_history[xid], "status", x.status) != "closed" and finding_open
+        finding_status = _value_at(finding_history.get(fid, []), "status", finding.status)
+        exposure_closed = _value_at(exposure_history[xid], "status", x.status) == "closed"
+        finding_open = finding_status not in ("resolved", WITHDRAWN_STATUS)
+        is_open = not exposure_closed and finding_open
+        withdrawn_at = None
+        if finding_status == WITHDRAWN_STATUS:
+            # Withdrawn only when the withdrawal ended the exposure: an exposure that had already closed (its package
+            # left, say) before the scanner stopped seeing the finding stays remediated.
+            went = _latest_into(finding_history.get(fid, []), "status", {WITHDRAWN_STATUS}) or generated_at
+            closed = _latest_into(exposure_history[xid], "status", {"closed"}) if exposure_closed else None
+            if closed is None or went <= closed:
+                withdrawn_at = went
         closed_at = None
         if not is_open:
             times = [
@@ -280,6 +294,7 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
                 evaluated_at=evaluation.evaluated_at if all_backed and evaluation is not None else None,
                 pain_versions=pain_versions,
                 closed_at=closed_at,
+                withdrawn_at=withdrawn_at,
                 exceptions=exc_facts,
                 cve_ids=tuple(sorted({i for v in linked for i in [v.vuln_id, *(v.aliases or [])] if str(i).startswith("CVE-")})),
                 kev=kev,

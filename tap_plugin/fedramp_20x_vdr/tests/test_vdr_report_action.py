@@ -523,7 +523,7 @@ def test_grid_histories_is_the_only_caller_of_timeline() -> None:
     assert callers == ["report/grid.py"]
 
 
-@pytest.mark.spec("req-fedramp-20x-vdr-mapping-12")
+@pytest.mark.spec("req-fedramp-20x-vdr-mapping-15")
 def test_a_close_after_the_clock_read_is_not_in_this_report_but_in_the_next(seeded: Any, monkeypatch: Any) -> None:
     """Issue# 84: an exposure open at generated_at that closes before the history read is reported open in this run,
     and closed in the next run's period."""
@@ -556,3 +556,73 @@ def test_a_close_after_the_clock_read_is_not_in_this_report_but_in_the_next(seed
     [later] = _body(_reports(second)["vdt"])["vulnerabilities"]
     assert later["providerTrackingId"] == record["providerTrackingId"]
     assert later["finalDisposition"] == "Remediated"
+
+
+def _set_status(entity: Entity, status: str) -> None:
+    """A status write that records history, as a collector's would."""
+    from tap_grid.services import patch_node
+
+    result = patch_node(entity.pk, {"status": status})
+    assert result.success, result
+
+
+class TestWithdrawnFinding:
+    """Q52 option a: a finding compliance_core marks `withdrawn` is not remediated, in the facts or the run."""
+
+    def _facts_of(self, x: Entity) -> Any:
+        from datetime import UTC, datetime
+
+        from tap_plugin.fedramp_20x_vdr.report.grid import exposure_facts
+        from tap_plugin.fedramp_20x_vdr.report.records import tracking_id
+
+        facts = exposure_facts("algo", datetime.now(UTC), db_alias="default")
+        row = vdr.VdrExposure.objects.get(entity=x)
+        key = {f: str(getattr(row, f) or "") for f in ("finding_source", "finding_source_key", "component_ref",
+                                                      "owner_kind", "owner_ref", "container_ref")}  # fmt: skip
+        [found] = [f for f in facts if tracking_id(f.key) == tracking_id(key)]
+        return found
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-16")
+    def test_withdrawn_before_the_exposure_closes_is_withdrawn(self) -> None:
+        from datetime import UTC, datetime
+
+        from tap_plugin.fedramp_20x_vdr.report.grid import timeframes
+        from tap_plugin.fedramp_20x_vdr.report.records import REMEDIATED, WITHDRAWN, disposition
+
+        f, x = _rated("k1", "CVE-2099-0001", "N5")
+        _set_status(f, "withdrawn")
+        still_open = self._facts_of(x)  # the exposure collector has not run yet
+        _set_status(x, "closed")
+        closed = self._facts_of(x)
+        tf = timeframes("b", db_alias="default")
+        for facts in (still_open, closed):
+            assert not facts.open and facts.withdrawn_at is not None
+            disp = disposition(facts, datetime.now(UTC), tf)
+            assert disp.value == WITHDRAWN and disp.value != REMEDIATED
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-16")
+    def test_an_exposure_closed_before_the_withdrawal_stays_remediated(self) -> None:
+        from datetime import UTC, datetime
+
+        from tap_plugin.fedramp_20x_vdr.report.grid import timeframes
+        from tap_plugin.fedramp_20x_vdr.report.records import REMEDIATED, disposition
+
+        f, x = _rated("k1", "CVE-2099-0001", "N5")
+        _set_status(x, "closed")
+        _set_status(f, "withdrawn")
+        facts = self._facts_of(x)
+        assert facts.withdrawn_at is None
+        assert disposition(facts, datetime.now(UTC), timeframes("b", db_alias="default")).value == REMEDIATED
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-16")
+    def test_a_run_with_a_withdrawn_record_fails_naming_it_and_keeps_nothing(self, seeded: Any, monkeypatch: Any) -> None:
+        from tap_files.models import TapFile
+
+        f, x = _rated("k1", "CVE-2099-0001", "N5")
+        _rated("k2", "CVE-2099-0002", "N4")
+        _set_status(f, "withdrawn")
+        _set_status(x, "closed")
+        _ready_self_test(monkeypatch)
+        job = _run(seeded, _configure())
+        assert job.conclusion != "complete" and "withdrawn record(s) have no report rendering" in job.failure
+        assert not vdr.VdrReport.objects.exists() and not TapFile.objects.exists()

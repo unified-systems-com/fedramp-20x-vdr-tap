@@ -396,3 +396,26 @@ class TestScrub:
         assert scrub("vdr-exposure:" + "0" * 64, "f", text, removals) == out
         assert [(r.pattern, r.removed) for r in removals] == cuts
         assert all(r.field == "f" for r in removals) and screen(out) is None
+
+
+class TestWithdrawn:
+    """Q52 option a: a withdrawn finding is never counted as remediated."""
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-16")
+    def test_withdrawn_is_its_own_disposition_not_remediated(self):
+        disp = r.disposition(_facts(open=False, closed_at=NOW, withdrawn_at=NOW - timedelta(hours=1)), NOW, _tf())
+        assert disp.value == r.WITHDRAWN and disp.value != r.REMEDIATED
+        assert disp.since == NOW - timedelta(hours=1)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-16")
+    def test_a_false_positive_exception_still_wins_over_withdrawn(self):
+        facts = _facts(open=False, withdrawn_at=NOW, exceptions=(_exc("false-positive"),))
+        assert r.disposition(facts, NOW, _tf()).value == r.FALSE_POSITIVE
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-16")
+    def test_a_withdrawn_record_fails_the_build_naming_it_and_nothing_reads_remediated(self):
+        gone = _facts(key=dict(KEY, finding_source_key="k2"), open=False, closed_at=NOW, withdrawn_at=NOW)
+        with pytest.raises(r.WithdrawnNotRendered) as err:
+            _docs(_facts(), gone)
+        assert err.value.tracking_ids == [r.tracking_id(gone.key)]
+        assert "no withdrawn value" in str(err.value)

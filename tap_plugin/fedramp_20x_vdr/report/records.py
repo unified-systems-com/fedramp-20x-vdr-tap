@@ -31,6 +31,10 @@ FULLY_MITIGATED = "fully-mitigated"
 ACCEPTED = "accepted"
 PARTIALLY_MITIGATED = "partially-mitigated"
 ACTIVE = "active"
+#: The finding was withdrawn (compliance_core status `withdrawn`: the scanner stopped observing it, not a fix) before the
+#: exposure closed any other way. Never remediated (Q52 option a). FedRAMP's `finalDisposition` has no value for it, so
+#: `build_documents` refuses one until its rendering is ruled.
+WITHDRAWN = "withdrawn"
 
 _FINAL_DISPOSITION = {
     FALSE_POSITIVE: "False Positive",
@@ -40,6 +44,22 @@ _FINAL_DISPOSITION = {
 }
 _INLINE = "inline-mitigations-already-exist"
 _ACCEPTING_KINDS = frozenset({"accepted-risk", "operational-requirement"})
+
+
+class WithdrawnNotRendered(ValueError):
+    """A record's disposition is `withdrawn`, which the documents cannot carry yet; nothing is built.
+
+    FedRAMP's `finalDisposition` is Fully Mitigated, Partially Mitigated, Remediated or False Positive, and is omitted
+    only while a record is still active, so a withdrawn record has no faithful rendering until one is ruled. Failing
+    names every such record rather than reporting it remediated, active or not at all.
+    """
+
+    def __init__(self, tracking_ids: Sequence[str]) -> None:
+        self.tracking_ids = sorted(tracking_ids)
+        super().__init__(
+            f"{len(self.tracking_ids)} withdrawn record(s) have no report rendering yet (FedRAMP finalDisposition has "
+            f"no withdrawn value): {', '.join(self.tracking_ids)}"
+        )
 
 
 def tracking_id(key: Mapping[str, str]) -> str:
@@ -73,7 +93,8 @@ class ExposureFacts:
 
     `pain`, `likely_exploitable` and `internet_reachable` are backed values (`backed_factors`) or None when unknown.
     `evaluated_at` is set only when the evaluation is complete. `closed_at` is the latest transition into closed or
-    resolved, from history. `pain_versions` is the evaluation's PAIN history, oldest first.
+    resolved, from history. `withdrawn_at` is set when the finding's withdrawal, not a remediation, ended the exposure:
+    the finding is `withdrawn` at the report instant and went so no later than the exposure closed. `pain_versions` is the evaluation's PAIN history, oldest first.
     """
 
     key: Mapping[str, str]
@@ -90,6 +111,7 @@ class ExposureFacts:
     evaluated_at: datetime | None = None
     pain_versions: tuple[tuple[datetime, str | None], ...] = ()
     closed_at: datetime | None = None
+    withdrawn_at: datetime | None = None
     exceptions: tuple[ExceptionFacts, ...] = ()
     cve_ids: tuple[str, ...] = ()
     kev: bool = False
@@ -129,6 +151,8 @@ def disposition(facts: ExposureFacts, generated_at: datetime, tf: Timeframes) ->
     for e in sorted(excs, key=lambda x: x.in_force_since, reverse=True):
         if e.kind == "false-positive" or (e.kind == "not-affected" and e.justification != _INLINE):
             return Disposition(FALSE_POSITIVE, since=e.in_force_since, exception=e)
+    if facts.withdrawn_at is not None:
+        return Disposition(WITHDRAWN, since=facts.withdrawn_at)
     if not facts.open:
         return Disposition(REMEDIATED, since=facts.closed_at)
     for e in excs:
@@ -329,8 +353,12 @@ def build_documents(
     accepted_all: list[dict[str, Any]] = []
     warnings: list[str] = []
     removals: list[Removal] = []
+    withdrawn: list[str] = []
     for facts in sorted(exposures, key=lambda f: tracking_id(f.key)):
         disp = disposition(facts, generated_at, tf)
+        if disp.value == WITHDRAWN:
+            withdrawn.append(tracking_id(facts.key))
+            continue
         record = detail(facts, disp, generated_at, tf, scheme, removals)
         if disp.value == ACCEPTED:
             rationale, empty = acceptance_rationale(facts, disp, tf, removals)
@@ -344,6 +372,9 @@ def build_documents(
             active_all.append(record)
             if in_period(disp, *periods["vdt"]):
                 vdt_rows.append(record)
+
+    if withdrawn:
+        raise WithdrawnNotRendered(withdrawn)
 
     def cap(rows: list[Any]) -> list[Any]:
         return rows if limit is None else rows[:limit]
