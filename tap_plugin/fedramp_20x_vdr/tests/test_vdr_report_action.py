@@ -368,6 +368,23 @@ def test_the_chain_check_lists_a_gap_an_overlap_and_a_fork_and_nothing_on_a_clea
     assert [r["issue"] for r in chain_issues(db_alias="default", fedramp_id="BAD")] == ["gap", "overlap", "fork"]
 
 
+
+@pytest.mark.spec("req-fedramp-20x-vdr-period-6")
+def test_a_report_nested_inside_a_longer_one_makes_no_false_gap() -> None:
+    """The time after a nested report is still covered by the longer one around it: overlaps, never a gap."""
+    from tap_plugin.fedramp_20x_vdr.searches.report_chain import chain_issues
+
+    outer = _kept("NEST", "vdt", "2026-01-01T00:00:00+00:00", "2026-01-10T00:00:00+00:00")
+    _kept("NEST", "vdt", "2026-01-02T00:00:00+00:00", "2026-01-03T00:00:00+00:00")
+    _kept("NEST", "vdt", "2026-01-04T00:00:00+00:00", "2026-01-05T00:00:00+00:00")
+    rows = chain_issues(db_alias="default", fedramp_id="NEST")
+    assert [r["issue"] for r in rows] == ["overlap", "overlap"]
+    assert {r["before_id"] for r in rows} == {str(outer.id)}
+    _kept("NEST", "vdt", "2026-01-12T00:00:00+00:00", "2026-01-20T00:00:00+00:00")  # a real gap after the outer one
+    rows = chain_issues(db_alias="default", fedramp_id="NEST")
+    assert [r["issue"] for r in rows] == ["overlap", "overlap", "gap"]
+    assert rows[-1]["before_id"] == str(outer.id)
+
 def _race(seeded: Any, monkeypatch: Any, hook: str) -> tuple[Any, Any]:
     """Run A of one configuration; inside A, at `hook`, an operator runs B (another configuration, same offering)."""
     from tap_plugin.fedramp_20x_vdr.actions.vdr_report import action as mod

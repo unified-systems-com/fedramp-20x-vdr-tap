@@ -3,8 +3,8 @@
 VER-RPT-PER asks that each report cover everything since the last one. For each FedRAMP ID, scheme and chained kind
 (`vdt`, `avi`), this lists every place the kept `vdr_report` periods do not join end to start:
 
-- `gap`: a report starts after the one before it ended, so the time between was reported by nobody;
-- `overlap`: a report starts before the one before it ended, so the time between was reported twice;
+- `gap`: a report starts after every earlier report ended, so the time between was reported by nobody;
+- `overlap`: a report starts before an earlier report ended, so the time between was reported twice;
 - `fork`: two reports start at the same instant, so both claim to follow the same predecessor.
 
 A clean chain returns no rows. It reads through `tap_grid.gryphon.read_scope` with the caller's `db_alias` and writes
@@ -51,9 +51,15 @@ def chain_issues(*, db_alias: str, fedramp_id: str | None = None, scheme: str | 
     rows: list[dict[str, Any]] = []
     for (fid, sch, kind), reports in sorted(chains.items()):
         reports.sort(key=lambda r: (r.period_from, r.period_to, str(r.entity_id)))
-        for before, after in zip(reports, reports[1:], strict=False):
-            if after.period_from == before.period_from:
-                issue = "fork"
+        # `reach` is the report covering furthest so far: a later report is a gap or overlap against it, not just
+        # against its neighbour, so a short report nested inside a long one cannot make a false gap.
+        reach = reports[0]
+        for previous, after in zip(reports, reports[1:], strict=False):
+            before = reach
+            if after.period_to > reach.period_to:
+                reach = after
+            if after.period_from == previous.period_from:
+                issue, before = "fork", previous
             elif after.period_from > before.period_to:
                 issue = "gap"
             elif after.period_from < before.period_to:
