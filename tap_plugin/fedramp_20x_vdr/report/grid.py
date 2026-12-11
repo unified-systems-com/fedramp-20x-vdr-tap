@@ -164,6 +164,11 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
     }
     if not exposures:
         return []
+    # Vendor VEX statements (req-fedramp-20x-vdr-vex): the same join the reach makes, on the open exposures' reach rows.
+    # A closed exposure's finding is no longer in the reach, and is reported remediated, so it cites none.
+    from ..exposures import open_exposure_rows
+
+    vex_of = {row["exposure_id"]: tuple(row.get("vex") or ()) for row in open_exposure_rows(db_alias)}
     finding_of = dict(_pairs(EXPOSES, sources=exposures, db_alias=db_alias))
     findings = _nodes(ComplianceFinding, finding_of.values(), db_alias=db_alias)
     created = _created([*finding_of.values()], db_alias=db_alias)
@@ -259,6 +264,7 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
                 kev_due_date=min((v.kev_due_date for v in linked if v.kev and v.kev_due_date), default=None),
                 epss_score=max((v.epss_score for v in epss), default=None),
                 epss_date=max((v.epss_date for v in epss if v.epss_date), default=None),
+                vex=vex_of.get(xid, ()),
             )
         )
     return out

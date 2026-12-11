@@ -295,14 +295,24 @@ def _merged_reach(reach: list[dict[str, Any]]) -> dict[str, Any]:
             "found_on": None,
             "no_owner_reason": None,
             "programs": [],
+            "vex": [],
+            "vex_stream": None,
+            "vex_unjoined_reason": None,
         }
     out: dict[str, Any] = {}
     for name in (
         "vuln_id", "component", "component_id", "owner_id", "owner", "container_id", "container", "host_id", "host",
-        "found_on_id", "found_on", "no_owner_reason",
+        "found_on_id", "found_on", "no_owner_reason", "vex_unjoined_reason",
     ):
         values = {r.get(name) for r in reach}
         out[name] = values.pop() if len(values) == 1 else None
+    streams = {json.dumps(r.get("vex_stream"), sort_keys=True) for r in reach}
+    out["vex_stream"] = json.loads(streams.pop()) if len(streams) == 1 else None
+    statements: dict[str, dict[str, Any]] = {}  # req-fedramp-20x-vdr-vex: the union, once each
+    for r in reach:
+        for statement in r.get("vex") or []:
+            statements.setdefault(statement["statement_id"], statement)
+    out["vex"] = sorted(statements.values(), key=lambda v: (v["source"], v["source_key"], v["statement_id"]))
     programs: dict[str, dict[str, str]] = {}
     for r in reach:
         for program in r.get("programs") or []:

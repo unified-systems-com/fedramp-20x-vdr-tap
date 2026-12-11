@@ -8,11 +8,12 @@ description = "TAP FedRAMP 20x VDR plugin — per-finding vulnerability evaluati
 requires-python = ">=3.14"
 dynamic = ["version"]
 # Floor 0.9.4: compliance_core's first release with FOUND_ON_COMPLIANCE_TARGET, which the reach reads (req-fedramp-20x-vdr-reach-16).
-# Floor 0.13.1: computing_core's release on the TAP 0.7.1 floor (tap#1760); the reach needs nothing newer. compliance_core 0.9.1 was its
+# Floor 0.14.2: computing_core's first release with rpm source packages (0.14.1 added package_stream); the VEX join reads both
+# (req-fedramp-20x-vdr-vex). compliance_core 0.9.1 was its
 # run-report release (tap >=0.6.4), which this plugin's run-report cut-over needs; computing_core 0.13.0 was its first release that keys
 # program by (runs_on, program_name, path, entry), which the exposures rely on to reference a program owner. Ceiling <0.15: 0.14.x is
 # accepted (0.14.0 names nothing AWS, Q25; 0.14.1 adds package_stream); the reach uses none of what 0.14.0 removed.
-dependencies = ["compliance-core-tap>=0.9.4,<0.10", "computing-core-tap>=0.13.1,<0.15"]
+dependencies = ["compliance-core-tap>=0.9.4,<0.10", "computing-core-tap>=0.14.2,<0.15"]
 
 [project.entry-points."tap.plugins"]
 fedramp_20x_vdr = "tap_plugin.fedramp_20x_vdr.apps:FedrampVdrConfig"
