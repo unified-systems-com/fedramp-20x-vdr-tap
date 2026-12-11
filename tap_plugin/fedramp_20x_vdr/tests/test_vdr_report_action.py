@@ -521,3 +521,38 @@ def test_grid_histories_is_the_only_caller_of_timeline() -> None:
         if "tests" not in path.parts and "timeline(" in path.read_text(encoding="utf-8")
     ]
     assert callers == ["report/grid.py"]
+
+
+@pytest.mark.spec("req-fedramp-20x-vdr-mapping-12")
+def test_a_close_after_the_clock_read_is_not_in_this_report_but_in_the_next(seeded: Any, monkeypatch: Any) -> None:
+    """Issue# 84: an exposure open at generated_at that closes before the history read is reported open in this run,
+    and closed in the next run's period."""
+    from tap_plugin.fedramp_20x_vdr.actions.vdr_report import action as mod
+
+    from tap_grid.services import patch_node
+
+    _, x = _rated("k1", "CVE-2099-0084", "N3")
+    real, fired = mod._db_now, []
+
+    def close_right_after(db_alias: str) -> Any:
+        now = real(db_alias)
+        if not fired:
+            fired.append(now)
+            made = patch_node(x.pk, {"status": "closed"})
+            assert made.success, made.errors
+        return now
+
+    monkeypatch.setattr(mod, "_db_now", close_right_after)
+    config = _configure()
+    first = _run(seeded, config)
+    monkeypatch.setattr(mod, "_db_now", real)
+    assert fired and (first.status, first.conclusion) == ("complete", "complete"), first.report
+    [record] = _body(_reports(first)["vdt"])["vulnerabilities"]
+    assert record["vulnerabilityDescription"].startswith("CVE-2099-0084")
+    assert "finalDisposition" not in record  # open at its generated_at
+
+    second = _run(seeded, config)
+    assert (second.status, second.conclusion) == ("complete", "complete"), second.report
+    [later] = _body(_reports(second)["vdt"])["vulnerabilities"]
+    assert later["providerTrackingId"] == record["providerTrackingId"]
+    assert later["finalDisposition"] == "Remediated"
