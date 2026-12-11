@@ -62,6 +62,7 @@ FedRAMP's rules ask a provider to evaluate each detected vulnerability and then 
 | req-fedramp-20x-vdr-chunked-write | [Chunked Write](#chunked-write) | Implemented | The exposure and VDR-max collectors write a run in bounded batches, one GRIFT document each, so a large grid never exhausts Postgres's lock table; closes go last. |
 | req-fedramp-20x-vdr-coverage-snapshot | [Coverage Snapshot Collector](#coverage-snapshot-collector) | Implemented | One derived collector, a subclass of compliance_core's `SearchSnapshotCollector`, that records the classification-mapping summary hourly as a `compliance_search_snapshot`. |
 | req-fedramp-20x-vdr-reach | [Finding Reach](#finding-reach) | Implemented | The owner of each open finding on the host it was found on (its program by the `RUNS_PACKAGE` closure, else its container, else the host) and the programs involved, with the fail-safe reduction of profiles. Importable and a `module` Search runner; computed on read; reads no profile. |
+| req-fedramp-20x-vdr-vex | [Vendor VEX Statements](#vendor-vex-statements) | Approved for Development | Each reach row cites the current vendor VEX statements for its host's package stream; a statement marks and cites, and changes no disposition. Q30, Q39. |
 | req-fedramp-20x-vdr-pain | [PAIN Levels And Deadlines](#pain-levels-and-deadlines) | Implemented | The ordered levels N1 to N5, the exposure column and `deadline_hours` from the timeframe rows, for any method plugin that supplies a level. |
 | req-fedramp-20x-vdr-deadlines | [Deadlines](#deadlines) | Implemented | Evaluation deadline, remediation deadline, overdue and acceptance flags as Searches. Needs `first_detected_at` (Issue# 43 - compliance-core-tap, v0.8.4); the runner does the date arithmetic. |
 | req-fedramp-20x-vdr-incidents | [Reportable Incidents](#reportable-incidents) | Implemented | The internet-reachable and non-internet-reachable incident rules as Searches. Ship condition: each is one Search that applies the evidence test itself (`-incidents-6`). |
@@ -81,6 +82,7 @@ FedRAMP's rules ask a provider to evaluate each detected vulnerability and then 
 | req-fedramp-20x-vdr-cadence | [Detection Cadence](#v0-non-goals) | Backlog | The scan-frequency rules (VDR-TFR-PDD, -PCD, -PSD, -MVX). |
 | req-fedramp-20x-vdr-low-pain | [N0 And N1 Timeframes](#v0-non-goals) | Backlog | No published timeframe exists for PAIN N0 or N1; waits on FedRAMP. |
 | req-fedramp-20x-vdr-reach-direct | [Direct Reachability](#finding-reach) | Backlog | Computing IRV from the network surface (public routes, listeners, protocol), the direct branch of the reachability model, instead of reading it from the evaluation. |
+| req-fedramp-20x-vdr-vex-fixed-version | [Fixed Version Compare](#vendor-vex-statements) | Backlog | A `fixed` statement with its fixed source version, compared with the installed source version, marks the row remediated. Waits on Issue# 77 - vuln-mosaic-tap (Q39b option b). |
 | req-fedramp-20x-vdr-reach-shipped | [Shipped Libraries](#finding-reach) | Backlog | Following `SHIPS_LIBRARY` from a package to the programs that load a library it ships. |
 | req-fedramp-20x-vdr-class | [Class Node](#v0-non-goals) | Backlog | Replaces the v0 default class with a node that records the class. |
 | req-fedramp-20x-vdr-max-plugin | [VDR-Max As A Method Plugin](#vdr-max-collector) | Backlog | `vdr_max` moves out of the substrate into its own method plugin, like any other method. |
@@ -498,6 +500,70 @@ The unit is one **finding on one owner**. A finding is already one vulnerability
 | req-fedramp-20x-vdr-reach-17 | A Host Owns With No Container | Implemented | On a host that no container runs as its image, the host is the runner: a program it runs (through `RUNS_PROGRAM`) owns a package in its closure, else the host owns the row (`owner_kind` `host`, `container_id` null) with its programs involved. A found-on image host is owned by the containers that run it, as before. | SAV-1 (fedramp-20x-vdr-tap#68). |
 | req-fedramp-20x-vdr-reach-18 | A No-Owner Row Says Why | Implemented | Every `none` row carries `no_owner_reason`, an open vocabulary whose documented values are: `found_on_not_a_host` (found on a node that is not a `computing_core__host`), `no_host_record` (a package no host installs, or a library no program loads), `carrier_not_followed` (a carrier that is neither a package nor a library, such as a scanner's own host record, with no found-on edge; its usual cause is a scanner host with no software inventory) and `no_carrier` (neither a carrier nor a found-on edge). An owned row's reason is null. A reader treats any other value as a reason it does not know. | atc2's call, Q-r6a (2026-12-11): no separate `no_software_inventory` value, since telling it apart would guess from the carrier's install count. stackarmor-vdr-tap#66 (SAV-6), fedramp-20x-vdr-tap#71 V2 (SAV-4). |
 | req-fedramp-20x-vdr-reach-14 | Dependency Floor | Implemented | `depends_on` and the dependency floor name `compliance_core` 0.9.4, the first release that ships `FOUND_ON_COMPLIANCE_TARGET` (`reach-16`), and `computing_core` 0.13.1: `RUNS_PACKAGE` first shipped in 0.10.2, 0.13.0 is the first release that keys `program` (`req-fedramp-20x-vdr-exposure`), and 0.13.1 is its release on the TAP 0.7.1 floor. | Floor raised from 0.10.2 on 2026-11-29 (Q151); to 0.13.1 on 2026-12-07 (tap#1760). `compliance_core` raised to 0.9.4 on 2026-12-10 (fedramp-20x-vdr-tap#68). `computing_core` 0.14.x accepted on 2026-12-11 (tap#1760), floor unchanged: 0.14.0 removes no name the reach uses. |
+
+### Vendor VEX Statements
+----
+RID: `req-fedramp-20x-vdr-vex`
+
+Status: `Approved for Development`
+
+A vendor's VEX statement says whether a vulnerability affects its package. `compliance_core` keeps the statement as a claim and not as a decision: it carries no approver and no expiry (`req-compliance-core-vex-statement-7`). It scopes the statement to a `computing_core__package_stream` through `SCOPED_TO_COMPLIANCE_VEX_PRODUCT`. A stream is a binary or source package name as one distribution release ships it from one repository, at every version. `computing_core` leaves the join from a host's installed package to its stream to the reader (spec-computing-core-v0, `package_stream`). This requirement is that join for the reach, and what the VDR does with what it finds.
+
+Today the statements come from `vuln_mosaic` (v0.12.1, Amazon Linux's per-CVE data) and, next, from its CSAF 2.0 reader (Amazon's CSAF VEX feed). Each statement scopes to one stream `{ecosystem: "rpm", distro: <platform token>, repository: <purl repository_id, else "core">, name: <SOURCE package name>}`. That is true for every status, `fixed` included, and no statement carries a version (anchore-ae, 2026-12-11).
+
+**Mark and cite only** (George chose option a of atc2 Q39a, "39 yes to all your recommendations", 2026-12-11): a statement is cited on the row and in the report, and changes nothing else. An exposure a vendor calls `not_affected` stays an exposure. It keeps its key, its evaluation and its disposition, until a person approves a `not-affected` `compliance_exception` that cites the statement (`CITES_COMPLIANCE_VEX_STATEMENT`). The disposition table (`req-fedramp-20x-vdr-mapping`) already reads that exception, so the statement reaches the disposition only through a decision someone made. A `fixed` statement is cited with its advisory, and the scanner's finding stays the authority on whether the host is still vulnerable (Q39b option a). Comparing versions is Backlog `req-fedramp-20x-vdr-vex-fixed-version`.
+
+#### Implementation
+
+**The join**, in `tap_plugin/fedramp_20x_vdr/searches/vex.py`, one function `vex_for(rows, *, db_alias)` that `reach_rows` calls last. A row is joined only when its carrier is a `computing_core__package` and its host is known (`host_id`). Each part of the stream key comes from the grid:
+
+| Stream field | From |
+| --- | --- |
+| `ecosystem` | The package's `ecosystem`. |
+| `distro` | The host's `computing_core__operating_system` (`<host> RUNS_OPERATING_SYSTEM <os>`), its `(os_id, version_id)` looked up in `DISTRO_TOKENS` (below). |
+| `repository` | The package purl's `repository_id` qualifier, else `"core"` (Q39d option a). The default is a documented guess: a package from an opt-in repository whose purl does not say so (on Amazon Linux 2, `kernel-5.10` is a stream of its own) matches the `core` stream's statements and not its own. |
+| `name` | The source package's `name` through `<package> DERIVES_FROM_SOURCE_PACKAGE <source_package>` (Q39c option a; for rpm it waits on Issue# 139 - computing-core-tap), else the package's own `name`. |
+
+**`DISTRO_TOKENS`**, a documented, open table in `vex.py` (Q39e option a), from `(os_id, version_id)` to the token a statement writer uses as `distro`. The documented rows are `("amzn", "2018.03")` → `amzn1`, `("amzn", "2")` → `amzn2` and `("amzn", "2023")` → `amzn2023`. A row is added when a new release or statement source needs one, by a reviewed PR that names the writer's own spelling as its evidence. An operating system the table does not hold matches no statement, and the row says so. `computing_core` does not limit a host to one `RUNS_OPERATING_SYSTEM` edge. A host whose live operating systems map to more than one token therefore joins nothing, and the row says so. A host whose several operating systems all map to one token joins that token.
+
+**The statements.** For the row's stream, every `compliance_core__compliance_vex_statement` with `state` `current` that has a live `SCOPED_TO_COMPLIANCE_VEX_PRODUCT` edge to that stream and a live `ASSESSES_COMPLIANCE_VULNERABILITY` edge to the row's vulnerability. A `withdrawn` statement is never read. A statement withdrawn after one run therefore drops off the row at the next read, and the history keeps what was cited before.
+
+**The row** gains three fields:
+- `vex`: a list, sorted by `(source, source_key)`, of `{statement_id, source, author, status, justification, action_statement, stated_at, locator}`. It holds every current status, empty when none matches.
+- `vex_stream`: the joined stream key, or null.
+- `vex_unjoined_reason`: null when the stream was joined. Otherwise one value of an open vocabulary:
+  - `not_a_package`: the carrier is a library or other node;
+  - `no_host`: the row has no host;
+  - `no_operating_system`: the host runs no `computing_core__operating_system`;
+  - `distro_not_mapped`: no live operating system's `(os_id, version_id)` is in `DISTRO_TOKENS`;
+  - `distro_ambiguous`: its live operating systems map to more than one token.
+
+None of the three is part of the exposure's natural key, so a statement arriving or withdrawn mints, closes and changes no exposure.
+
+**The report.** `exposure_facts` reads the same join at `generated_at`. For each current statement, whatever its status (`not_affected`, `affected`, `fixed`, `under_investigation`, or a value a writer adds later), `supplementaryRiskInformation` adds one entry to its allowlist (`req-fedramp-20x-vdr-mapping`; George answered atc2 Q40 "40  yes", 2026-12-11):
+- `vendor statement: <author> says <status>`;
+- then `, <justification>` when the statement has one;
+- then for `fixed`, the advisory ids from `action_statement`.
+
+The text passes through the screen like every other text (`req-fedramp-20x-vdr-mapping-11`). The disposition, the rating and the document a record goes to are unchanged by a statement.
+
+**Readers.** A method plugin reads `vex` from the reach row and decides nothing from it alone. `stackarmor_vdr` shows the current statements in its walk-through, and its PAIN, factors and profile are unchanged by them (Q39f option a; Issue# 73 - stackarmor-vdr-tap).
+
+**Floors.** `computing_core` rises to 0.14.1, the first release with `package_stream`. `compliance_core` stays at 0.9.4, which already ships the statement (it has since 0.9.2).
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-vex-1 | Stream From The Host | Approved for Development | A package-carried row on an `amzn` `2023` host with no source package and no `repository_id` joins stream `{rpm, amzn2023, core, <package name>}`. With a `DERIVES_FROM_SOURCE_PACKAGE` edge it joins the source package's name, and with a purl `repository_id` it joins that repository. | Q39c, Q39d. |
+| req-fedramp-20x-vdr-vex-2 | Current Statements On The Vulnerability | Approved for Development | A current statement scoped to the row's stream and assessing the row's vulnerability is in `vex`. One scoped to the stream but assessing another vulnerability is not, and neither is one that is `withdrawn`. | |
+| req-fedramp-20x-vdr-vex-3 | Withdrawal Reverts | Approved for Development | A statement re-sent `withdrawn` is absent from the next read's `vex`, and the row and its exposure are otherwise unchanged. | |
+| req-fedramp-20x-vdr-vex-4 | An Unjoined Row Says Why | Approved for Development | A row with no join has `vex` empty, `vex_stream` null and a `vex_unjoined_reason` of `not_a_package`, `no_host`, `no_operating_system`, `distro_not_mapped` or `distro_ambiguous`. An unmapped operating system matches no statement. A host with two live operating systems that map to different tokens joins nothing (`distro_ambiguous`). Two that map to one token join it. | Q39e. |
+| req-fedramp-20x-vdr-vex-5 | Mark And Cite Only | Approved for Development | With a current `not_affected` statement on its row, an exposure keeps its key, evaluation and disposition. The disposition changes only when an approved `not-affected` exception cites the statement, through the existing table. | Q39a. |
+| req-fedramp-20x-vdr-vex-6 | Fixed Is Cited Only | Approved for Development | A current `fixed` statement is cited with its advisory, and the exposure stays open while its finding is open. | Q39b option a. |
+| req-fedramp-20x-vdr-vex-7 | The Report Cites The Vendor | Approved for Development | A record whose exposure has a current statement carries it in `supplementaryRiskInformation` as specified, screened, whatever its status. Its disposition, rating and document are the same as without the statement. | Q40. |
+| req-fedramp-20x-vdr-vex-8 | Distro Table Is Documented And Open | Approved for Development | `DISTRO_TOKENS` holds the documented rows, each with its evidence in a comment, and nothing outside the table maps an operating system to a token. | |
+| req-fedramp-20x-vdr-vex-9 | Read Only | Approved for Development | The join writes no node or edge and reads through `tap_grid.gryphon.read_scope` with the caller's `db_alias`. A tombstoned statement, edge or stream contributes nothing. | As `reach-12`. |
 
 ### PAIN Levels And Deadlines
 ----
