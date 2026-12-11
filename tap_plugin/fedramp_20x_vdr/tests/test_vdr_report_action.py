@@ -615,6 +615,21 @@ class TestWithdrawnFinding:
         assert disposition(facts, datetime.now(UTC), timeframes("b", db_alias="default")).value == REMEDIATED
 
     @pytest.mark.spec("req-fedramp-20x-vdr-mapping-16")
+    def test_resolved_then_withdrawn_before_the_exposure_closes_stays_remediated(self) -> None:
+        """qualys's review: the finding was resolved first, so its later withdrawal does not undo the remediation."""
+        from datetime import UTC, datetime
+
+        from tap_plugin.fedramp_20x_vdr.report.grid import timeframes
+        from tap_plugin.fedramp_20x_vdr.report.records import REMEDIATED, disposition
+
+        f, x = _rated("k1", "CVE-2099-0001", "N5")
+        _set_status(f, "resolved")
+        _set_status(f, "withdrawn")
+        facts = self._facts_of(x)
+        assert facts.withdrawn_at is None and not facts.open
+        assert disposition(facts, datetime.now(UTC), timeframes("b", db_alias="default")).value == REMEDIATED
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-16")
     def test_a_run_with_a_withdrawn_record_fails_naming_it_and_keeps_nothing(self, seeded: Any, monkeypatch: Any) -> None:
         from tap_files.models import TapFile
 

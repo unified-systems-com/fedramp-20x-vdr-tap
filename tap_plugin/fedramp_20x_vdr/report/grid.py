@@ -132,6 +132,19 @@ def _latest_into(versions: list[tuple[datetime, dict[str, Any]]], field: str, va
     return found
 
 
+def _left_open(versions: list[tuple[datetime, dict[str, Any]]]) -> tuple[datetime | None, Any]:
+    """`(when, into)` of the latest version whose `status` left `open` (or began not open), else `(None, None)`."""
+    found: tuple[datetime | None, Any] = (None, None)
+    before: Any = "open"
+    for at, vals in versions:
+        if "status" in vals:
+            now = vals["status"]
+            if before == "open" and now != "open":
+                found = (at, now)
+            before = now
+    return found
+
+
 def covering_exceptions(finding_ids: Iterable[str], as_of: datetime, *, db_alias: str) -> dict[str, set[str]]:
     """`{finding id: {covering exception id}}` at `as_of`, from compliance_core's `finding-exception-coverage` runner.
 
@@ -247,12 +260,13 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
         is_open = not exposure_closed and finding_open
         withdrawn_at = None
         if finding_status == WITHDRAWN_STATUS:
-            # Withdrawn only when the withdrawal ended the exposure: an exposure that had already closed (its package
-            # left, say) before the scanner stopped seeing the finding stays remediated.
-            went = _latest_into(finding_history.get(fid, []), "status", {WITHDRAWN_STATUS}) or generated_at
+            # Withdrawn only when the withdrawal ended the exposure: the finding's last departure from open went
+            # straight to withdrawn (not resolved, then withdrawn), and no earlier than any closing of the exposure
+            # (its package left, say) would have made it remediated.
+            left_at, left_to = _left_open(finding_history.get(fid, []))
             closed = _latest_into(exposure_history[xid], "status", {"closed"}) if exposure_closed else None
-            if closed is None or went <= closed:
-                withdrawn_at = went
+            if left_to == WITHDRAWN_STATUS and (closed is None or left_at is None or left_at <= closed):
+                withdrawn_at = left_at or generated_at
         closed_at = None
         if not is_open:
             times = [
