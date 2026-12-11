@@ -17,7 +17,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from ..levels import exposure_column
-from .screen import require_clean
+from .screen import Removal, scrub
 
 #: The exposure's natural key (`req-fedramp-20x-vdr-exposure`), in order. The same as `regscale`'s, so both name an
 #: exposure alike (`req-fedramp-20x-vdr-mapping-2`).
@@ -216,12 +216,20 @@ def _supplementary(facts: ExposureFacts, scheme: str) -> str:
     return "; ".join(parts)
 
 
-def detail(facts: ExposureFacts, disp: Disposition, generated_at: datetime, tf: Timeframes, scheme: str) -> dict[str, Any]:
-    """`vulnerabilityDetail` for one exposure, every text screened (`req-fedramp-20x-vdr-mapping-11`)."""
+def detail(
+    facts: ExposureFacts,
+    disp: Disposition,
+    generated_at: datetime,
+    tf: Timeframes,
+    scheme: str,
+    removals: list[Removal] | None = None,
+) -> dict[str, Any]:
+    """`vulnerabilityDetail` for one exposure, every text scrubbed (`req-fedramp-20x-vdr-mapping-11`)."""
     tid = tracking_id(facts.key)
+    cuts = removals if removals is not None else []
 
     def clean(name: str, text: str) -> str:
-        return require_clean(tid, name, text)
+        return scrub(tid, name, text, cuts)
 
     if facts.vulnerabilities:
         description = "; ".join(f"{vid} {title}".strip() for vid, title in facts.vulnerabilities)
@@ -260,7 +268,9 @@ def detail(facts: ExposureFacts, disp: Disposition, generated_at: datetime, tf: 
     return record
 
 
-def acceptance_rationale(facts: ExposureFacts, disp: Disposition, tf: Timeframes) -> tuple[str, bool]:
+def acceptance_rationale(
+    facts: ExposureFacts, disp: Disposition, tf: Timeframes, removals: list[Removal] | None = None
+) -> tuple[str, bool]:
     """The rationale, and whether it was recorded empty (the run warns, naming the exception)."""
     if disp.by_rule or disp.exception is None:
         basis = "evaluation" if facts.evaluated_at else "detection"
@@ -270,17 +280,19 @@ def acceptance_rationale(facts: ExposureFacts, disp: Disposition, tf: Timeframes
     text = disp.exception.description.strip()
     if not text:
         return f"{kind} exception recorded with no rationale", True
-    return require_clean(tracking_id(facts.key), "acceptanceRationale", f"{kind}: {text}"), False
+    cuts = removals if removals is not None else []
+    return scrub(tracking_id(facts.key), "acceptanceRationale", f"{kind}: {text}", cuts), False
 
 
 @dataclass
 class Documents:
-    """The three documents of one run, and the warnings to report."""
+    """The three documents of one run, the warnings to report, and every cut the screen made (for the run report)."""
 
     vdt: dict[str, Any]
     avi: dict[str, Any]
     mrh: dict[str, Any]
     warnings: list[str] = field(default_factory=list)
+    removals: list[Removal] = field(default_factory=list)
 
     def by_kind(self) -> dict[str, dict[str, Any]]:
         return {"vdt": self.vdt, "avi": self.avi, "mrh": self.mrh}
@@ -302,11 +314,12 @@ def build_documents(
     active_all: list[dict[str, Any]] = []
     accepted_all: list[dict[str, Any]] = []
     warnings: list[str] = []
+    removals: list[Removal] = []
     for facts in sorted(exposures, key=lambda f: tracking_id(f.key)):
         disp = disposition(facts, generated_at, tf)
-        record = detail(facts, disp, generated_at, tf, scheme)
+        record = detail(facts, disp, generated_at, tf, scheme, removals)
         if disp.value == ACCEPTED:
-            rationale, empty = acceptance_rationale(facts, disp, tf)
+            rationale, empty = acceptance_rationale(facts, disp, tf, removals)
             if empty:
                 warnings.append(f"{record['providerTrackingId']}: accepting exception recorded with no rationale")
             entry = {"vulnerabilityDetail": record, "acceptanceRationale": rationale}
@@ -341,4 +354,5 @@ def build_documents(
             "acceptedVulnerabilities": mrh_accepted,
         },
         warnings=warnings,
+        removals=removals,
     )

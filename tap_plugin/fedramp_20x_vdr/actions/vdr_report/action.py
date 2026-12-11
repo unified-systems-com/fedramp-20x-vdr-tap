@@ -202,8 +202,12 @@ class VdrReportAction(ActionBase):
         generated_at: datetime,
         limit: int | None = None,
         starts: dict[str, datetime] | None = None,
-    ) -> tuple[dict[str, dict[str, Any]], str, dict[str, tuple[datetime, datetime]], list[str]]:
-        """`(documents by kind, summary, periods, warnings)`, every document validated; raises when one cannot be."""
+    ) -> tuple[dict[str, dict[str, Any]], str, dict[str, tuple[datetime, datetime]], list[str], list[Any]]:
+        """`(documents by kind, summary, periods, warnings, removals)`, every document validated.
+
+        Raises when a document cannot be built or does not validate. A screen match does not raise: it is cut,
+        marked in the document and returned as a removal for the run report (Q19 b, Q21).
+        """
         from ...methods import registered_method
         from ...report.grid import exposure_facts, timeframes
         from ...report.records import build_documents
@@ -230,7 +234,9 @@ class VdrReportAction(ActionBase):
         checked(by_kind)  # raises SchemaRejected naming the $id and pointer (req-fedramp-20x-vdr-report-action-4)
         counts = {k: _record_count(k, d) for k, d in by_kind.items()}
         summary = ", ".join(f"{k} {counts[k]} record(s)" for k in KINDS) + f" valid for scheme {s['scheme']}"
-        return by_kind, summary, periods, list(docs.warnings)
+        if docs.removals:
+            summary += f"; {len(docs.removals)} screened text(s) removed"
+        return by_kind, summary, periods, list(docs.warnings), list(docs.removals)
 
     # -- the run ------------------------------------------------------------------------------------------------------
 
@@ -259,11 +265,21 @@ class VdrReportAction(ActionBase):
         starts = _period_starts(s["fedramp_id"], s["scheme"], s["reporting_start"], db_alias=db_alias)
 
         # 2-4. Read, build, validate; nothing is kept unless all three validate.
-        documents, summary, periods, warnings = self.build(
+        documents, summary, periods, warnings, removals = self.build(
             s, db_alias=db_alias, generated_at=generated_at, starts=starts
         )
         for warning in warnings:
-            ctx.report.warn("vdr_report", "accepted_without_rationale", warning)
+            ctx.report.warn("7a1e", "ACCEPTED_WITHOUT_RATIONALE", warning)
+        # Every cut, verbatim, in TAP's run report and nowhere else (George, Q19 b; Q21 a(i), b).
+        for cut in removals:
+            ctx.report.warn(
+                "7a1f",
+                "SCREENED_TEXT_REMOVED",
+                f"{cut.tracking_id} {cut.field}: removed a {cut.pattern} (VER-RPT-NID)",
+                message_data={
+                    "exposure": cut.tracking_id, "field": cut.field, "pattern": cut.pattern, "removed": cut.removed,
+                },
+            )  # fmt: skip
 
         # 5. Hold each document as a new file (req-fedramp-20x-vdr-report: a new file every time).
         held: dict[str, Any] = {}

@@ -266,15 +266,45 @@ def test_v4_a_rationale_quoting_exploit_code_is_never_written(seeded: Any) -> No
 
 
 @pytest.mark.spec("req-fedramp-20x-vdr-mapping-11")
-@pytest.mark.spec("req-fedramp-20x-vdr-report-action-4")
-def test_v4_exploit_text_in_a_written_field_fails_the_run_naming_field_and_pattern(seeded: Any) -> None:
+def test_v4_exploit_text_is_removed_marked_and_recorded_and_the_run_succeeds(seeded: Any) -> None:
+    """George, Q19 b and Q21: cut the text, mark the cut in the document, record it verbatim in the run report only."""
     from tap_files.models import TapFile
 
     f, _ = _rated("k1", "CVE-2099-0001", "N5")
-    _except(f, "accepted-risk", description="see http://203.0.113.5/x.sh")
+    _except(f, "accepted-risk", description="see db01.example:8443 for the proof")
     job = _run(seeded, _configure())
-    bodies = {k: _body(r) for k, r in _reports(job).items()}
-    assert job.status == "failed" or job.conclusion != "complete", (job.report, bodies)
-    text = json.dumps(job.report)
-    assert "url" in text and "203.0.113.5" not in text
-    assert not vdr.VdrReport.objects.exists() and not TapFile.objects.exists()
+    assert (job.status, job.conclusion) == ("complete", "complete"), job.report
+    [accepted] = _body(_reports(job)["avi"])["acceptedVulnerabilities"]
+    assert "[removed: host_port]" in accepted["acceptanceRationale"]
+    [entry] = [e for e in _warnings(job) if e.get("message_code") == "SCREENED_TEXT_REMOVED"]
+    data = entry["message_data"]
+    assert data["removed"] == "db01.example:8443" and data["pattern"] == "host_port"
+    assert data["field"] == "acceptanceRationale" and data["exposure"].startswith("vdr-exposure:")
+    # The verbatim text is in the run report and in no FedRAMP file.
+    from tap_files.holding import identifier_for
+    from tap_files.services import _backend
+
+    for held in TapFile.objects.all():
+        opened = _backend.backend().open(identifier_for(held.entity_id), None)
+        try:
+            assert b"db01.example" not in opened.stream.read()
+        finally:
+            opened.close()
+
+
+def _warnings(job: Any) -> list[dict[str, Any]]:
+    """The run report's warning diagnostics, wherever the sealed report keeps them."""
+    found: list[dict[str, Any]] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            if "message_code" in node:
+                found.append(node)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(job.report)
+    return found
