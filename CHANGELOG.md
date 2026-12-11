@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.6](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.5...v0.5.6) (2026-12-11)
+
+
+### Features
+
+* the vdr-report-chain check, and the chain's race and failure paths tested (SAV-7 follow-up) ([1b62a53](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/1b62a53bb039b7401db172abf81327ae17a01fc9))
+
+
+### Bug Fixes
+
+* a report nested inside a longer one makes no false gap in the chain check ([e3a2b6c](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/e3a2b6c1f11becccd408ae1834ca5d87346f4ce6))
+
 ## [0.5.5](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.4...v0.5.5) (2026-12-11)
 
 
