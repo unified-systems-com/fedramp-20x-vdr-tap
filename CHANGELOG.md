@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.12](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.11...v0.5.12) (2026-12-12)
+
+
+### Bug Fixes
+
+* VdrReport renamed Fedramp20xVdrReport so it installs beside fedramp_20x_ksi ([dcb3f11](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/dcb3f1183a625cec0a43896d257b37d76975062b))
+* VdrReport renamed Fedramp20xVdrReport so it installs beside fedramp_20x_ksi ([d2ef774](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/d2ef774bb2a01189980e54cbdfca8007a0a6a257))
+
 ## [0.5.11](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.10...v0.5.11) (2026-12-12)
 
 
