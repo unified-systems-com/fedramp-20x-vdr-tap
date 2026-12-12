@@ -413,9 +413,23 @@ class TestWithdrawn:
         assert r.disposition(facts, NOW, _tf()).value == r.FALSE_POSITIVE
 
     @pytest.mark.spec("req-fedramp-20x-vdr-mapping-16")
-    def test_a_withdrawn_record_fails_the_build_naming_it_and_nothing_reads_remediated(self):
-        gone = _facts(key=dict(KEY, finding_source_key="k2"), open=False, closed_at=NOW, withdrawn_at=NOW)
-        with pytest.raises(r.WithdrawnNotRendered) as err:
-            _docs(_facts(), gone)
-        assert err.value.tracking_ids == [r.tracking_id(gone.key)]
-        assert "no withdrawn value" in str(err.value)
+    def test_a_withdrawn_record_is_left_out_of_every_document_and_its_counts(self):
+        """Q55b F3: the reports show the environment as it is now, so a withdrawn exposure is in none of them."""
+        gone = _facts(key=dict(KEY, finding_source_key="k2"), open=False, closed_at=NOW, withdrawn_at=NOW,
+                      withdrawal_reason="target_not_returned")  # fmt: skip
+        held = _facts(key=dict(KEY, finding_source_key="k3"), exceptions=(_exc("accepted-risk"),), withdrawn_at=NOW)
+        docs = _docs(_facts(), gone, held)
+        everything = json.dumps(docs.by_kind())
+        for out in (gone, held):
+            assert r.tracking_id(out.key) not in everything
+        assert len(docs.vdt["vulnerabilities"]) == 1 and docs.avi["acceptedVulnerabilities"] == []
+        assert len(docs.mrh["activeVulnerabilities"]) == 1 and docs.mrh["acceptedVulnerabilities"] == []
+        assert "Remediated" not in everything
+        assert docs.withdrawn == {r.tracking_id(gone.key): "target_not_returned", r.tracking_id(held.key): None}
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-16")
+    @pytest.mark.parametrize("reason", ["not_returned", "ignored_at_source", "a-value-nobody-documented", None])
+    def test_any_reason_is_accepted_and_kept(self, reason):
+        gone = _facts(open=False, withdrawn_at=NOW, withdrawal_reason=reason)
+        docs = _docs(gone)
+        assert docs.vdt["vulnerabilities"] == [] and docs.withdrawn == {r.tracking_id(gone.key): reason}

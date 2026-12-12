@@ -558,11 +558,11 @@ def test_a_close_after_the_clock_read_is_not_in_this_report_but_in_the_next(seed
     assert later["finalDisposition"] == "Remediated"
 
 
-def _set_status(entity: Entity, status: str) -> None:
+def _set_status(entity: Entity, status: str, **fields: Any) -> None:
     """A status write that records history, as a collector's would."""
     from tap_grid.services import patch_node
 
-    result = patch_node(entity.pk, {"status": status})
+    result = patch_node(entity.pk, {"status": status, **fields})
     assert result.success, result
 
 
@@ -630,14 +630,22 @@ class TestWithdrawnFinding:
         assert disposition(facts, datetime.now(UTC), timeframes("b", db_alias="default")).value == REMEDIATED
 
     @pytest.mark.spec("req-fedramp-20x-vdr-mapping-16")
-    def test_a_run_with_a_withdrawn_record_fails_naming_it_and_keeps_nothing(self, seeded: Any, monkeypatch: Any) -> None:
-        from tap_files.models import TapFile
+    def test_a_run_with_a_withdrawn_record_succeeds_and_leaves_it_out(self, seeded: Any, monkeypatch: Any) -> None:
+        """Q55b F3: the withdrawn exposure is in no document and no count; the summary says how many and why."""
+        from tap_plugin.fedramp_20x_vdr.report.records import tracking_id
 
         f, x = _rated("k1", "CVE-2099-0001", "N5")
         _rated("k2", "CVE-2099-0002", "N4")
-        _set_status(f, "withdrawn")
+        _set_status(f, "withdrawn", withdrawal_reason="ignored_at_source")
         _set_status(x, "closed")
+        row = vdr.VdrExposure.objects.get(entity=x)
+        gone = tracking_id({k: str(getattr(row, k) or "") for k in ("finding_source", "finding_source_key",
+                            "component_ref", "owner_kind", "owner_ref", "container_ref")})  # fmt: skip
         _ready_self_test(monkeypatch)
         job = _run(seeded, _configure())
-        assert job.conclusion != "complete" and "withdrawn record(s) have no report rendering" in job.failure
-        assert not vdr.VdrReport.objects.exists() and not TapFile.objects.exists()
+        assert (job.status, job.conclusion) == ("complete", "complete"), job.report
+        reports = _reports(job)
+        for kind in ("vdt", "avi", "mrh"):
+            assert gone not in json.dumps(_body(reports[kind]))
+        assert reports["vdt"].record_count == 1 and reports["mrh"].record_count == 1
+        assert "1 withdrawn record(s) left out (ignored_at_source 1)" in json.dumps(job.report)

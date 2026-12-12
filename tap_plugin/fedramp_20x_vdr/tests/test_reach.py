@@ -348,9 +348,10 @@ class TestScope:
         assert 'slug = "computing_core"' in manifest and "v0.10.2" in manifest and "v0.13.0" in manifest
         assert 'min_version = "0.14.2"' in manifest
         assert '"computing-core-tap>=0.14.2' in (package.parents[1] / "pyproject.toml").read_text()
-        # The reach reads compliance_core's found-on edge, first shipped in 0.9.4 (req-fedramp-20x-vdr-reach-16).
-        assert 'slug = "compliance_core", min_version = "0.9.4"' in manifest
-        assert '"compliance-core-tap>=0.9.4' in (package.parents[1] / "pyproject.toml").read_text()
+        # The reach reads compliance_core's found-on edge, first shipped in 0.9.4 (req-fedramp-20x-vdr-reach-16); the
+        # report reads the finding status `withdrawn` and `withdrawal_reason`, first shipped in 0.9.6 (-mapping-16).
+        assert 'slug = "compliance_core", min_version = "0.9.6"' in manifest
+        assert '"compliance-core-tap>=0.9.6' in (package.parents[1] / "pyproject.toml").read_text()
 
     @pytest.mark.spec("req-fedramp-20x-vdr-reach-12")
     @pytest.mark.parametrize(

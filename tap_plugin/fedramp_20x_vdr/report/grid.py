@@ -240,7 +240,7 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
     # Every history is cut at generated_at, and the statuses below are read from it: the report is of one instant.
     pain_history = grid_histories(evaluation_of.values(), ["pain"], as_of=generated_at)
     exposure_history = grid_histories(exposures, ["status"], as_of=generated_at)
-    finding_history = grid_histories(findings, ["status"], as_of=generated_at)
+    finding_history = grid_histories(findings, ["status", "withdrawal_reason"], as_of=generated_at)
     exception_history = grid_histories(in_force, ["status", "expires_at"], as_of=generated_at)
 
     out: list[ExposureFacts] = []
@@ -259,6 +259,7 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
         finding_open = finding_status not in ("resolved", WITHDRAWN_STATUS)
         is_open = not exposure_closed and finding_open
         withdrawn_at = None
+        withdrawal_reason = None
         if finding_status == WITHDRAWN_STATUS:
             # Withdrawn only when the withdrawal ended the exposure: the finding's last departure from open went
             # straight to withdrawn (not resolved, then withdrawn), and no earlier than any closing of the exposure
@@ -267,6 +268,7 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
             closed = _latest_into(exposure_history[xid], "status", {"closed"}) if exposure_closed else None
             if left_to == WITHDRAWN_STATUS and (closed is None or left_at is None or left_at <= closed):
                 withdrawn_at = left_at or generated_at
+                withdrawal_reason = _value_at(finding_history.get(fid, []), "withdrawal_reason", finding.withdrawal_reason)
         closed_at = None
         if not is_open:
             times = [
@@ -309,6 +311,7 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
                 pain_versions=pain_versions,
                 closed_at=closed_at,
                 withdrawn_at=withdrawn_at,
+                withdrawal_reason=withdrawal_reason,
                 exceptions=exc_facts,
                 cve_ids=tuple(sorted({i for v in linked for i in [v.vuln_id, *(v.aliases or [])] if str(i).startswith("CVE-")})),
                 kev=kev,

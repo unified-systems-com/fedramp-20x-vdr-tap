@@ -32,8 +32,8 @@ ACCEPTED = "accepted"
 PARTIALLY_MITIGATED = "partially-mitigated"
 ACTIVE = "active"
 #: The finding was withdrawn (compliance_core status `withdrawn`: the scanner stopped observing it, not a fix) before the
-#: exposure closed any other way. Never remediated (Q52 option a). FedRAMP's `finalDisposition` has no value for it, so
-#: `build_documents` refuses one until its rendering is ruled.
+#: exposure closed any other way. Never remediated (Q52 option a). A withdrawn record is left out of every document, so
+#: the reports show the environment as it is now (Q55b option F3); the run summary counts them by reason.
 WITHDRAWN = "withdrawn"
 
 _FINAL_DISPOSITION = {
@@ -44,22 +44,6 @@ _FINAL_DISPOSITION = {
 }
 _INLINE = "inline-mitigations-already-exist"
 _ACCEPTING_KINDS = frozenset({"accepted-risk", "operational-requirement"})
-
-
-class WithdrawnNotRendered(ValueError):
-    """A record's disposition is `withdrawn`, which the documents cannot carry yet; nothing is built.
-
-    FedRAMP's `finalDisposition` is Fully Mitigated, Partially Mitigated, Remediated or False Positive, and is omitted
-    only while a record is still active, so a withdrawn record has no faithful rendering until one is ruled. Failing
-    names every such record rather than reporting it remediated, active or not at all.
-    """
-
-    def __init__(self, tracking_ids: Sequence[str]) -> None:
-        self.tracking_ids = sorted(tracking_ids)
-        super().__init__(
-            f"{len(self.tracking_ids)} withdrawn record(s) have no report rendering yet (FedRAMP finalDisposition has "
-            f"no withdrawn value): {', '.join(self.tracking_ids)}"
-        )
 
 
 def tracking_id(key: Mapping[str, str]) -> str:
@@ -94,7 +78,8 @@ class ExposureFacts:
     `pain`, `likely_exploitable` and `internet_reachable` are backed values (`backed_factors`) or None when unknown.
     `evaluated_at` is set only when the evaluation is complete. `closed_at` is the latest transition into closed or
     resolved, from history. `withdrawn_at` is set when the finding's withdrawal, not a remediation, ended the exposure:
-    the finding is `withdrawn` at the report instant and went so no later than the exposure closed. `pain_versions` is the evaluation's PAIN history, oldest first.
+    the finding is `withdrawn` at the report instant and went so no later than the exposure closed. `pain_versions` is
+    the evaluation's PAIN history, oldest first.
     """
 
     key: Mapping[str, str]
@@ -112,6 +97,10 @@ class ExposureFacts:
     pain_versions: tuple[tuple[datetime, str | None], ...] = ()
     closed_at: datetime | None = None
     withdrawn_at: datetime | None = None
+    #: compliance_core's `withdrawal_reason` at the report instant, when `withdrawn_at` is set. An open vocabulary:
+    #: `not_returned`, `target_not_returned` and `ignored_at_source` by convention; None or any other value is a
+    #: withdrawal for an unknown reason, never refused.
+    withdrawal_reason: str | None = None
     exceptions: tuple[ExceptionFacts, ...] = ()
     cve_ids: tuple[str, ...] = ()
     kev: bool = False
@@ -331,6 +320,8 @@ class Documents:
     mrh: dict[str, Any]
     warnings: list[str] = field(default_factory=list)
     removals: list[Removal] = field(default_factory=list)
+    #: `{providerTrackingId: withdrawal_reason}` of each withdrawn record left out of all three documents (Q55b F3).
+    withdrawn: dict[str, str | None] = field(default_factory=dict)
 
     def by_kind(self) -> dict[str, dict[str, Any]]:
         return {"vdt": self.vdt, "avi": self.avi, "mrh": self.mrh}
@@ -353,11 +344,11 @@ def build_documents(
     accepted_all: list[dict[str, Any]] = []
     warnings: list[str] = []
     removals: list[Removal] = []
-    withdrawn: list[str] = []
+    withdrawn: dict[str, str | None] = {}
     for facts in sorted(exposures, key=lambda f: tracking_id(f.key)):
         disp = disposition(facts, generated_at, tf)
         if disp.value == WITHDRAWN:
-            withdrawn.append(tracking_id(facts.key))
+            withdrawn[tracking_id(facts.key)] = facts.withdrawal_reason
             continue
         record = detail(facts, disp, generated_at, tf, scheme, removals)
         if disp.value == ACCEPTED:
@@ -372,9 +363,6 @@ def build_documents(
             active_all.append(record)
             if in_period(disp, *periods["vdt"]):
                 vdt_rows.append(record)
-
-    if withdrawn:
-        raise WithdrawnNotRendered(withdrawn)
 
     def cap(rows: list[Any]) -> list[Any]:
         return rows if limit is None else rows[:limit]
@@ -399,5 +387,6 @@ def build_documents(
             "acceptedVulnerabilities": mrh_accepted,
         },
         warnings=warnings,
+        withdrawn=dict(sorted(withdrawn.items())),
         removals=removals,
     )
