@@ -109,10 +109,10 @@ def _period_starts(fedramp_id: str, scheme: str, reporting_start: datetime, *, d
 
     from tap_grid.gryphon import read_scope
 
-    from ...models.vdr_report import VdrReport
+    from ...models.vdr_report import Fedramp20xVdrReport
 
     rows = (
-        read_scope.node_relation(read_scope.DEFAULT_SCOPE, VdrReport, db_alias=db_alias)
+        read_scope.node_relation(read_scope.DEFAULT_SCOPE, Fedramp20xVdrReport, db_alias=db_alias)
         .filter(fedramp_id=fedramp_id, scheme=scheme, kind__in=CHAINED_KINDS)
         .values("kind")
         .annotate(last=Max("period_to"))

@@ -38,9 +38,9 @@ def chain_issues(*, db_alias: str, fedramp_id: str | None = None, scheme: str | 
     """Every gap, overlap and fork in the kept reports, in chain order."""
     from tap_grid.gryphon import read_scope
 
-    from ..models.vdr_report import VdrReport
+    from ..models.vdr_report import Fedramp20xVdrReport
 
-    rel = read_scope.node_relation(read_scope.DEFAULT_SCOPE, VdrReport, db_alias=db_alias).filter(kind__in=CHAINED_KINDS)
+    rel = read_scope.node_relation(read_scope.DEFAULT_SCOPE, Fedramp20xVdrReport, db_alias=db_alias).filter(kind__in=CHAINED_KINDS)
     if fedramp_id is not None:
         rel = rel.filter(fedramp_id=fedramp_id)
     if scheme is not None:

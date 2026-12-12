@@ -763,7 +763,7 @@ Rejected: the JSON body in a field of the node (a whole document belongs in the 
 
 #### Implementation
 
-Entity type `fedramp_20x_vdr__vdr_report`, run-minted: its key includes `run_id`, a plain indexed column the run context stamps (`req-tap-cares-action-context`). `NATURAL_KEY = ("run_id", "kind")`. Default dimensions `{"fedramp.rule": "vdr"}`.
+Entity type `fedramp_20x_vdr__vdr_report`, class `Fedramp20xVdrReport` (not `VdrReport`: core names the reverse accessor on `Entity` after the class, Gryphon joins on it, and fedramp_20x_ksi already has a `VdrReport`), run-minted: its key includes `run_id`, a plain indexed column the run context stamps (`req-tap-cares-action-context`). `NATURAL_KEY = ("run_id", "kind")`. Default dimensions `{"fedramp.rule": "vdr"}`.
 
 | Field | Meaning |
 | --- | --- |
@@ -788,6 +788,7 @@ Entity type `fedramp_20x_vdr__vdr_report`, run-minted: its key includes `run_id`
 | req-fedramp-20x-vdr-report-3 | FedRAMP ID Carried | Implemented | Every file name and every report node carry the configured `fedramp_id`. | |
 | req-fedramp-20x-vdr-report-5 | Paths Are Safe And Unique | Implemented | A configuration whose `fedramp_id` or `scheme` holds `/` or `\`, starts with `.`, or is longer than 64 characters is refused; an inner `..`, with no separator, stays one segment and is allowed. Two runs started in the same second write different paths, and the winner's bytes keep their digest. | Review round 1 on PR #60. |
 | req-fedramp-20x-vdr-report-4 | Kept | Implemented | No code path in the plugin deletes a `vdr_report` or its file. | |
+| req-fedramp-20x-vdr-report-6 | Installs Beside KSI | Implemented | The model's reverse accessor on `Entity` is its class name lowercased and is not `vdrreport`, the name fedramp_20x_ksi's `VdrReport` takes; Django's system check reports no clash on it. | coalfire-method, 2026-12-11: the playground demo record installs both plugins. |
 
 ### Pinned Schemas
 ----

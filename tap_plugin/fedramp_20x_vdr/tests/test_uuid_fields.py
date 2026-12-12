@@ -38,7 +38,7 @@ def test_a_wrong_run_configuration_id_is_still_refused() -> None:
 
 @pytest.mark.spec("req-fedramp-20x-vdr-report-2")
 def test_a_report_s_stored_uuids_validate_as_text() -> None:
-    row = vdr.VdrReport(run_id=uuid.uuid4(), run_configuration_id=uuid.uuid4())
+    row = vdr.Fedramp20xVdrReport(run_id=uuid.uuid4(), run_configuration_id=uuid.uuid4())
     row.validate_run_id()
     row.validate_run_configuration_id()
-    assert set(vdr.VdrReport.FIELD_VALIDATION_SCHEMA["run_id"]) == {"validation"}
+    assert set(vdr.Fedramp20xVdrReport.FIELD_VALIDATION_SCHEMA["run_id"]) == {"validation"}
