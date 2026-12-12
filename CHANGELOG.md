@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.11](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.10...v0.5.11) (2026-12-12)
+
+
+### Bug Fixes
+
+* a stored UUID field validates as its text, so a service write is not refused ([ce845a9](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/ce845a9061ff0cb40d6f19e2ee800857419e735e))
+* a stored UUID field validates as its text, so a service write is not refused ([412940f](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/412940f3029310309320f7f121fc5df7135a1a2e))
+
 ## [0.5.10](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.9...v0.5.10) (2026-12-12)
 
 
