@@ -9,7 +9,8 @@ carries ``opened_at`` the run time, after which a method's evaluation of it coun
 exposure whose status is already right, so a second run with nothing changed emits nothing.
 
 **It closes only on positive evidence** (``-exposure-collector-6``), because a closed exposure is what an emitter reports
-as remediated. An exposure is closed only when
+as remediated, unless its finding is ``withdrawn`` (``req-fedramp-20x-vdr-mapping-16``): a status other than ``open``
+closes it either way. An exposure is closed only when
 
 - its finding is not in the open linked set, and a direct read of that one finding confirms it (no live finding under the
   key, a status other than ``open``, or no ``CONCERNS_COMPLIANCE_VULNERABILITY`` edge); or

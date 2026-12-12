@@ -396,3 +396,40 @@ class TestScrub:
         assert scrub("vdr-exposure:" + "0" * 64, "f", text, removals) == out
         assert [(r.pattern, r.removed) for r in removals] == cuts
         assert all(r.field == "f" for r in removals) and screen(out) is None
+
+
+class TestWithdrawn:
+    """Q52 option a: a withdrawn finding is never counted as remediated."""
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-16")
+    def test_withdrawn_is_its_own_disposition_not_remediated(self):
+        disp = r.disposition(_facts(open=False, closed_at=NOW, withdrawn_at=NOW - timedelta(hours=1)), NOW, _tf())
+        assert disp.value == r.WITHDRAWN and disp.value != r.REMEDIATED
+        assert disp.since == NOW - timedelta(hours=1)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-16")
+    def test_a_false_positive_exception_still_wins_over_withdrawn(self):
+        facts = _facts(open=False, withdrawn_at=NOW, exceptions=(_exc("false-positive"),))
+        assert r.disposition(facts, NOW, _tf()).value == r.FALSE_POSITIVE
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-16")
+    def test_a_withdrawn_record_is_left_out_of_every_document_and_its_counts(self):
+        """Q55b F3: the reports show the environment as it is now, so a withdrawn exposure is in none of them."""
+        gone = _facts(key=dict(KEY, finding_source_key="k2"), open=False, closed_at=NOW, withdrawn_at=NOW,
+                      withdrawal_reason="target_not_returned")  # fmt: skip
+        held = _facts(key=dict(KEY, finding_source_key="k3"), exceptions=(_exc("accepted-risk"),), withdrawn_at=NOW)
+        docs = _docs(_facts(), gone, held)
+        everything = json.dumps(docs.by_kind())
+        for out in (gone, held):
+            assert r.tracking_id(out.key) not in everything
+        assert len(docs.vdt["vulnerabilities"]) == 1 and docs.avi["acceptedVulnerabilities"] == []
+        assert len(docs.mrh["activeVulnerabilities"]) == 1 and docs.mrh["acceptedVulnerabilities"] == []
+        assert "Remediated" not in everything
+        assert docs.withdrawn == {r.tracking_id(gone.key): "target_not_returned", r.tracking_id(held.key): None}
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-16")
+    @pytest.mark.parametrize("reason", ["not_returned", "ignored_at_source", "a-value-nobody-documented", None])
+    def test_any_reason_is_accepted_and_kept(self, reason):
+        gone = _facts(open=False, withdrawn_at=NOW, withdrawal_reason=reason)
+        docs = _docs(gone)
+        assert docs.vdt["vulnerabilities"] == [] and docs.withdrawn == {r.tracking_id(gone.key): reason}

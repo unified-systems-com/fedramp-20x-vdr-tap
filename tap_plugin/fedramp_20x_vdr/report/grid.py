@@ -27,6 +27,10 @@ DETECTS = "DETECTS_COMPLIANCE_FINDING__compliance_core"
 _KEY = ("finding_source", "finding_source_key", "component_ref", "owner_kind", "owner_ref", "container_ref")
 
 
+#: compliance_core's finding status for a detection the scanner stopped observing without a fix (Q52).
+WITHDRAWN_STATUS = "withdrawn"
+
+
 class IncompleteHistory(RuntimeError):
     """A subject's history is not complete, so a transition time read from it could be wrong; nothing is kept."""
 
@@ -128,6 +132,19 @@ def _latest_into(versions: list[tuple[datetime, dict[str, Any]]], field: str, va
     return found
 
 
+def _left_open(versions: list[tuple[datetime, dict[str, Any]]]) -> tuple[datetime | None, Any]:
+    """`(when, into)` of the latest version whose `status` left `open` (or began not open), else `(None, None)`."""
+    found: tuple[datetime | None, Any] = (None, None)
+    before: Any = "open"
+    for at, vals in versions:
+        if "status" in vals:
+            now = vals["status"]
+            if before == "open" and now != "open":
+                found = (at, now)
+            before = now
+    return found
+
+
 def covering_exceptions(finding_ids: Iterable[str], as_of: datetime, *, db_alias: str) -> dict[str, set[str]]:
     """`{finding id: {covering exception id}}` at `as_of`, from compliance_core's `finding-exception-coverage` runner.
 
@@ -223,7 +240,7 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
     # Every history is cut at generated_at, and the statuses below are read from it: the report is of one instant.
     pain_history = grid_histories(evaluation_of.values(), ["pain"], as_of=generated_at)
     exposure_history = grid_histories(exposures, ["status"], as_of=generated_at)
-    finding_history = grid_histories(findings, ["status"], as_of=generated_at)
+    finding_history = grid_histories(findings, ["status", "withdrawal_reason"], as_of=generated_at)
     exception_history = grid_histories(in_force, ["status", "expires_at"], as_of=generated_at)
 
     out: list[ExposureFacts] = []
@@ -237,8 +254,21 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
         all_backed = evaluation is not None and all(factors.get(f) is not None for f in factors)
         if not exposure_history.get(xid):
             continue  # recorded only after generated_at: it did not exist at this report's instant
-        finding_open = _value_at(finding_history.get(fid, []), "status", finding.status) != "resolved"
-        is_open = _value_at(exposure_history[xid], "status", x.status) != "closed" and finding_open
+        finding_status = _value_at(finding_history.get(fid, []), "status", finding.status)
+        exposure_closed = _value_at(exposure_history[xid], "status", x.status) == "closed"
+        finding_open = finding_status not in ("resolved", WITHDRAWN_STATUS)
+        is_open = not exposure_closed and finding_open
+        withdrawn_at = None
+        withdrawal_reason = None
+        if finding_status == WITHDRAWN_STATUS:
+            # Withdrawn only when the withdrawal ended the exposure: the finding's last departure from open went
+            # straight to withdrawn (not resolved, then withdrawn), and no earlier than any closing of the exposure
+            # (its package left, say) would have made it remediated.
+            left_at, left_to = _left_open(finding_history.get(fid, []))
+            closed = _latest_into(exposure_history[xid], "status", {"closed"}) if exposure_closed else None
+            if left_to == WITHDRAWN_STATUS and (closed is None or left_at is None or left_at <= closed):
+                withdrawn_at = left_at or generated_at
+                withdrawal_reason = _value_at(finding_history.get(fid, []), "withdrawal_reason", finding.withdrawal_reason)
         closed_at = None
         if not is_open:
             times = [
@@ -280,6 +310,8 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
                 evaluated_at=evaluation.evaluated_at if all_backed and evaluation is not None else None,
                 pain_versions=pain_versions,
                 closed_at=closed_at,
+                withdrawn_at=withdrawn_at,
+                withdrawal_reason=withdrawal_reason,
                 exceptions=exc_facts,
                 cve_ids=tuple(sorted({i for v in linked for i in [v.vuln_id, *(v.aliases or [])] if str(i).startswith("CVE-")})),
                 kev=kev,

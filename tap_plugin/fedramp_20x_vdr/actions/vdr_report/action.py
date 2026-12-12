@@ -22,6 +22,7 @@ from __future__ import annotations
 import io
 import json
 import uuid
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar
 
@@ -235,6 +236,11 @@ class VdrReportAction(ActionBase):
         summary = ", ".join(f"{k} {counts[k]} record(s)" for k in KINDS) + f" valid for scheme {s['scheme']}"
         if docs.removals:
             summary += f"; {len(docs.removals)} screened text(s) removed"
+        if docs.withdrawn:
+            by_reason = Counter(reason or "reason unknown" for reason in docs.withdrawn.values())
+            summary += f"; {len(docs.withdrawn)} withdrawn record(s) left out (" + ", ".join(
+                f"{reason} {n}" for reason, n in sorted(by_reason.items())
+            ) + ")"
         return by_kind, summary, periods, list(docs.warnings), list(docs.removals)
 
     # -- the run ------------------------------------------------------------------------------------------------------
