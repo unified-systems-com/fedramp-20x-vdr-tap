@@ -10,6 +10,8 @@ from django.db import models
 from tap_grid.event_time import NO_EVENT_TIME, NoEventTime
 from tap_grid.models import BaseModel
 
+from . import _uuid_text
+
 KINDS = ("vdt", "avi", "mrh")
 _ID = {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
 
@@ -62,9 +64,10 @@ class VdrReport(BaseModel):
         "run_configuration_version": {"type": "integer", "minimum": 1},
         "record_count": {"type": "integer", "minimum": 0},
     }
-    FIELD_VALIDATION_SCHEMA: ClassVar[dict[str, Any]] = {
-        name: {"validation": "jsonschema", "schema": schema} for name, schema in FIELD_CRUD_SCHEMA.items()
-    }
+    # run_id and run_configuration_id are UUIDFields: validated as their text (WORKAROUND(unified-systems-com/tap#1889)).
+    FIELD_VALIDATION_SCHEMA: ClassVar[dict[str, Any]] = _uuid_text.validations(
+        FIELD_CRUD_SCHEMA, ["run_id", "run_configuration_id"]
+    )
     CREATE_REQUIRED: ClassVar[list[str]] = [
         "run_id", "kind", "generated_at", "period_from", "period_to", "schema_id", "schema_version", "fedramp_id",
         "certification_package_overview_uri", "fedramp_class", "scheme", "reporting_start", "run_configuration_id",
@@ -87,6 +90,12 @@ class VdrReport(BaseModel):
     run_configuration_id = models.UUIDField()
     run_configuration_version = models.PositiveIntegerField()
     record_count = models.PositiveIntegerField()
+
+    def validate_run_id(self) -> None:
+        _uuid_text.check(self.run_id, self.FIELD_CRUD_SCHEMA["run_id"], "run_id")
+
+    def validate_run_configuration_id(self) -> None:
+        _uuid_text.check(self.run_configuration_id, self.FIELD_CRUD_SCHEMA["run_configuration_id"], "run_configuration_id")
 
     class Meta(BaseModel.Meta):
         db_table = "fedramp_20x_vdr__vdr_report"
