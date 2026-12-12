@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.10](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.9...v0.5.10) (2026-12-12)
+
+
+### Features
+
+* a withdrawn finding gets its own disposition, never remediated ([a64ad1a](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/a64ad1a6189e3435edb48169f5ec5b7702d89772))
+* a withdrawn finding is its own disposition, never remediated, and leaves the reports ([21d66b4](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/21d66b4e8fd659c09ef6d3224ac3c1e241fd625d))
+* leave withdrawn exposures out of the reports, on compliance_core 0.9.6 ([fe77fe5](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/fe77fe527fc882b69adaacb1dfce3cfd2ce23fce))
+
+
+### Bug Fixes
+
+* a finding resolved before it was withdrawn stays remediated ([5f5f023](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/5f5f0233e8abdd08f624b1c491efa257dba8dda5))
+
 ## [0.5.9](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.8...v0.5.9) (2026-12-11)
 
 
