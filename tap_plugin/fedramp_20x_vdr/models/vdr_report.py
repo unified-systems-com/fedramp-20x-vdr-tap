@@ -16,7 +16,7 @@ KINDS = ("vdt", "avi", "mrh")
 _ID = {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
 
 
-class VdrReport(BaseModel):
+class Fedramp20xVdrReport(BaseModel):
     """One kept VDR document: what the bytes are, for which offering, scheme and period, against which schema.
 
     Run-minted: `run_id` is in the key and the action context stamps it (req-tap-cares-action-writes-1), so a run
@@ -24,6 +24,10 @@ class VdrReport(BaseModel):
     this node (req-tap-files-format-record). Everything the run was configured with is copied here, because the
     configuration can change after the report is kept (req-fedramp-20x-vdr-report-2). Kept: no code path in the
     plugin deletes one (req-fedramp-20x-vdr-report-4).
+
+    The class is not named `VdrReport`: fedramp_20x_ksi has a model of that name, core derives the reverse
+    accessor on Entity from the class name (`related_name="%(class)s"`), and Gryphon joins on that accessor, so two
+    `VdrReport` classes cannot be installed together (req-fedramp-20x-vdr-report-6).
     """
 
     ENTITY_TYPE: ClassVar[str] = "fedramp_20x_vdr__vdr_report"

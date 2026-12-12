@@ -73,7 +73,7 @@ def _run(action: Any, config: Any, **kw: Any) -> Any:
 
 
 def _reports(job: Any) -> dict[str, Any]:
-    return {r.kind: r for r in vdr.VdrReport.objects.filter(run_id=job.entity_id)}
+    return {r.kind: r for r in vdr.Fedramp20xVdrReport.objects.filter(run_id=job.entity_id)}
 
 
 def _body(report: Any) -> dict[str, Any]:
@@ -191,7 +191,7 @@ def test_v1_self_test_on_an_empty_grid_builds_three_valid_documents_and_keeps_no
     job = _run(seeded, _configure(), self_test_only=True)
     assert job.self_test["status"] == "ready", job.self_test
     assert "vdt 0 record(s), avi 0 record(s), mrh 0 record(s) valid" in job.self_test["summary"]
-    assert not vdr.VdrReport.objects.exists() and not vdr.VdrReportChain.objects.exists()
+    assert not vdr.Fedramp20xVdrReport.objects.exists() and not vdr.VdrReportChain.objects.exists()
     assert not TapFile.objects.exists()
 
 
@@ -201,7 +201,7 @@ def test_self_test_is_cut_to_one_record(seeded: Any) -> None:
         _rated(f"k{n}", f"CVE-2099-000{n + 1}", "N4")
     job = _run(seeded, _configure(), self_test_only=True)
     assert job.self_test["status"] == "ready", job.self_test
-    assert "vdt 1 record(s)" in job.self_test["summary"] and not vdr.VdrReport.objects.exists()
+    assert "vdt 1 record(s)" in job.self_test["summary"] and not vdr.Fedramp20xVdrReport.objects.exists()
 
 
 @pytest.mark.spec("req-fedramp-20x-vdr-report-action-8")
@@ -442,7 +442,7 @@ def test_a_run_whose_read_precedes_a_kept_report_never_keeps_an_inverted_period(
     job_a, job_b = _race(seeded, monkeypatch, "_db_now")
     assert job_b.conclusion == "complete" and job_a.conclusion != "complete"
     assert "does not run forward" in job_a.failure and _reports(job_a) == {}
-    assert all(r.period_from < r.period_to for r in vdr.VdrReport.objects.all())
+    assert all(r.period_from < r.period_to for r in vdr.Fedramp20xVdrReport.objects.all())
     assert chain_issues(db_alias="default", fedramp_id=SETTINGS["fedramp_id"]) == []
 
 
@@ -488,7 +488,7 @@ def test_an_invalid_document_keeps_nothing_but_the_claim(seeded: Any, monkeypatc
     monkeypatch.setattr(schemas, "checked", reject)
     job = _run(seeded, _configure())
     assert job.conclusion != "complete" and "/reportPeriod/to" in job.failure, job.failure
-    assert not vdr.VdrReport.objects.exists() and not TapFile.objects.exists()
+    assert not vdr.Fedramp20xVdrReport.objects.exists() and not TapFile.objects.exists()
     assert vdr.VdrReportChain.objects.count() == 2 and not Edge.objects.filter(
         edge_type="HEADS_VDR_REPORT__fedramp_20x_vdr"
     ).exists()
@@ -510,7 +510,7 @@ def test_an_incomplete_history_fails_naming_the_subject_and_keeps_nothing(seeded
     _ready_self_test(monkeypatch)
     job = _run(seeded, _configure())
     assert job.conclusion != "complete" and "history not complete" in job.failure
-    assert not vdr.VdrReport.objects.exists() and not TapFile.objects.exists()
+    assert not vdr.Fedramp20xVdrReport.objects.exists() and not TapFile.objects.exists()
 
 
 @pytest.mark.spec("req-fedramp-20x-vdr-report-action-6")

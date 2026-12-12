@@ -21,7 +21,7 @@ fedramp_20x_vdr__vdr_exposure = "tap_plugin.fedramp_20x_vdr.models.vdr_exposure.
 fedramp_20x_vdr__vdr_evaluation = "tap_plugin.fedramp_20x_vdr.models.vdr_evaluation.VdrEvaluation"
 fedramp_20x_vdr__vdr_timeframe = "tap_plugin.fedramp_20x_vdr.models.vdr_timeframe.VdrTimeframe"
 # The report action's kept documents and the guard on their periods (req-fedramp-20x-vdr-report, -period).
-fedramp_20x_vdr__vdr_report = "tap_plugin.fedramp_20x_vdr.models.vdr_report.VdrReport"
+fedramp_20x_vdr__vdr_report = "tap_plugin.fedramp_20x_vdr.models.vdr_report.Fedramp20xVdrReport"
 fedramp_20x_vdr__vdr_report_chain = "tap_plugin.fedramp_20x_vdr.models.vdr_report_chain.VdrReportChain"
 
 [edges]
