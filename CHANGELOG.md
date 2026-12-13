@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.14](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.13...v0.5.14) (2026-12-13)
+
+
+### Features
+
+* reach follows an image index to its platform images ([a30d84b](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/a30d84bb22e24f780be2525920a2d7a419d85063))
+* reach follows an image index to its platform images ([82a7f70](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/82a7f708eebc9525b6ae7b84853eb7fe3380fd37))
+
 ## [0.5.13](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.12...v0.5.13) (2026-12-13)
 
 
