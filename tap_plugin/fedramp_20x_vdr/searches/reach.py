@@ -13,6 +13,8 @@ fan-out to every host that installs its package (ruled by George, Q11a, 2026-12-
 
 On a host, ownership is decided per runner (`req-fedramp-20x-vdr-reach-17`): each container that runs the host as its
 image (`RUNS_IMAGE`), or the host itself when no container does, so a VM host owns its findings with no container needed.
+A container that runs an image index also runs each platform image the index lists (`INDEXES_PLATFORM_IMAGE`,
+`req-fedramp-20x-vdr-reach-19`): a runtime reports the index it pulled, a scanner the platform image it analysed.
 A program the runner runs (through `RUNS_PROGRAM`, followed program to program) owns the package when it is reachable
 from the program's `RUNS_PACKAGE` root along `REQUIRES_PACKAGE`, or the library when it loads it; otherwise the runner
 owns it, with its programs involved. Programs and containers refine the owner and are never required. The programs an
@@ -50,6 +52,8 @@ CONCERNS_EDGE = "CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core"
 CARRIES_EDGE = "CARRIES_COMPLIANCE_FINDING__compliance_core"
 INSTALLS_EDGE = "INSTALLS_PACKAGE__computing_core"
 RUNS_IMAGE_EDGE = "RUNS_IMAGE__computing_core"
+#: computing_core's index edge: an image index (a multi-platform manifest list) to a platform image it lists.
+INDEXES_EDGE = "INDEXES_PLATFORM_IMAGE__computing_core"
 RUNS_PROGRAM_EDGE = "RUNS_PROGRAM__computing_core"
 RUNS_PACKAGE_EDGE = "RUNS_PACKAGE__computing_core"
 REQUIRES_EDGE = "REQUIRES_PACKAGE__computing_core"
@@ -154,12 +158,20 @@ def reach_rows(inputs: dict[str, Any] | None = None, *, db_alias: str = "default
     for host, package in _pairs(INSTALLS_EDGE, db_alias=db_alias, to_entity_id__in=sorted(packages)):
         hosts_of[package].add(host)
     all_hosts = {h for hs in hosts_of.values() for h in hs} | {t for t in target_ids if types.get(t) == HOST_TYPE}
-    containers_of_host: dict[str, set[str]] = defaultdict(set)
+    runners_of_image: dict[str, set[str]] = defaultdict(set)
     image_containers: set[str] = set()  # every node that runs an image: what a container is
     for container, host in _pairs(RUNS_IMAGE_EDGE, db_alias=db_alias):
         image_containers.add(container)
-        if host in all_hosts:
-            containers_of_host[host].add(container)
+        runners_of_image[host].add(container)
+    # A runtime reports the index it pulled and a scanner the platform image it analysed: two hosts. A container that
+    # runs an index runs each platform image the index lists, at any depth of index (req-fedramp-20x-vdr-reach-19).
+    indexes_of: dict[str, set[str]] = defaultdict(set)  # platform image (or a nested index) -> the indexes that list it
+    for index, listed in _pairs(INDEXES_EDGE, db_alias=db_alias):
+        indexes_of[listed].add(index)
+    containers_of_host: dict[str, set[str]] = defaultdict(set)
+    for host in all_hosts:
+        for image in _reach((host,), indexes_of):  # the host itself, then every index that lists it
+            containers_of_host[host] |= runners_of_image.get(image, set())
 
     # Programs: what a container or host runs, followed program to program; each program's closure over REQUIRES_PACKAGE.
     runs: dict[str, set[str]] = defaultdict(set)
