@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.13](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.12...v0.5.13) (2026-12-13)
+
+
+### Bug Fixes
+
+* run on computing-core 0.16.1 ([097a91e](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/097a91e9ae8a4f5ee26a949391b879222f61d2c6))
+* run on computing-core 0.16.1 ([5cd1b89](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/5cd1b891b381d58c2ea27d2940d935cb5b6b0f38))
+
 ## [0.5.12](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.11...v0.5.12) (2026-12-12)
 
 
