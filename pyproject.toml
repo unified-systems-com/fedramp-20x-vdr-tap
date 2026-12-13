@@ -9,12 +9,15 @@ requires-python = ">=3.14"
 dynamic = ["version"]
 # Floor 0.9.6: compliance_core's first release with the finding status `withdrawn` and `withdrawal_reason`, which the report reads
 # (req-fedramp-20x-vdr-mapping-16); 0.9.4 added FOUND_ON_COMPLIANCE_TARGET, which the reach reads (req-fedramp-20x-vdr-reach-16).
-# Floor 0.14.2: computing_core's first release with rpm source packages (0.14.1 added package_stream); the VEX join reads both
+# computing_core 0.14.2 was its first release with rpm source packages (0.14.1 added package_stream); the VEX join reads both
 # (req-fedramp-20x-vdr-vex). compliance_core 0.9.1 was its
 # run-report release (tap >=0.6.4), which this plugin's run-report cut-over needs; computing_core 0.13.0 was its first release that keys
-# program by (runs_on, program_name, path, entry), which the exposures rely on to reference a program owner. Ceiling <0.15: 0.14.x is
-# accepted (0.14.0 names nothing AWS, Q25; 0.14.1 adds package_stream); the reach uses none of what 0.14.0 removed.
-dependencies = ["compliance-core-tap>=0.9.6,<0.10", "computing-core-tap>=0.14.2,<0.15"]
+# program by (runs_on, program_name, path, entry), which the exposures rely on to reference a program owner.
+# Floor 0.16.1: computing_core keys a package by (ecosystem, distro, name, version) since 0.15.0 (Q95/Q96) and a source package
+# the same way since 0.16.0; the exposure's component reference is built from the package's declared NATURAL_KEY, so it carries
+# distro on 0.15+ and is never mixed with a 3-part key. 0.16.1 is the release field deployment runs. Ceiling <0.17: before 1.0
+# only a `feat!` bumps computing_core's minor, so 0.16.x carries no breaking change.
+dependencies = ["compliance-core-tap>=0.9.6,<0.10", "computing-core-tap>=0.16.1,<0.17"]
 
 [project.entry-points."tap.plugins"]
 fedramp_20x_vdr = "tap_plugin.fedramp_20x_vdr.apps:FedrampVdrConfig"

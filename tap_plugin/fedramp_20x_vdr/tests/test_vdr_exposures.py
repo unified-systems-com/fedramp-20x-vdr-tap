@@ -18,6 +18,7 @@ from tap_cares.run_context import CollectionContext
 import tap_plugin.compliance_core.models as compliance  # noqa: F401 - trigger model registration
 import tap_plugin.computing_core.models as computing  # noqa: F401 - trigger model registration
 import tap_plugin.fedramp_20x_vdr.models as vdr  # noqa: F401 - trigger model registration
+from tap_plugin.computing_core.package_identity import NO_DISTRO
 from tap_plugin.fedramp_20x_vdr import exposures
 from tap_plugin.fedramp_20x_vdr.collectors.vdr_exposures import collector as module
 from tap_plugin.fedramp_20x_vdr.collectors.vdr_exposures.collector import VdrExposuresCollector
@@ -61,7 +62,7 @@ class World:
         self.n = 0
 
     def package(self, name: str) -> Entity:
-        return _node(C + "package", {"ecosystem": "pypi", "name": name, "version": "1.0"})
+        return _node(C + "package", {"ecosystem": "pypi", "distro": NO_DISTRO, "name": name, "version": "1.0"})
 
     def program(self, name: str, runs_on: str | None = None, entry: str = "") -> Entity:
         """A program. ``runs_on`` is the reference of the node that runs it (computing_core's program key); by default
@@ -105,7 +106,7 @@ def host_ref(stable_id: str) -> str:
 
 
 def package_ref(name: str) -> str:
-    return node_ref(C + "package", {"ecosystem": "pypi", "name": name, "version": "1.0"})
+    return node_ref(C + "package", {"ecosystem": "pypi", "distro": NO_DISTRO, "name": name, "version": "1.0"})
 
 
 @pytest.fixture
