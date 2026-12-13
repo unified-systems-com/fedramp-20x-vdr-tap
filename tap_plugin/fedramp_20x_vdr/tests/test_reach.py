@@ -561,6 +561,91 @@ class TestFoundOn:
         assert got == sorted([("host", str(vm.pk)), ("container", str(container.pk))])
 
 
+class TestImageIndex:
+    """A runtime reports the index it pulled; a scanner reports the platform image it analysed (ANCHORE-2)."""
+
+    @staticmethod
+    def _indexed(w: World, name: str, platforms: int = 1) -> tuple[Entity, list[Entity], Entity]:
+        """An index host listing ``platforms`` platform image hosts, and one container that runs the index."""
+        index = w.image_host(f"{name}-index")
+        images = [w.image_host(f"{name}-platform-{i}") for i in range(platforms)]
+        for image in images:
+            _edge(index, "INDEXES_PLATFORM_IMAGE", image)
+        return index, images, w.container(name, index)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-19")
+    def test_a_finding_found_on_a_platform_image_reaches_the_container_that_runs_its_index(self) -> None:
+        w = World()
+        openssl = w.package("openssl-libs", "rpm")
+        _index, (platform,), container = self._indexed(w, "web")
+        _edge(platform, "INSTALLS_PACKAGE", openssl)
+        finding = w.finding(openssl, "F-1")
+        _found_on(finding, platform)
+        (row,) = _by(reach_rows(), finding)
+        assert (row["owner_kind"], row["owner_id"], row["container_id"], row["host_id"]) == (
+            "container", str(container.pk), str(container.pk), str(platform.pk)
+        )
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-19")
+    def test_the_install_fan_out_reaches_the_container_through_the_index_with_no_found_on_edge(self) -> None:
+        w = World()
+        root, dep = w.package("tap"), w.package("django")
+        _edge(root, "REQUIRES_PACKAGE", dep)
+        program = w.program("tap-web")
+        _edge(program, "RUNS_PACKAGE", root)
+        _index, (platform,), container = self._indexed(w, "web")
+        _edge(platform, "INSTALLS_PACKAGE", dep)
+        _edge(container, "RUNS_PROGRAM", program)
+        finding = w.finding(dep, "F-1")
+        (row,) = _by(reach_rows(), finding)
+        # The container's program still refines the owner: everything after the container is as it was.
+        assert (row["owner_kind"], row["owner_id"], row["container_id"], row["host_id"]) == (
+            "program", str(program.pk), str(container.pk), str(platform.pk)
+        )
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-19")
+    def test_each_platform_of_one_index_reaches_the_container(self) -> None:
+        w = World()
+        _index, platforms, container = self._indexed(w, "web", platforms=2)
+        findings = []
+        for i, platform in enumerate(platforms):
+            package = w.package(f"pkg-{i}", "rpm")
+            _edge(platform, "INSTALLS_PACKAGE", package)
+            finding = w.finding(package, f"F-{i}")
+            _found_on(finding, platform)
+            findings.append(finding)
+        rows = reach_rows()
+        for finding, platform in zip(findings, platforms, strict=True):
+            (row,) = _by(rows, finding)
+            assert (row["owner_id"], row["host_id"]) == (str(container.pk), str(platform.pk))
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-19")
+    def test_a_platform_image_no_index_lists_keeps_the_host_itself(self) -> None:
+        w = World()
+        openssl = w.package("openssl-libs", "rpm")
+        _index, _listed, _container = self._indexed(w, "web")
+        alone = w.image_host("alone")
+        _edge(alone, "INSTALLS_PACKAGE", openssl)
+        finding = w.finding(openssl, "F-1")
+        _found_on(finding, alone)
+        (row,) = _by(reach_rows(), finding)
+        assert (row["owner_kind"], row["owner_id"], row["container_id"]) == ("host", str(alone.pk), None)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reach-19")
+    def test_an_index_that_lists_an_index_is_followed_and_a_cycle_ends(self) -> None:
+        w = World()
+        openssl = w.package("openssl-libs", "rpm")
+        outer, (inner,), container = self._indexed(w, "web")
+        platform = w.image_host("leaf")
+        _edge(inner, "INDEXES_PLATFORM_IMAGE", platform)
+        _edge(platform, "INDEXES_PLATFORM_IMAGE", outer)  # bad data: the walk must still end
+        _edge(platform, "INSTALLS_PACKAGE", openssl)
+        finding = w.finding(openssl, "F-1")
+        _found_on(finding, platform)
+        (row,) = _by(reach_rows(), finding)
+        assert (row["owner_id"], row["host_id"]) == (str(container.pk), str(platform.pk))
+
+
 class TestNoOwnerReason:
     """SAV-6 (stackarmor-vdr-tap#66) and SAV-4's V2 (fedramp-20x-vdr-tap#71): a no-owner row says why (atc2 Q-r6a)."""
 
