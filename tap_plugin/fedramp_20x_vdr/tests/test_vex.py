@@ -51,13 +51,13 @@ class Estate:
 
     def package(self, host: Entity, name: str, *, purl: str | None = None, source: str | None = None) -> Entity:
         self.n += 1
-        payload: dict[str, Any] = {"ecosystem": "rpm", "name": name, "version": f"1.{self.n}"}
+        payload: dict[str, Any] = {"ecosystem": "rpm", "distro": "amzn", "name": name, "version": f"1.{self.n}"}
         if purl:
             payload["purl"] = purl
         package = _node(C + "package", payload)
         create_edge(host, package, "INSTALLS_PACKAGE__computing_core")
         if source:
-            src = _node(C + "source_package", {"ecosystem": "rpm", "name": source, "version": f"1.{self.n}"})
+            src = _node(C + "source_package", {"ecosystem": "rpm", "distro": "amzn", "name": source, "version": f"1.{self.n}"})
             create_edge(package, src, "DERIVES_FROM_SOURCE_PACKAGE__computing_core")
         return package
 
@@ -121,7 +121,7 @@ class TestJoin:
         mixed = e.finding(e.package(e.host(("amzn", "2023"), ("ubuntu", "24.04")), "curl"))
         assert _row(mixed)["vex_unjoined_reason"] == "distro_ambiguous" and _row(mixed)["vex"] == []
         two_sources = e.package(e.host(("amzn", "2023")), "curl", source="curl")
-        extra = _node(C + "source_package", {"ecosystem": "rpm", "name": "libcurl", "version": "9"})
+        extra = _node(C + "source_package", {"ecosystem": "rpm", "distro": "amzn", "name": "libcurl", "version": "9"})
         create_edge(two_sources, extra, "DERIVES_FROM_SOURCE_PACKAGE__computing_core")
         split = e.finding(two_sources)
         assert _row(split)["vex_unjoined_reason"] == "source_ambiguous" and _row(split)["vex"] == []

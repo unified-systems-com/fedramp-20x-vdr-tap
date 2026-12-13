@@ -12,6 +12,7 @@ import pytest
 import tap_plugin.compliance_core.models as compliance  # noqa: F401 - trigger model registration
 import tap_plugin.computing_core.models as computing  # noqa: F401 - trigger model registration
 import tap_plugin.fedramp_20x_vdr.models as vdr  # noqa: F401 - trigger model registration
+from tap_plugin.computing_core.package_identity import DISTRO_PURL_TYPES, NO_DISTRO
 from tap_plugin.fedramp_20x_vdr.searches import reach
 from tap_plugin.fedramp_20x_vdr.searches.reach import reach_rows, vdr_reach
 
@@ -24,6 +25,9 @@ VULN = "compliance_core__compliance_vulnerability"
 CONCERNS = "CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core"
 CARRIES = "CARRIES_COMPLIANCE_FINDING__compliance_core"
 C = "computing_core__"
+#: The distribution each test distribution package comes from: test data, an os-release ID per type. Which types
+#: name a distribution is package_identity's rule, imported, not restated here.
+TEST_DISTROS = {"apk": "alpine", "rpm": "amzn"}
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
 
@@ -46,7 +50,8 @@ class World:
         self.n = 0
 
     def package(self, name: str, ecosystem: str = "pypi") -> Entity:
-        return _node(C + "package", {"ecosystem": ecosystem, "name": name, "version": "1.0"})
+        distro = TEST_DISTROS[ecosystem] if ecosystem in DISTRO_PURL_TYPES else NO_DISTRO
+        return _node(C + "package", {"ecosystem": ecosystem, "distro": distro, "name": name, "version": "1.0"})
 
     def program(self, name: str, runs_on: str | None = None, entry: str = "") -> Entity:
         """A program. ``runs_on`` is the reference of the node that runs it (computing_core's program key); by default
@@ -346,8 +351,9 @@ class TestScope:
         package = Path(reach.__file__).parents[1]
         manifest = (package / "tap-plugin.toml").read_text()
         assert 'slug = "computing_core"' in manifest and "v0.10.2" in manifest and "v0.13.0" in manifest
-        assert 'min_version = "0.14.2"' in manifest
-        assert '"computing-core-tap>=0.14.2' in (package.parents[1] / "pyproject.toml").read_text()
+        # 0.15.0 keys package, and 0.16.0 source_package, by distro; 0.16.1 is the release field deployment runs.
+        assert 'min_version = "0.16.1"' in manifest
+        assert '"computing-core-tap>=0.16.1,<0.17"' in (package.parents[1] / "pyproject.toml").read_text()
         # The reach reads compliance_core's found-on edge, first shipped in 0.9.4 (req-fedramp-20x-vdr-reach-16); the
         # report reads the finding status `withdrawn` and `withdrawal_reason`, first shipped in 0.9.6 (-mapping-16).
         assert 'slug = "compliance_core", min_version = "0.9.6"' in manifest
@@ -385,8 +391,8 @@ class TestScope:
     @pytest.mark.spec("req-fedramp-20x-vdr-reach-1")
     def test_two_components_with_one_name_are_two_rows(self) -> None:
         w = World()
-        one = _node(C + "package", {"ecosystem": "pypi", "name": "dup", "version": "1.0"})
-        two = _node(C + "package", {"ecosystem": "pypi", "name": "dup", "version": "2.0"})
+        one = _node(C + "package", {"ecosystem": "pypi", "distro": NO_DISTRO, "name": "dup", "version": "1.0"})
+        two = _node(C + "package", {"ecosystem": "pypi", "distro": NO_DISTRO, "name": "dup", "version": "2.0"})
         finding = w.finding(one, "f-dup")
         create_edge(two, finding, CARRIES)
         rows = _by(reach_rows(), finding)
