@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.15](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.14...v0.5.15) (2026-12-16)
+
+
+### Bug Fixes
+
+* raise the tap floor to v0.8.0 and run CI on the latest dependencies ([04123b0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/04123b0031bac7ebba569b1ea8250c854dfd831e))
+* raise the tap floor to v0.8.0 and run CI on the latest dependencies ([496520d](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/496520d4b78c3d8a584bc38627b8f699f16e1156))
+
 ## [0.5.14](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.13...v0.5.14) (2026-12-13)
 
 
