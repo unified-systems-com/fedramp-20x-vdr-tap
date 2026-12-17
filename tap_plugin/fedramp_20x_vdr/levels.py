@@ -36,7 +36,7 @@ def exposure_column(likely_exploitable: bool | None, internet_reachable: bool | 
     """The column a finding falls in. Not likely exploitable is `nlev` whatever its reachability.
 
     An unknown (`None`) factor reads as true, the worst case: unknown never selects a lenient column
-    (`req-fedramp-20x-vdr-pain-3`). Pass `backed_factors` values straight in; only an evidence-backed `False` lowers it.
+    (`req-fedramp-20x-vdr-pain-3`). Pass `backed_factors` values straight in; only a resolved analysis record's `False` lowers it.
     """
     if likely_exploitable is not None and not likely_exploitable:
         return COLUMN_NLEV

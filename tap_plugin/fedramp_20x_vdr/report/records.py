@@ -75,7 +75,8 @@ class ExceptionFacts:
 class ExposureFacts:
     """What the grid observed about one exposure, reduced by the caller.
 
-    `pain`, `likely_exploitable` and `internet_reachable` are backed values (`backed_factors`) or None when unknown.
+    `pain` is the scheme's method-backed level, and `likely_exploitable` and `internet_reachable` the analysis
+    resolutions, each None when unknown.
     `evaluated_at` is set only when the evaluation is complete. `closed_at` is the latest transition into closed or
     resolved, from history. `withdrawn_at` is set when the finding's withdrawal, not a remediation, ended the exposure:
     the finding is `withdrawn` at the report instant and went so no later than the exposure closed. `pain_versions` is
@@ -145,7 +146,8 @@ def disposition(facts: ExposureFacts, generated_at: datetime, tf: Timeframes) ->
     if not facts.open:
         return Disposition(REMEDIATED, since=facts.closed_at)
     for e in excs:
-        if (e.kind == "not-affected" and e.justification == _INLINE) or (e.kind == "mitigated" and facts.pain == "N0"):
+        # Q200: a mitigated exception never makes an exposure fully mitigated by PAIN; it is partially mitigated below.
+        if e.kind == "not-affected" and e.justification == _INLINE:
             return Disposition(FULLY_MITIGATED, exception=e)
     for e in excs:
         if e.kind in _ACCEPTING_KINDS:
@@ -219,13 +221,12 @@ def _supplementary(facts: ExposureFacts, scheme: str) -> str:
         parts.append(f"EPSS {facts.epss_score:.5f}" + (f" as of {facts.epss_date.isoformat()}" if facts.epss_date else ""))
     if not facts.evaluated:
         parts.append(f"Not evaluated under scheme {scheme}")
-    else:
-        if facts.pain is None:
-            parts.append("Not rated")
-        if facts.likely_exploitable is None:
-            parts.append("LEV not evaluated")
-        if facts.internet_reachable is None:
-            parts.append("IRV not evaluated")
+    elif facts.pain is None:
+        parts.append("Not rated")
+    if facts.likely_exploitable is None:
+        parts.append("Likely exploitability not analyzed")
+    if facts.internet_reachable is None:
+        parts.append("Internet reachability not analyzed")
     if facts.detected_at is None:
         parts.append("The source gave no detection time")
     for statement in facts.vex:  # req-fedramp-20x-vdr-vex-7: every current statement, whatever its status (Q40)

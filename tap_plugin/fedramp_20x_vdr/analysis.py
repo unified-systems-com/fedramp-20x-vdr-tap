@@ -26,6 +26,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from tap_grid.gryphon import read_scope
@@ -64,12 +65,14 @@ KEV_EPSS_ANALYZER = "kev_epss"
 @dataclass(frozen=True)
 class Resolution:
     """One exposure's resolved answer: ``value`` (``None`` = not analyzed, read as the worst case), the ``level`` that
-    decided it, and the ids and analyzers of the records read at that level (empty when ``value`` is ``None``)."""
+    decided it, the ids and analyzers of the records read at that level (empty when ``value`` is ``None``), and the
+    latest ``analyzed_at`` among them."""
 
     value: bool | None
     level: str | None
     record_ids: tuple[str, ...]
     analyzers: tuple[str, ...]
+    analyzed_at: datetime | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -80,7 +83,7 @@ class Resolution:
         }
 
 
-UNANALYZED = Resolution(None, None, (), ())
+UNANALYZED = Resolution(None, None, (), (), None)
 
 
 def exposure_targets(exposure_ids: Iterable[str], *, db_alias: str = "default") -> dict[str, dict[str, set[str]]]:
@@ -216,6 +219,7 @@ def _resolve(
             level=deciding,
             record_ids=tuple(at),
             analyzers=tuple(sorted({rows[r].analyzer for r in at})),
+            analyzed_at=max(rows[r].analyzed_at for r in at),
         )
     return out
 
@@ -247,13 +251,13 @@ def factor_sources(exposure_ids: Iterable[str], *, scheme: str, db_alias: str = 
     record covers the exposure); ``pain`` from the scheme's method backing (basis ``method``, or ``None``), with the
     scheme's evaluation of the exposure as ``evaluation_id`` (``None`` when it has none).
     """
-    from .evaluations import EVALUATES_EDGE, backed_factors
+    from .evaluations import EVALUATES_EDGE, backed_pain
     from .models.vdr_evaluation import VdrEvaluation
 
     wanted = sorted({str(x) for x in exposure_ids})
     reach = resolve_reachability(wanted, db_alias=db_alias)
     exploit = resolve_exploitability(wanted, db_alias=db_alias)
-    backed = backed_factors(wanted, scheme=scheme, db_alias=db_alias)
+    backed = backed_pain(wanted, scheme=scheme, db_alias=db_alias)
     scope = read_scope.DEFAULT_SCOPE
     evaluation_of: dict[str, str] = {}
     pairs = list(
@@ -282,7 +286,7 @@ def factor_sources(exposure_ids: Iterable[str], *, scheme: str, db_alias: str = 
             }
             for factor, resolution in flags.items()
         }
-        pain = backed.get(x, {}).get("pain")
+        pain = backed.get(x)
         row["pain"] = {
             "value": pain,
             "basis": "method" if pain is not None else None,

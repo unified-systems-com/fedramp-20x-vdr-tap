@@ -8,7 +8,6 @@ A method plugin registers its scheme once, at ``ready()``::
         scheme="stackarmor",
         evaluator="stackarmor_vdr",
         collector=("stackarmor_vdr", "stackarmor"),
-        accepts_evidence=False,
         documented_defaults=("unclassified_is_high", ...),
     )
 
@@ -16,16 +15,14 @@ The registry is what binds a scheme to the one method that writes it. A method-s
 only when the evaluation's ``scheme`` is registered, its ``evaluator`` equals the registration's ``evaluator``, its
 ``evaluated_at`` is set, and either a ``CITES_INPUT`` edge lists that factor in ``factors`` or the evaluation's
 ``method_defaults`` column names, for that factor, only defaults the method declared here (``documented_defaults``,
-required: ``()`` for a method that has none). ``accepts_evidence`` is required, never
-defaulted: whether a person's ``CITES_FACTOR_EVIDENCE`` may back a factor on that scheme's evaluations (an unregistered
-scheme accepts it; a scheme registered with ``False`` ignores it). A second registration of one scheme is
+required: ``()`` for a method that has none). A method sets ``pain`` only: likely exploitability and internet
+reachability are analysis records, not a method's verdict (George, Q201a, Q202c). A second registration of one scheme is
 refused with ``MethodRegistrationError``, raised from the second plugin's ``ready()``, so the instance fails at startup;
 the identical registration repeated (an app registry populated twice in one process) is the same method and is accepted.
 
 `method_input_problems` is the shipped check: every evaluation carrying a ``CITES_INPUT`` edge or naming a default whose
 scheme is unregistered or whose ``evaluator`` differs from the registration, every evaluation naming a default its
-method did not declare, every ``CITES_FACTOR_EVIDENCE`` edge on a scheme registered with ``accepts_evidence=False``,
-and every edge of the retired ``CITES_METHOD_INPUT`` type. Each of those backs nothing.
+method did not declare, and every edge of the retired ``CITES_METHOD_INPUT`` type. Each of those backs nothing.
 
 The registry is process memory, filled by ``ready()``, and holds no node.
 """
@@ -41,8 +38,6 @@ METHOD_INPUT_EDGE = "CITES_INPUT__fedramp_20x_vdr"
 #: The v0.3 edge, one per (evaluation, input, factor). Retired in v0.4.0: nothing writes it, it backs nothing, and a
 #: method deletes its own (`req-fedramp-20x-vdr-method-9`). Its type stays declared so old rows can be read and deleted.
 RETIRED_METHOD_INPUT_EDGE = "CITES_METHOD_INPUT__fedramp_20x_vdr"
-#: A person's evidence for a factor (`req-fedramp-20x-vdr-evidence`).
-FACTOR_EVIDENCE_EDGE = "CITES_FACTOR_EVIDENCE__fedramp_20x_vdr"
 
 
 class MethodRegistrationError(ValueError):
@@ -51,13 +46,12 @@ class MethodRegistrationError(ValueError):
 
 @dataclass(frozen=True)
 class Method:
-    """One registered method: its scheme, the evaluator it writes, its collector as ``(scope, key)``, whether a
-    person's evidence may back a factor on its evaluations, and the names of its documented defaults (sorted)."""
+    """One registered method: its scheme, the evaluator it writes, its collector as ``(scope, key)``, and the names of
+    its documented defaults (sorted)."""
 
     scheme: str
     evaluator: str
     collector: tuple[str, str]
-    accepts_evidence: bool
     documented_defaults: tuple[str, ...]
 
 
@@ -71,7 +65,6 @@ def register_method(
     scheme: str,
     evaluator: str,
     collector: tuple[str, str],
-    accepts_evidence: bool,
     documented_defaults: tuple[str, ...] | list[str],
 ) -> Method:
     """Bind ``scheme`` to the method that writes it; refuse a scheme that is already registered.
@@ -90,8 +83,6 @@ def register_method(
         or not all(isinstance(part, str) and part for part in collector)
     ):
         raise MethodRegistrationError("collector must be a (scope, key) pair of non-empty strings")
-    if not isinstance(accepts_evidence, bool):
-        raise MethodRegistrationError("accepts_evidence must be True or False; it is never defaulted")
     if not isinstance(documented_defaults, (tuple, list)) or not all(
         isinstance(name, str) and 1 <= len(name) <= MAX_DEFAULT_NAME for name in documented_defaults
     ):
@@ -104,7 +95,6 @@ def register_method(
         scheme=scheme,
         evaluator=evaluator,
         collector=collector,
-        accepts_evidence=accepts_evidence,
         documented_defaults=tuple(sorted(documented_defaults)),
     )
     existing = _REGISTRY.get(scheme)
@@ -145,20 +135,13 @@ def declared_defaults_back(scheme: str, names: object) -> bool:
     return all(isinstance(name, str) and name in method.documented_defaults for name in names)
 
 
-def evidence_accepted(scheme: str) -> bool:
-    """True when a person's evidence may back a factor on ``scheme``: unregistered, or registered with ``accepts_evidence``."""
-    method = _REGISTRY.get(scheme)
-    return method is None or method.accepts_evidence
-
-
 def method_input_problems(*, db_alias: str = "default") -> list[dict[str, Any]]:
     """Every evaluation with backing that backs nothing (`req-fedramp-20x-vdr-method-7`, `-9`).
 
     One row per evaluation and problem: ``evaluation_id``, ``scheme``, ``evaluator``, ``registered_evaluator`` (``None``
     when the scheme is unregistered) and ``problem``: ``unregistered_scheme`` or ``evaluator_mismatch`` for a
     ``CITES_INPUT`` edge or a named default, ``undeclared_default`` for a ``method_defaults`` name the method did not
-    declare, ``evidence_not_accepted`` for a ``CITES_FACTOR_EVIDENCE`` edge on a scheme registered with
-    ``accepts_evidence=False``, and ``retired_input_edge`` for an edge of the retired ``CITES_METHOD_INPUT`` type. Reads
+    declare, and ``retired_input_edge`` for an edge of the retired ``CITES_METHOD_INPUT`` type. Reads
     through ``tap_grid.gryphon.read_scope`` with the caller's ``db_alias``; writes nothing.
     """
     from tap_grid.gryphon import read_scope
@@ -169,7 +152,7 @@ def method_input_problems(*, db_alias: str = "default") -> list[dict[str, Any]]:
     cited: dict[str, set[str]] = {}  # evaluation id -> the backing edge types it carries
     for evaluation, edge_type in (
         read_scope.edge_relation(scope, db_alias=db_alias)
-        .filter(edge_type__in=[METHOD_INPUT_EDGE, FACTOR_EVIDENCE_EDGE, RETIRED_METHOD_INPUT_EDGE])
+        .filter(edge_type__in=[METHOD_INPUT_EDGE, RETIRED_METHOD_INPUT_EDGE])
         .values_list("from_entity_id", "edge_type")
     ):
         cited.setdefault(str(evaluation), set()).add(edge_type)
@@ -194,8 +177,6 @@ def method_input_problems(*, db_alias: str = "default") -> list[dict[str, Any]]:
             for names in defaults.values()
         ):
             problems.append("undeclared_default")
-        if FACTOR_EVIDENCE_EDGE in edges and method is not None and not method.accepts_evidence:
-            problems.append("evidence_not_accepted")
         if RETIRED_METHOD_INPUT_EDGE in edges:
             problems.append("retired_input_edge")
         out.extend(

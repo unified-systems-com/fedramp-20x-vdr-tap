@@ -30,7 +30,7 @@ on a `none` row), `programs` (the `{id, name}` of every program involved), and `
 `binary`, the package carrier's `{id, name, version}`; and `source_stream`, `source_route` and `source_unknown_reason`,
 the row's source package stream when the grid states it, how, or why not (`req-fedramp-20x-vdr-exposure-8`, `-9`), which
 the exposures key a source exposure on (`-exposure-7`). Open findings with a
-`CONCERNS_COMPLIANCE_VULNERABILITY` edge only, the set the VDR-max collector covers. It reads the edges of the types it
+`CONCERNS_COMPLIANCE_VULNERABILITY` edge only, the set the exposure collector covers. It reads the edges of the types it
 follows in bulk (not narrowed to the selected findings) and walks each runner's programs once; the result limit is applied
 after the rows are computed, so it bounds the answer and not the work. It has not been measured on a large grid.
 

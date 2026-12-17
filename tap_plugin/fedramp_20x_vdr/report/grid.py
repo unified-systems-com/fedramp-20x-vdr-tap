@@ -14,7 +14,8 @@ from datetime import datetime
 from typing import Any
 
 from ..deadlines import acceptance_hours, deadline_hours, evaluation_hours
-from ..evaluations import backed_factors
+from ..analysis import resolve_exploitability, resolve_reachability
+from ..evaluations import backed_pain
 from .records import ExceptionFacts, ExposureFacts, Timeframes
 
 EXPOSURE_TYPE = "fedramp_20x_vdr__vdr_exposure"
@@ -183,7 +184,8 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
     """Every exposure the grid holds, open and closed, with what its documents need, as of `generated_at`.
 
     An exposure is reported whether or not `scheme` evaluated it (`req-fedramp-20x-vdr-mapping`): with no
-    evaluation, its factors are unknown and omitted. Which records fall in which period is the report core's call.
+    evaluation, its PAIN is unknown and omitted. Its reachability and exploitability are the analysis resolutions,
+    the same under every scheme, and are omitted when no record covers it. Which records fall in which period is the report core's call.
     """
     from tap_plugin.compliance_core.models.compliance_exception import ComplianceException
     from tap_plugin.compliance_core.models.compliance_finding import ComplianceFinding
@@ -245,7 +247,9 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
     }
     for evaluation, exposure in _pairs(EVALUATES, sources=evaluations, targets=exposures, db_alias=db_alias):
         evaluation_of[exposure] = evaluation
-    backed = backed_factors(sorted(exposures), scheme=scheme, db_alias=db_alias)
+    pain_of = backed_pain(sorted(exposures), scheme=scheme, db_alias=db_alias)
+    reach_of = resolve_reachability(sorted(exposures), db_alias=db_alias)
+    exploit_of = resolve_exploitability(sorted(exposures), db_alias=db_alias)
 
     # History: one call per subject kind (req-fedramp-20x-vdr-report-action-6).
     # Every history is cut at generated_at, and the statuses below are read from it: the report is of one instant.
@@ -261,9 +265,13 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
             continue  # an exposure with no finding names nothing that can be reported
         fid = fids[0]
         finding = findings[fid]
-        factors = backed.get(xid, {})
         evaluation = evaluations.get(evaluation_of.get(xid, ""))
-        all_backed = evaluation is not None and all(factors.get(f) is not None for f in factors)
+        pain, reach, exploit = pain_of.get(xid), reach_of[xid], exploit_of[xid]
+        # Q201e: complete once the method backs PAIN and a record covers each flag; completed at the latest of the
+        # three (req-fedramp-20x-vdr-mapping-6).
+        completed_at = None
+        if evaluation is not None and pain is not None and reach.value is not None and exploit.value is not None:
+            completed_at = max(t for t in (evaluation.evaluated_at, reach.analyzed_at, exploit.analyzed_at) if t)
         if not exposure_history.get(xid):
             continue  # recorded only after generated_at: it did not exist at this report's instant
         status_of = {f: _value_at(finding_history.get(f, []), "status", findings[f].status) for f in fids}
@@ -332,10 +340,10 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
                 finding_name=finding.name or "",
                 vulnerabilities=tuple((v.vuln_id, v.title or "") for v in linked),
                 evaluated=evaluation is not None,
-                likely_exploitable=factors.get("likely_exploitable"),
-                internet_reachable=factors.get("internet_reachable"),
-                pain=factors.get("pain"),
-                evaluated_at=evaluation.evaluated_at if all_backed and evaluation is not None else None,
+                likely_exploitable=exploit.value,
+                internet_reachable=reach.value,
+                pain=pain,
+                evaluated_at=completed_at,
                 pain_versions=pain_versions,
                 closed_at=closed_at,
                 withdrawn_at=withdrawn_at,

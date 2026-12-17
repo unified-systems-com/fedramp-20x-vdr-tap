@@ -26,21 +26,6 @@
       "nodes": [
         {
           "entity": {
-            "entity_id": "01a222e8-7608-72a1-98b1-9ce12412daaf",
-            "entity_type": "run_configuration",
-            "name": "FedRAMP 20x VDR Max Evaluations",
-            "dimensions": {}
-          },
-          "node": {
-            "name": "FedRAMP 20x VDR Max Evaluations",
-            "description": "The vdr_max collector's only configuration; it has nothing to configure.",
-            "configurability": "not_configurable",
-            "settings": {},
-            "seeded_by": "plugin:fedramp_20x_vdr"
-          }
-        },
-        {
-          "entity": {
             "entity_id": "01a222e8-7608-72a1-98b1-9ce290fb5872",
             "entity_type": "run_configuration",
             "name": "FedRAMP 20x VDR Coverage Snapshot",
@@ -71,24 +56,6 @@
         }
       ],
       "edges": [
-        {
-          "entity": {
-            "entity_id": "01a222e8-7608-72a1-98b1-9ce4ee5aac86",
-            "entity_type": "edge",
-            "dimensions": {}
-          },
-          "edge": {
-            "edge_type": "CONFIGURES",
-            "properties": {},
-            "from_entity_id": "01a222e8-7608-72a1-98b1-9ce12412daaf",
-            "to_key": {
-              "entity_type": "collector",
-              "key": {
-                "collector_registry": "fedramp_20x_vdr:vdr_max"
-              }
-            }
-          }
-        },
         {
           "entity": {
             "entity_id": "01a222e8-7608-72a1-98b1-9ce5178d4a73",
