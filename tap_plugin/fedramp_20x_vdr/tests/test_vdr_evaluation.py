@@ -1,16 +1,14 @@
-"""The VDR evaluation and its edges (`req-fedramp-20x-vdr-evaluation`, `-evidence`, `-method-2`).
+"""The VDR evaluation and its edges (`req-fedramp-20x-vdr-evaluation`, `-method-2`).
 
 Creation through the service layer, required fields, the null convention (null = unobserved), the
 values `pain` accepts, the declared natural key proved through `grift_import`, and the edge types:
-endpoint rules, required properties, the closed factor and basis lists, and the `factor`
-discriminator that lets one evidence node (or one method input) back two factors of one evaluation.
-
-The checks that need the evaluation's edges to read back (a factor with no evidence, a key that
-disagrees with its finding) are Searches, shipped with the deadline work; they are not tested here.
+endpoint rules, required properties and the closed factor list (only `pain`). The evaluation carries
+PAIN alone: likely exploitability and internet reachability are analysis records (Q202c).
 """
 
 from __future__ import annotations
 
+import importlib
 import uuid
 from typing import Any
 
@@ -31,7 +29,6 @@ FINDING = "compliance_core__compliance_finding"
 EVIDENCE = "compliance_core__compliance_evidence"
 EXPOSURE = "fedramp_20x_vdr__vdr_exposure"
 EVALUATES = "EVALUATES_EXPOSURE__fedramp_20x_vdr"
-CITES = "CITES_FACTOR_EVIDENCE__fedramp_20x_vdr"
 CITES_INPUT = "CITES_INPUT__fedramp_20x_vdr"
 RETIRED_INPUT = "CITES_METHOD_INPUT__fedramp_20x_vdr"
 
@@ -55,7 +52,7 @@ EXPOSURE_KEY = {
     "container_ref": "",
 }
 EXPOSURE_PAYLOAD = {**EXPOSURE_KEY, "status": "open", "opened_at": "2026-11-29T00:00:00+00:00"}
-EVALUATION_PAYLOAD = {**EXPOSURE_KEY, "scheme": "max"}
+EVALUATION_PAYLOAD = {**EXPOSURE_KEY, "scheme": "algo"}
 
 
 def _create(type_slug: str, payload: dict[str, Any]) -> Any:
@@ -112,12 +109,12 @@ class TestNodes:
     def test_the_method_columns_store_defaults_and_the_configuration(self) -> None:
         payload = {
             **EVALUATION_PAYLOAD,
-            "method_defaults": {"pain": ["a_default"], "likely_exploitable": ["b_default"]},
+            "method_defaults": {"pain": ["a_default", "b_default"]},
             "run_configuration_id": "01a22858-762f-7149-aab4-9e27434921ba",
             "run_configuration_version": 3,
         }
         row = _create(EVALUATION, payload)
-        assert row.method_defaults == {"pain": ["a_default"], "likely_exploitable": ["b_default"]}
+        assert row.method_defaults == {"pain": ["a_default", "b_default"]}
         assert (str(row.run_configuration_id), row.run_configuration_version) == ("01a22858-762f-7149-aab4-9e27434921ba", 3)
 
     @pytest.mark.spec("req-fedramp-20x-vdr-method-6")
@@ -125,6 +122,8 @@ class TestNodes:
         "bad",
         [
             {"method_defaults": {"severity": ["x"]}},
+            {"method_defaults": {"likely_exploitable": ["x"]}},
+            {"method_defaults": {"internet_reachable": ["x"]}},
             {"method_defaults": {"pain": []}},
             {"method_defaults": {"pain": ["x", "x"]}},
             {"method_defaults": {"pain": "x"}},
@@ -172,7 +171,7 @@ class TestNodes:
     def test_an_unwritten_field_is_unobserved(self) -> None:
         """req-fedramp-20x-vdr-evaluation-2: null is "no one has looked", never false, N5 or ""."""
         node = _create(EVALUATION, EVALUATION_PAYLOAD)
-        for field in ("likely_exploitable", "internet_reachable", "pain", "evaluator", "evaluated_at", "rationale"):
+        for field in ("pain", "evaluator", "evaluated_at", "rationale"):
             assert getattr(node, field) is None, field
 
     def test_a_written_value_round_trips(self) -> None:
@@ -180,14 +179,13 @@ class TestNodes:
             EVALUATION,
             {
                 **EVALUATION_PAYLOAD,
-                "likely_exploitable": False,
-                "internet_reachable": True,
+                "pain": "N2",
                 "evaluator": "a.reviewer",
                 "evaluated_at": "2026-10-19T09:00:00+00:00",
                 "rationale": "Reached only through the proxy.",
             },
         )
-        assert node.likely_exploitable is False and node.internet_reachable is True
+        assert node.pain == "N2"
         assert node.evaluated_at.isoformat() == "2026-10-19T09:00:00+00:00"
 
     @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-3")
@@ -198,14 +196,12 @@ class TestNodes:
             {"pain": "n5"},
             {"pain": ""},
             {"pain": 5},
-            {"likely_exploitable": "no"},
-            {"internet_reachable": 1},
             {"evaluated_at": "yesterday"},
             {"evaluator": 7},
         ],
     )
     def test_values_are_checked(self, bad: dict[str, Any]) -> None:
-        """req-fedramp-20x-vdr-evaluation-3: pain outside N0 to N5, a non-boolean factor, a bad date-time is refused."""
+        """req-fedramp-20x-vdr-evaluation-3: pain outside N0 to N5, a bad evaluator or date-time is refused."""
         assert not create_node(EVALUATION, {**EVALUATION_PAYLOAD, **bad}).success
 
     @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-6")
@@ -222,13 +218,13 @@ class TestIdentity:
     def test_two_writes_for_one_exposure_are_one_node(self) -> None:
         name = f"VDR {FINDING_PAYLOAD['source_key']}"
         ids = []
-        for fields in (EVALUATION_PAYLOAD, {**EVALUATION_PAYLOAD, "likely_exploitable": False}):
+        for fields in (EVALUATION_PAYLOAD, {**EVALUATION_PAYLOAD, "pain": "N1"}):
             result = grift_import(_doc([_ref_node("n", EVALUATION, fields, name=name)]))
             assert result.success, result.errors
             ids.append(result.imported_batches[0].resolved_refs["n"])
         assert ids[0] == ids[1]
         assert get_model_class(EVALUATION).objects.live().count() == 1
-        assert get_model_class(EVALUATION).objects.live().get().likely_exploitable is False
+        assert get_model_class(EVALUATION).objects.live().get().pain == "N1"
 
     @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-1")
     def test_two_findings_are_two_evaluations(self) -> None:
@@ -241,7 +237,7 @@ class TestIdentity:
     def test_one_finding_in_two_containers_is_two_evaluations_per_scheme(self) -> None:
         for container in ("c1", "c2"):
             fields = {**EVALUATION_PAYLOAD, "owner_kind": "container", "owner_ref": container, "container_ref": container}
-            for scheme in ("max", "algo"):
+            for scheme in ("algo", "other"):
                 assert grift_import(_doc([_ref_node("n", EVALUATION, {**fields, "scheme": scheme}, name="VDR x")])).success
         assert get_model_class(EVALUATION).objects.live().count() == 4
 
@@ -260,7 +256,7 @@ class TestIdentity:
         name = f"VDR {FINDING_PAYLOAD['source_key']}"
         populated = {
             **EVALUATION_PAYLOAD,
-            "likely_exploitable": False,
+            "pain": "N1",
             "evaluator": "a.reviewer",
             "rationale": "Only reachable through the proxy.",
         }
@@ -268,11 +264,11 @@ class TestIdentity:
         assert grift_import(_doc([_ref_node("n", EVALUATION, EVALUATION_PAYLOAD, name=name)])).success
         row = get_model_class(EVALUATION).objects.live().get()
         if keeps_omitted_fields:
-            assert row.likely_exploitable is False
+            assert row.pain == "N1"
             assert row.evaluator == "a.reviewer"
             assert row.rationale == "Only reachable through the proxy."
         else:
-            assert row.likely_exploitable is None and row.evaluator is None and row.rationale is None
+            assert row.pain is None and row.evaluator is None and row.rationale is None
 
 
 @pytest.mark.django_db
@@ -308,7 +304,7 @@ class TestEdges:
     def test_a_method_input_is_cited_for_its_factors_to_any_node(self) -> None:
         n = self._nodes()
         for target in ("evidence", "other", "finding"):
-            factors = ["pain", "likely_exploitable"]
+            factors = ["pain"]
             edge = create_edge(n["evaluation"].entity, n[target].entity, CITES_INPUT, properties={"factors": factors})
             assert edge.properties == {"factors": factors}
             assert dimension_view(edge.entity).get("fedramp.rule") == "vdr"
@@ -323,6 +319,9 @@ class TestEdges:
             {"factors": "pain"},
             {"factors": ["severity"]},
             {"factors": ["pain", "pain"]},
+            {"factors": ["likely_exploitable"]},
+            {"factors": ["internet_reachable"]},
+            {"factors": ["pain", "likely_exploitable"]},
             {"factors": ["pain"], "basis": "code_not_present"},
         ],
     )
@@ -332,17 +331,17 @@ class TestEdges:
             create_edge(n["evaluation"].entity, n["evidence"].entity, CITES_INPUT, properties=bad)
 
     @pytest.mark.spec("req-fedramp-20x-vdr-method-2")
-    def test_one_input_cited_for_two_factors_is_one_edge(self) -> None:
+    def test_a_resent_input_is_one_edge(self) -> None:
         nodes = [
             _ref_node("e", EVALUATION, EVALUATION_PAYLOAD, name=f"VDR {FINDING_PAYLOAD['source_key']}"),
             _ref_node("v", EVIDENCE, EVIDENCE_PAYLOAD),
         ]
-        edges = [_ref_edge("c1", "e", "v", CITES_INPUT, factors=["pain", "likely_exploitable"])]
+        edges = [_ref_edge("c1", "e", "v", CITES_INPUT, factors=["pain"])]
         for _ in range(2):  # re-sent, it is found again by (type, evaluation, input): one edge, not two
             result = grift_import(_doc(nodes, edges))
             assert result.success, result.errors
         (edge,) = Edge.objects.filter(edge_type=CITES_INPUT)
-        assert edge.properties == {"factors": ["pain", "likely_exploitable"]}
+        assert edge.properties == {"factors": ["pain"]}
 
     @pytest.mark.spec("req-fedramp-20x-vdr-method-9")
     def test_the_retired_type_still_reads_its_old_shape(self) -> None:
@@ -359,7 +358,7 @@ class TestEdges:
         ("src", "edge", "props"),
         [
             ("finding", EVALUATES, {}),
-            ("evidence", CITES, {"factor": "likely_exploitable", "basis": "code_not_present"}),
+            ("evidence", CITES_INPUT, {"factors": ["pain"]}),
             ("other", EVALUATES, {}),
         ],
     )
@@ -388,60 +387,6 @@ class TestEdges:
         with pytest.raises(InvalidEdgeError):
             create_edge(n["evaluation"].entity, row.entity, EVALUATES)
 
-    def test_evidence_is_cited_with_a_factor_and_a_basis(self) -> None:
-        """req-fedramp-20x-vdr-evidence-1."""
-        n = self._nodes()
-        edge = create_edge(
-            n["evaluation"].entity,
-            n["evidence"].entity,
-            CITES,
-            properties={"factor": "internet_reachable", "basis": "protected_at_perimeter", "note": "WAF"},
-        )
-        assert edge.properties["factor"] == "internet_reachable"
-        assert dimension_view(edge.entity).get("fedramp.rule") == "vdr"
-
-    @pytest.mark.parametrize(
-        "bad",
-        [
-            {},
-            {"factor": "likely_exploitable"},
-            {"basis": "code_not_present"},
-            {"factor": "pain", "basis": "code_not_present"},
-            {"factor": "severity", "basis": "code_not_present"},
-            {"factor": "likely_exploitable", "basis": "we looked"},
-            {"factor": "likely_exploitable", "basis": "code_not_present", "extra": "x"},
-        ],
-    )
-    def test_evidence_without_a_valid_factor_and_basis_is_refused(self, bad: dict[str, Any]) -> None:
-        """req-fedramp-20x-vdr-evidence-1 and -6: pain is refused until it has a basis list."""
-        n = self._nodes()
-        with pytest.raises(Exception, match=r"(?i)propert|schema|valid|required"):
-            create_edge(n["evaluation"].entity, n["evidence"].entity, CITES, properties=bad)
-
-    def test_one_evidence_node_can_support_both_factors_as_two_edges(self) -> None:
-        """req-fedramp-20x-vdr-evidence-2: the factor is the discriminator."""
-        nodes = [
-            _ref_node("e", EVALUATION, EVALUATION_PAYLOAD, name=f"VDR {FINDING_PAYLOAD['source_key']}"),
-            _ref_node("v", EVIDENCE, EVIDENCE_PAYLOAD),
-        ]
-        both = [
-            _ref_edge("c1", "e", "v", CITES, factor="likely_exploitable", basis="code_not_reachable"),
-            _ref_edge("c2", "e", "v", CITES, factor="internet_reachable", basis="protected_at_perimeter"),
-        ]
-        assert grift_import(_doc(nodes, both)).success
-        assert Edge.objects.filter(edge_type=CITES).count() == 2
-
-    def test_citing_the_same_evidence_twice_for_one_factor_is_one_edge(self) -> None:
-        nodes = [
-            _ref_node("e", EVALUATION, EVALUATION_PAYLOAD, name=f"VDR {FINDING_PAYLOAD['source_key']}"),
-            _ref_node("v", EVIDENCE, EVIDENCE_PAYLOAD),
-        ]
-        edges = [_ref_edge("c", "e", "v", CITES, factor="likely_exploitable", basis="code_not_reachable")]
-        for _ in range(2):
-            result = grift_import(_doc(nodes, edges))
-            assert result.success, result.errors
-        assert Edge.objects.filter(edge_type=CITES).count() == 1
-
     def test_a_resent_evaluates_edge_is_the_same_edge(self) -> None:
         nodes = [
             _ref_node("e", EVALUATION, EVALUATION_PAYLOAD, name=f"VDR {FINDING_PAYLOAD['source_key']}"),
@@ -452,3 +397,54 @@ class TestEdges:
             result = grift_import(_doc(nodes, edges))
             assert result.success, result.errors
         assert Edge.objects.filter(edge_type=EVALUATES).count() == 1
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
+class TestPainOnly:
+    """req-fedramp-20x-vdr-evaluation-10: the evaluation carries PAIN only, and 0008 will not drop the flags from a
+    populated table."""
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-10")
+    def test_the_evaluation_has_no_flag_fields(self) -> None:
+        fields = {f.name for f in get_model_class(EVALUATION)._meta.get_fields()}
+        assert not fields & {"likely_exploitable", "internet_reachable"}
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-10")
+    @pytest.mark.parametrize("flag", ["likely_exploitable", "internet_reachable"])
+    @pytest.mark.parametrize("value", [True, False, None])
+    def test_a_write_naming_a_flag_is_refused(self, flag: str, value: bool | None) -> None:
+        assert not create_node(EVALUATION, {**EVALUATION_PAYLOAD, flag: value}).success
+        assert not get_model_class(EVALUATION).objects.exists()
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-10")
+    def test_the_factor_evidence_edge_type_is_gone(self) -> None:
+        import tomllib
+        from pathlib import Path
+
+        package = Path(__file__).resolve().parents[1]
+        manifest = tomllib.loads((package / "tap-plugin.toml").read_text())
+        assert "CITES_FACTOR_EVIDENCE__fedramp_20x_vdr" not in manifest["edges"]
+        assert not (package / "edges" / "CITES_FACTOR_EVIDENCE__fedramp_20x_vdr.edge.json").exists()
+        assert not list((package / "data").glob("evidence_basis*.json"))
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-evaluation-10")
+    def test_migration_0008_refuses_a_populated_table_and_passes_an_empty_one(self) -> None:
+        """The test database is built from the models, so the guard is called directly with the live app registry
+        standing in for the historical one (it reads only the row count), as for 0002."""
+        from django.apps import apps
+        from django.db import migrations
+
+        migration = importlib.import_module("tap_plugin.fedramp_20x_vdr.migrations.0008_evaluation_pain_only")
+        first = migration.Migration.operations[0]
+        assert isinstance(first, migrations.RunPython) and first.code is migration.refuse_populated_evaluations
+        removed = {(op.model_name, op.name) for op in migration.Migration.operations[1:]}
+        assert removed == {
+            (model, flag)
+            for model in ("vdrevaluation", "historicalvdrevaluation")
+            for flag in ("likely_exploitable", "internet_reachable")
+        }
+        migration.refuse_populated_evaluations(apps, None)  # empty: passes
+        _create(EVALUATION, EVALUATION_PAYLOAD)
+        with pytest.raises(migration.EvaluationsPresent, match=r"1 vdr_evaluation row") as refused:
+            migration.refuse_populated_evaluations(apps, None)
+        assert "Reload the grid" in str(refused.value)

@@ -331,7 +331,7 @@ class TestFactorSources:
         from tap_plugin.fedramp_20x_vdr.tests.grid import back_with_input, evaluation
 
         method_registry.register_method(
-            scheme="algo", evaluator="algo", collector=("tests", "algo"), accepts_evidence=False, documented_defaults=()
+            scheme="algo", evaluator="algo", collector=("tests", "algo"), documented_defaults=()
         )
         e = Estate()
         made = record(REACH, "person:alice", False, e.on_host)

@@ -13,7 +13,15 @@ from typing import Any
 import pytest
 import tap_plugin.compliance_core.models as compliance  # noqa: F401 - trigger model registration
 import tap_plugin.fedramp_20x_vdr.models as vdr
-from tap_plugin.fedramp_20x_vdr.tests.grid import back_with_input, evaluation, exposure, finding, node
+from tap_plugin.fedramp_20x_vdr.tests.grid import (
+    back_with_input,
+    evaluation,
+    exploitability,
+    exposure,
+    finding,
+    node,
+    reachability,
+)
 
 from tap_grid.grift import grift_import
 from tap_grid.models import Edge, Entity
@@ -51,7 +59,7 @@ def seeded(tmp_path: Path, settings: Any, method_registry: Any) -> Any:
     LocalBackend(root).initialise()
     settings.TAP_FILES_ROOT = str(root)
     method_registry.register_method(
-        scheme="algo", evaluator="algo", collector=("tests", "algo"), accepts_evidence=False, documented_defaults=()
+        scheme="algo", evaluator="algo", collector=("tests", "algo"), documented_defaults=()
     )
     with acting_as(get_builtin_actor(BOOTLOADER)):
         reconcile_action_nodes()
@@ -98,8 +106,10 @@ def _rated(key: str, cve: str, pain: str, **eval_fields: Any) -> tuple[Entity, E
     f = finding(key, first_detected_at="2026-11-01T00:00:00+00:00")
     _vuln(f, cve)
     x = exposure(f)
-    e = evaluation(x, "algo", likely_exploitable=True, internet_reachable=True, pain=pain, **EVALUATED, **eval_fields)
-    back_with_input(e, ["likely_exploitable", "internet_reachable", "pain"])
+    e = evaluation(x, "algo", pain=pain, **EVALUATED, **eval_fields)
+    back_with_input(e, "pain")
+    reachability(x, True)
+    exploitability(x, True)
     return f, x
 
 
@@ -658,9 +668,91 @@ def test_the_configuration_takes_the_class_in_either_case() -> None:
     from tap_plugin.fedramp_20x_vdr.actions.vdr_report import action as module
 
     settings = {"fedramp_id": "FR1", "certification_package_overview_uri": "https://example.com/p", "fedramp_class": "C",
-                "scheme": "max", "reporting_start": "2026-01-01T00:00:00Z"}  # fmt: skip
+                "scheme": "algo", "reporting_start": "2026-01-01T00:00:00Z"}  # fmt: skip
     jsonschema.validate(settings, module.CONFIG_SCHEMA)
     assert module._settings(settings)["fedramp_class"] == "c"  # noqa: SLF001
     assert module.VdrReportAction.CONFIG_SCHEMA_VERSION == 1
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({**settings, "fedramp_class": "E"}, module.CONFIG_SCHEMA)
+
+
+class TestEvaluationCompletedAt:
+    """Q201e: complete once the method backs PAIN and a reachability and an exploitability record cover the exposure;
+    completed at the latest of the evaluation's `evaluated_at` and the deciding records' `analyzed_at`."""
+
+    @staticmethod
+    def _facts(x: Entity) -> Any:
+        from datetime import UTC, datetime
+
+        from tap_plugin.fedramp_20x_vdr.report.grid import exposure_facts
+
+        row = vdr.VdrExposure.objects.get(entity=x)
+        [found] = [f for f in exposure_facts("algo", datetime.now(UTC), db_alias="default") if f.key["finding_source_key"] == row.finding_source_key]
+        return found
+
+    @staticmethod
+    def _exposure(key: str) -> Entity:
+        f = finding(key, first_detected_at="2026-11-01T00:00:00+00:00")
+        _vuln(f, f"CVE-2099-{key}")
+        return exposure(f)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-4")
+    @pytest.mark.spec("req-fedramp-20x-vdr-deadlines-6")
+    @pytest.mark.parametrize(
+        ("evaluated_at", "reach_at", "exploit_at", "latest"),
+        [
+            ("2026-11-29T09:00:00+00:00", "2026-11-02T00:00:00+00:00", "2026-11-03T00:00:00+00:00", "2026-11-29T09:00:00+00:00"),
+            ("2026-11-29T09:00:00+00:00", "2026-12-01T00:00:00+00:00", "2026-11-03T00:00:00+00:00", "2026-12-01T00:00:00+00:00"),
+            ("2026-11-29T09:00:00+00:00", "2026-11-02T00:00:00+00:00", "2026-12-02T00:00:00+00:00", "2026-12-02T00:00:00+00:00"),
+        ],
+    )
+    def test_it_is_the_latest_of_the_three_times(self, evaluated_at: str, reach_at: str, exploit_at: str, latest: str) -> None:
+        from datetime import datetime
+
+        x = self._exposure("0101")
+        back_with_input(evaluation(x, "algo", pain="N3", evaluator="algo", evaluated_at=evaluated_at), "pain")
+        reachability(x, False, analyzed_at=reach_at)
+        exploitability(x, True, analyzed_at=exploit_at)
+        facts = self._facts(x)
+        assert (facts.pain, facts.internet_reachable, facts.likely_exploitable) == ("N3", False, True)
+        assert facts.evaluated_at == datetime.fromisoformat(latest)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-4")
+    @pytest.mark.spec("req-fedramp-20x-vdr-deadlines-6")
+    @pytest.mark.parametrize("missing", ["pain", "reachability", "exploitability", "evaluation"])
+    def test_it_is_absent_when_any_one_is_missing(self, missing: str) -> None:
+        from datetime import UTC, datetime, timedelta
+
+        from tap_plugin.fedramp_20x_vdr.report.grid import timeframes
+        from tap_plugin.fedramp_20x_vdr.report.records import build_documents
+
+        x = self._exposure("0102")
+        if missing != "evaluation":
+            e = evaluation(x, "algo", pain="N3", **EVALUATED)
+            if missing != "pain":
+                back_with_input(e, "pain")
+        if missing != "reachability":
+            reachability(x, False)
+        if missing != "exploitability":
+            exploitability(x, True)
+        facts = self._facts(x)
+        assert facts.evaluated_at is None
+        now = datetime.now(UTC)
+        docs = build_documents(
+            [facts], uri="https://example.com/cpo", periods={"vdt": (now - timedelta(days=30), now), "avi": (now - timedelta(days=30), now)},
+            generated_at=now, tf=timeframes("b", db_alias="default"), scheme="algo",
+        )  # fmt: skip
+        [record] = docs.vdt["vulnerabilities"]
+        assert "evaluationCompletedAt" not in record
+        text = record["supplementaryRiskInformation"]
+        assert ("Internet reachability not analyzed" in text) is (missing == "reachability")
+        assert ("Likely exploitability not analyzed" in text) is (missing == "exploitability")
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-reachability-5")
+    @pytest.mark.spec("req-fedramp-20x-vdr-exploitability-3")
+    def test_the_flags_are_the_records_whether_or_not_the_scheme_evaluated(self) -> None:
+        x = self._exposure("0103")  # no evaluation under algo
+        reachability(x, False)
+        exploitability(x, False)
+        facts = self._facts(x)
+        assert (facts.evaluated, facts.pain, facts.internet_reachable, facts.likely_exploitable) == (False, None, False, False)

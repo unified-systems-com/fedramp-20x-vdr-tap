@@ -5,9 +5,8 @@ Spec: specs/spec-fedramp-20x-vdr-v0.md (req-fedramp-20x-vdr-schemas, -mapping, -
 
 from __future__ import annotations
 
-import json
-
 import hashlib
+import json
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -43,7 +42,7 @@ def _exc(kind, justification=None, description="reason", since=NOW - timedelta(d
 def _docs(*facts, limit=None, generated_at=NOW):
     periods = {"vdt": (NOW - timedelta(days=30), generated_at), "avi": (NOW - timedelta(days=30), generated_at)}
     return r.build_documents(
-        facts, uri="https://example.com/cpo", periods=periods, generated_at=generated_at, tf=_tf(), scheme="max", limit=limit,
+        facts, uri="https://example.com/cpo", periods=periods, generated_at=generated_at, tf=_tf(), scheme="algo", limit=limit,
     )
 
 
@@ -232,8 +231,23 @@ class TestMapping:
         rec = _docs(_facts(evaluated=False)).vdt["vulnerabilities"][0]
         for absent in ("currentRating", "isLikelyExploitable", "isInternetReachable", "evaluationCompletedAt"):
             assert absent not in rec
-        assert "Not evaluated under scheme max" in rec["supplementaryRiskInformation"]
+        assert "Not evaluated under scheme algo" in rec["supplementaryRiskInformation"]
         assert "overdueStatus" in rec
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-4")
+    @pytest.mark.parametrize("evaluated", [True, False])
+    def test_each_missing_record_is_named_evaluated_or_not(self, evaluated):
+        text = _docs(_facts(evaluated=evaluated, pain="N2" if evaluated else None)).vdt["vulnerabilities"][0]["supplementaryRiskInformation"]
+        assert "Likely exploitability not analyzed" in text and "Internet reachability not analyzed" in text
+        assert "LEV not evaluated" not in text and "IRV not evaluated" not in text
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-4")
+    @pytest.mark.parametrize("evaluated", [True, False])
+    def test_a_covering_record_names_nothing_and_fills_the_flag(self, evaluated):
+        rec = _docs(_facts(evaluated=evaluated, likely_exploitable=False, internet_reachable=True)).vdt["vulnerabilities"][0]
+        text = rec["supplementaryRiskInformation"]
+        assert "not analyzed" not in text
+        assert (rec["isLikelyExploitable"], rec["isInternetReachable"]) == (False, True)
 
     @pytest.mark.spec("req-fedramp-20x-vdr-mapping-14")
     def test_unevaluated_closed_inside_the_period_and_in_mrh(self):
@@ -249,7 +263,6 @@ class TestMapping:
         (_facts(exceptions=(_exc("not-affected", "component-not-present"),)), r.FALSE_POSITIVE),
         (_facts(open=False, closed_at=NOW), r.REMEDIATED),
         (_facts(exceptions=(_exc("not-affected", "inline-mitigations-already-exist"),)), r.FULLY_MITIGATED),
-        (_facts(pain="N0", exceptions=(_exc("mitigated"),)), r.FULLY_MITIGATED),
         (_facts(exceptions=(_exc("accepted-risk"),)), r.ACCEPTED),
         (_facts(exceptions=(_exc("operational-requirement"),)), r.ACCEPTED),
         (_facts(exceptions=(_exc("mitigated"),)), r.PARTIALLY_MITIGATED),
@@ -261,6 +274,13 @@ class TestMapping:
     ])
     def test_disposition_table(self, facts, expected):
         assert r.disposition(facts, NOW, _tf()).value == expected
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-5")
+    @pytest.mark.parametrize("pain", ["N0", "N1", None])
+    def test_a_mitigated_exception_is_partially_mitigated_even_with_a_backed_n0(self, pain):
+        """Q200: PAIN never makes a mitigated exposure fully mitigated; only an inline-mitigations not-affected does."""
+        facts = _facts(evaluated=True, pain=pain, exceptions=(_exc("mitigated"),))
+        assert r.disposition(facts, NOW, _tf()).value == r.PARTIALLY_MITIGATED
 
     @pytest.mark.spec("req-fedramp-20x-vdr-mapping-6")
     def test_accepted_two_ways(self):
@@ -363,7 +383,7 @@ class TestDocuments:
     def test_a_period_that_does_not_run_forward_is_refused(self):
         with pytest.raises(ValueError, match="does not run forward"):
             r.build_documents([], uri="https://example.com/cpo", periods={"vdt": (NOW, NOW), "avi": (NOW - timedelta(days=1), NOW)},
-                              generated_at=NOW, tf=_tf(), scheme="max")
+                              generated_at=NOW, tf=_tf(), scheme="algo")
 
     def test_full_record_validates(self):
         facts = _facts(

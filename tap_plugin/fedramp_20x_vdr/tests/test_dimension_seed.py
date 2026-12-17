@@ -83,11 +83,8 @@ def _declared_keys() -> set[str]:
 
 
 def test_every_declared_key_has_a_dimension_node() -> None:
-    from tap_plugin.fedramp_20x_vdr.collectors.vdr_max import collector
-
     names = {n["node"]["name"] for n in _dimension_nodes()}
-    # The collector stamps its own map (vdr.scheme is on no type's defaults), so it is read here too.
-    missing = (_declared_keys() | set(collector.DIMENSIONS)) - names
+    missing = _declared_keys() - names
     assert not missing, f"declared dimension keys with no Dimension node in {SEED.name}: {sorted(missing)}"
 
 

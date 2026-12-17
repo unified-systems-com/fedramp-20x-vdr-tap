@@ -16,29 +16,27 @@ METHOD = {"evaluated_at": "2026-11-29T09:00:00+00:00"}
 class TestRegistry:
     @pytest.mark.spec("req-fedramp-20x-vdr-method-7")
     def test_a_second_method_for_a_registered_scheme_is_refused(self, method_registry: Any) -> None:
-        method_registry.register_method(scheme="algo", evaluator="algo", collector=("algo_plugin", "algo"), accepts_evidence=False, documented_defaults=())
+        method_registry.register_method(scheme="algo", evaluator="algo", collector=("algo_plugin", "algo"), documented_defaults=())
         with pytest.raises(MethodRegistrationError, match="already registered"):
-            method_registry.register_method(scheme="algo", evaluator="impostor", collector=("other", "algo"), accepts_evidence=False, documented_defaults=())
+            method_registry.register_method(scheme="algo", evaluator="impostor", collector=("other", "algo"), documented_defaults=())
         assert method_registry.registered_method("algo").evaluator == "algo"
 
     def test_the_identical_registration_again_is_the_same_method(self, method_registry: Any) -> None:
-        first = method_registry.register_method(scheme="algo", evaluator="algo", collector=("p", "k"), accepts_evidence=False, documented_defaults=())
-        assert method_registry.register_method(scheme="algo", evaluator="algo", collector=("p", "k"), accepts_evidence=False, documented_defaults=()) == first
+        first = method_registry.register_method(scheme="algo", evaluator="algo", collector=("p", "k"), documented_defaults=())
+        assert method_registry.register_method(scheme="algo", evaluator="algo", collector=("p", "k"), documented_defaults=()) == first
 
     @pytest.mark.parametrize(
         "bad",
         [
-            {"scheme": "", "evaluator": "e", "collector": ("p", "k"), "accepts_evidence": False, "documented_defaults": ()},
-            {"scheme": "x" * 65, "evaluator": "e", "collector": ("p", "k"), "accepts_evidence": False, "documented_defaults": ()},
-            {"scheme": "s", "evaluator": "", "collector": ("p", "k"), "accepts_evidence": False, "documented_defaults": ()},
-            {"scheme": "s", "evaluator": "e", "collector": ("p",), "accepts_evidence": False, "documented_defaults": ()},
-            {"scheme": "s", "evaluator": "e", "collector": "p:k", "accepts_evidence": False, "documented_defaults": ()},
-            {"scheme": "s", "evaluator": "e", "collector": ("p", "k"), "accepts_evidence": None, "documented_defaults": ()},
-            {"scheme": "s", "evaluator": "e", "collector": ("p", "k"), "accepts_evidence": "yes", "documented_defaults": ()},
-            {"scheme": "s", "evaluator": "e", "collector": ("p", "k"), "accepts_evidence": False, "documented_defaults": None},
-            {"scheme": "s", "evaluator": "e", "collector": ("p", "k"), "accepts_evidence": False, "documented_defaults": "a"},
-            {"scheme": "s", "evaluator": "e", "collector": ("p", "k"), "accepts_evidence": False, "documented_defaults": ("",)},
-            {"scheme": "s", "evaluator": "e", "collector": ("p", "k"), "accepts_evidence": False, "documented_defaults": ("a", "a")},
+            {"scheme": "", "evaluator": "e", "collector": ("p", "k"), "documented_defaults": ()},
+            {"scheme": "x" * 65, "evaluator": "e", "collector": ("p", "k"), "documented_defaults": ()},
+            {"scheme": "s", "evaluator": "", "collector": ("p", "k"), "documented_defaults": ()},
+            {"scheme": "s", "evaluator": "e", "collector": ("p",), "documented_defaults": ()},
+            {"scheme": "s", "evaluator": "e", "collector": "p:k", "documented_defaults": ()},
+            {"scheme": "s", "evaluator": "e", "collector": ("p", "k"), "documented_defaults": None},
+            {"scheme": "s", "evaluator": "e", "collector": ("p", "k"), "documented_defaults": "a"},
+            {"scheme": "s", "evaluator": "e", "collector": ("p", "k"), "documented_defaults": ("",)},
+            {"scheme": "s", "evaluator": "e", "collector": ("p", "k"), "documented_defaults": ("a", "a")},
         ],
     )
     def test_a_malformed_registration_is_refused(self, method_registry: Any, bad: dict[str, Any]) -> None:
@@ -46,31 +44,36 @@ class TestRegistry:
             method_registry.register_method(**bad)
 
     @pytest.mark.spec("req-fedramp-20x-vdr-method-7")
-    def test_accepts_evidence_is_required_never_defaulted(self, method_registry: Any) -> None:
+    @pytest.mark.parametrize("accepts", [True, False])
+    def test_accepts_evidence_is_no_longer_taken(self, method_registry: Any, accepts: bool) -> None:
+        """A person's evidence backs nothing on any scheme (Q202c), so there is nothing for a method to accept."""
         with pytest.raises(TypeError, match="accepts_evidence"):
-            method_registry.register_method(scheme="s", evaluator="e", collector=("p", "k"), documented_defaults=())  # type: ignore[call-arg]
+            method_registry.register_method(  # type: ignore[call-arg]
+                scheme="s", evaluator="e", collector=("p", "k"), accepts_evidence=accepts, documented_defaults=()
+            )
         assert method_registry.registered_method("s") is None
+        assert not hasattr(method_registry, "evidence_accepted")
 
     @pytest.mark.spec("req-fedramp-20x-vdr-method-6")
     def test_documented_defaults_are_required_never_defaulted(self, method_registry: Any) -> None:
         with pytest.raises(TypeError, match="documented_defaults"):
-            method_registry.register_method(scheme="s", evaluator="e", collector=("p", "k"), accepts_evidence=False)  # type: ignore[call-arg]
+            method_registry.register_method(scheme="s", evaluator="e", collector=("p", "k"))  # type: ignore[call-arg]
         assert method_registry.registered_method("s") is None
 
     @pytest.mark.spec("req-fedramp-20x-vdr-method")
-    def test_vdr_max_registers_max_at_ready(self) -> None:
-        from tap_plugin.fedramp_20x_vdr.methods import registered_method
+    def test_the_plugin_registers_no_method_of_its_own(self) -> None:
+        """vdr_max is gone: no scheme is the plugin's, so no scheme is a default (Q198)."""
+        from tap_plugin.fedramp_20x_vdr.methods import _REGISTRY
 
-        method = registered_method("max")
-        assert method is not None and method.collector == ("fedramp_20x_vdr", "vdr_max")
-        assert method.accepts_evidence is True
+        assert not any(m.collector[0] == "fedramp_20x_vdr" for m in _REGISTRY.values())
+        assert "max" not in _REGISTRY
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
 class TestCheck:
     @pytest.mark.spec("req-fedramp-20x-vdr-method-7")
     def test_the_check_reports_inputs_on_unregistered_schemes_and_mismatched_evaluators(self, method_registry: Any) -> None:
-        method_registry.register_method(scheme="algo", evaluator="algo", collector=("p", "k"), accepts_evidence=False, documented_defaults=())
+        method_registry.register_method(scheme="algo", evaluator="algo", collector=("p", "k"), documented_defaults=())
         good = evaluation(exposure(finding("good")), "algo", pain="N2", evaluator="algo", **METHOD)
         stranger = evaluation(exposure(finding("stranger")), "ghost", pain="N2", evaluator="ghost", **METHOD)
         impostor = evaluation(exposure(finding("impostor")), "algo", pain="N2", evaluator="impostor", **METHOD)
@@ -90,7 +93,7 @@ class TestCheck:
         from tap_grid.services import create_edge
 
         method_registry.register_method(
-            scheme="algo", evaluator="algo", collector=("p", "k"), accepts_evidence=False, documented_defaults=("known",)
+            scheme="algo", evaluator="algo", collector=("p", "k"), documented_defaults=("known",)
         )
         fine = evaluation(exposure(finding("fine")), "algo", pain="N5", evaluator="algo", method_defaults={"pain": ["known"]}, **METHOD)
         made_up = evaluation(exposure(finding("made_up")), "algo", pain="N5", evaluator="algo", method_defaults={"pain": ["other"]}, **METHOD)
@@ -101,19 +104,20 @@ class TestCheck:
         assert str(fine.pk) not in {e for e, _ in got}
 
     @pytest.mark.spec("req-fedramp-20x-vdr-method-7")
-    def test_the_check_reports_evidence_on_a_scheme_that_does_not_accept_it(self, method_registry: Any) -> None:
-        from tap_plugin.fedramp_20x_vdr.tests.grid import back_with_evidence
+    def test_the_check_has_no_evidence_problem(self, method_registry: Any) -> None:
+        """`evidence_not_accepted` is gone with CITES_FACTOR_EVIDENCE: the edge type cannot be written, and an evaluation
+        a person filled in on a registered scheme, with no method backing, is no problem for the check."""
+        import inspect
 
-        method_registry.register_method(scheme="algo", evaluator="algo", collector=("p", "k"), accepts_evidence=False, documented_defaults=())
-        method_registry.register_method(scheme="open", evaluator="open", collector=("p", "o"), accepts_evidence=True, documented_defaults=())
+        from tap_grid.services import create_edge
+
+        method_registry.register_method(scheme="algo", evaluator="algo", collector=("p", "k"), documented_defaults=())
         f = finding("f")
-        refused = evaluation(exposure(f), "algo", likely_exploitable=False, evaluator="a.person", **METHOD)
-        back_with_evidence(refused, f, "likely_exploitable")
-        welcome = evaluation(exposure(f, owner_kind="container", owner_ref="c", container_ref="c"), "open",
-                             likely_exploitable=False, evaluator="a.person", **METHOD)  # fmt: skip
-        back_with_evidence(welcome, f, "likely_exploitable")
-        got = method_registry.method_input_problems()
-        assert [(r["evaluation_id"], r["problem"]) for r in got] == [(str(refused.pk), "evidence_not_accepted")]
+        by_hand = evaluation(exposure(f), "algo", pain="N2", evaluator="a.person", **METHOD)
+        with pytest.raises(Exception):  # noqa: B017 - any refusal: the type is not declared
+            create_edge(by_hand, f, "CITES_FACTOR_EVIDENCE__fedramp_20x_vdr", {"factor": "likely_exploitable", "basis": "code_not_reachable"})
+        assert method_registry.method_input_problems() == []
+        assert "evidence_not_accepted" not in inspect.getsource(method_registry)
 
     @pytest.mark.spec("req-fedramp-20x-vdr-method-7")
     def test_the_check_ships_as_a_registered_search_runner(self, method_registry: Any) -> None:
