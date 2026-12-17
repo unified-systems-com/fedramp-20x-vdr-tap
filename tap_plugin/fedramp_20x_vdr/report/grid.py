@@ -248,8 +248,9 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
     for evaluation, exposure in _pairs(EVALUATES, sources=evaluations, targets=exposures, db_alias=db_alias):
         evaluation_of[exposure] = evaluation
     pain_of = backed_pain(sorted(exposures), scheme=scheme, db_alias=db_alias)
-    reach_of = resolve_reachability(sorted(exposures), db_alias=db_alias)
-    exploit_of = resolve_exploitability(sorted(exposures), db_alias=db_alias)
+    # As of generated_at, like every history below: a record written later belongs to a later report (mapping-15).
+    reach_of = resolve_reachability(sorted(exposures), db_alias=db_alias, as_of=generated_at)
+    exploit_of = resolve_exploitability(sorted(exposures), db_alias=db_alias, as_of=generated_at)
 
     # History: one call per subject kind (req-fedramp-20x-vdr-report-action-6).
     # Every history is cut at generated_at, and the statuses below are read from it: the report is of one instant.

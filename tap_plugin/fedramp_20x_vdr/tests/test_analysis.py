@@ -346,3 +346,22 @@ class TestFactorSources:
         assert got["pain"] == {
             "value": "N2", "basis": "method", "level": None, "record_ids": [], "analyzers": [], "evaluation_id": str(ev.pk),
         }  # fmt: skip
+
+
+class TestAsOf:
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-15")
+    def test_a_record_made_or_analyzed_after_the_instant_is_not_read(self) -> None:
+        """A report generated at T resolves without records written, or analyzed, after T (review of #112)."""
+        from datetime import UTC, datetime, timedelta
+
+        e = Estate()
+        record(REACH, "person:alice", False, e.on_host, key="before", analyzed_at=LATE)
+        just_after_write = datetime.now(UTC)
+        got = resolve_reachability([str(e.on_host.pk)], as_of=just_after_write)[str(e.on_host.pk)]
+        assert got.value is False  # written and analyzed before the instant
+        before_any = datetime(2026, 10, 15, tzinfo=UTC)
+        assert resolve_reachability([str(e.on_host.pk)], as_of=before_any)[str(e.on_host.pk)].value is None
+        later = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+        record(EXPLOIT, "person:bob", False, e.on_host, key="future", analyzed_at=later)
+        assert resolve_exploitability([str(e.on_host.pk)], as_of=just_after_write)[str(e.on_host.pk)].value is None
+        assert resolve_exploitability([str(e.on_host.pk)])[str(e.on_host.pk)].value is False
