@@ -57,6 +57,10 @@ FedRAMP's rules ask a provider to evaluate each detected vulnerability and then 
 | req-fedramp-20x-vdr-exposure-collector | [Exposure Collector](#exposure-collector) | Implemented | One derived collector that keeps the exposures equal to the reach: mints new rows, closes vanished ones, reopens returned ones. |
 | req-fedramp-20x-vdr-evaluation | [Evaluation](#evaluation) | In Development | `vdr_evaluation`, one per exposure per scheme, factors null by default; the `EVALUATES_EXPOSURE` edge. Was one per finding per scheme. |
 | req-fedramp-20x-vdr-method | [Method Results](#method-results) | Implemented | The contract for a method plugin: it writes its scheme's evaluations, may set PAIN, and backs what it sets with `CITES_INPUT` edges to its inputs and, for its documented defaults, the `method_defaults` column. |
+| req-fedramp-20x-vdr-reachability | [Network Reachability](#network-reachability) | In Development | `network_reachability` keyed by `(analyzer, analyzer_key)`; one target edge of four levels; the resolution: most specific decides, reachable wins among peers, none is reachable. Q199, Q201c, Q201d. |
+| req-fedramp-20x-vdr-exploitability | [Likely Exploitability](#likely-exploitability) | In Development | `likely_exploitability`, the sibling; a `kev_epss` record counts only when no other analyzer's record covers the exposure at any level. Q199d, Q201b, Q201f, Q202b. |
+| req-fedramp-20x-vdr-kev-epss | [KEV And EPSS Exploitability](#kev-and-epss-exploitability) | In Development | The CARES action `kev_epss_exploitability`, analyzer `kev_epss`: one exposure-level exploitability record per open exposure with readings, from KEV and from EPSS against a threshold chosen by resolved reachability; both thresholds from its run configuration; no record when a reading is missing. Q201a, Q202a, Q202d. |
+| req-fedramp-20x-vdr-reach-container-host | [Container Host Level](#network-reachability) | Backlog | A fifth analysis level for a container's own host. Not on the exposure today. |
 | req-fedramp-20x-vdr-evidence | [Evidence For A Factor](#evidence-for-a-factor) | In Development | The evidence edge with its factor and basis, and the check that a factor is non-null only with one. |
 | req-fedramp-20x-vdr-timeframe | [Timeframe Rows](#timeframe-rows) | Implemented | `vdr_timeframe` and the seeded rows of the PVR tables, the evaluation deadlines and the acceptance limit. |
 | req-fedramp-20x-vdr-effective | [Worst-Case Semantics](#worst-case-semantics) | Proposed | What an unset factor and an unset class mean; computed, never stored. |
@@ -286,6 +290,160 @@ A method plugin brings its own house format and writes its end result here, in t
 | req-fedramp-20x-vdr-method-8 | The Configuration Is A Column | Implemented | An evaluation records the run configuration that produced it in `run_configuration_id` (a UUID) and `run_configuration_version` (a positive integer): both, or neither for a method with none, which a database constraint holds for every writer. Nothing draws an edge to the configuration. | George, Q162b. The pair constraint is from review of PR# 51. The stored id is validated as its text, so a service patch of the evaluation is not refused (`WORKAROUND(unified-systems-com/tap#1889)`, found by coalfire-method). |
 | req-fedramp-20x-vdr-method-9 | The Per-Factor Edge Is Retired | Implemented | `CITES_METHOD_INPUT` stays declared and still accepts its old shape, so old rows can be read and deleted, but backs nothing; the check reports each one as `retired_input_edge`. | Q162c. A method deletes its own on its next rewrite. |
 | req-fedramp-20x-vdr-method-5 | Backed PAIN Places An Incident | Implemented | In the incident Searches a backed `pain` is the evaluation's effective PAIN: a backed N2 or N3 leaves the internet-reachable Search, and a backed level below N5 leaves the non-internet-reachable one. | Lifts the v0 deferral for method results. Deadlines still apply the worst-case row (`req-fedramp-20x-vdr-partial`). |
+
+### Network Reachability
+----
+RID: `req-fedramp-20x-vdr-reachability`
+
+Status: `In Development`
+
+FedRAMP asks whether a vulnerability is internet-reachable (VER-EVA-EIR). The answer is about where the code runs: the exposure, its program, its container or its host. It is not a method's verdict. One record states one analyzer's conclusion about one such target. Any number of analyzers may write records, and one rule resolves them per exposure. A person is one more analyzer, and their basis goes in `analysis` (George, Q199: "199 yes to all"; Q201: "201 yes to all").
+
+#### Implementation
+
+Entity type `fedramp_20x_vdr__network_reachability`. Default dimensions `{"fedramp.rule": "vdr"}`.
+
+| field | meaning |
+| --- | --- |
+| `analyzer` | Required, free text. Who or what concluded it. A person is `person:<username>`, their TAP username (Q201f). A tool or action uses its own name, such as `kev_epss`. Part of the identity. |
+| `analyzer_key` | Required, free text. The analyzer's own identity for this conclusion. Part of the identity. |
+| `reachable` | Required boolean. "Unknown" is never written: it is the absence of a record. |
+| `analysis` | Required JSON object, unbounded (Q199a). The analyzer's basis in its own shape. The resolution never reads it. An empty object is accepted. |
+| `analyzed_at` | `format: date-time`, required (Q201c). |
+
+`NATURAL_KEY = ("analyzer", "analyzer_key")`. The key columns have no length bound (no assumed lengths; a bound needs George's approval first), and each carries a hash index, which has no row-size limit. An analyzer re-sends a record under its key when its conclusion changes, and history keeps the earlier values. Tombstoning withdraws a record. A tombstoned record or edge contributes nothing. Display name: `Reachability by <analyzer>`, cut to the name column.
+
+**Targets: exactly one per record** (Q201d). These edges are shared with `likely_exploitability`. Each declares `sources` `[network_reachability, likely_exploitability]`, the plain identity and the default dimension.
+
+| Edge | Target | Level |
+| --- | --- | --- |
+| `ANALYZES_EXPOSURE` | `fedramp_20x_vdr__vdr_exposure` | 1, most specific |
+| `ANALYZES_PROGRAM` | `computing_core__program` | 2 |
+| `ANALYZES_CONTAINER` | open: any node that runs an image, as `RUNS_IN_CONTAINER` | 3 |
+| `ANALYZES_HOST` | `computing_core__host` | 4 |
+
+A record with no live target edge, or with more than one, resolves for nothing, and the `vdr-analysis-check` `module` Search lists it (`analysis.analysis_problems`: `record_id`, `entity_type`, `analyzer`, `analyzer_key`, `targets`, `problem` `no_target` or `several_targets`).
+
+**Evidence for audit** (Q201d). `CITES_ANALYSIS_EVIDENCE` runs from a record to a `compliance_core__compliance_evidence`. It carries no properties and has the plain identity. The resolution never reads it.
+
+**An exposure's targets** (`analysis.exposure_targets`). Each level comes from the exposure's own edges:
+
+- Level 1 is the exposure itself.
+- Level 2 is the `OWNED_BY_PROGRAM` target.
+- Level 3 is the `RUNS_IN_CONTAINER` target.
+- Level 4 is the `OWNED_BY_HOST` target. For a program owner with no container, it is instead the host that runs the program (`<host> RUNS_PROGRAM <program>`, `reach-17`).
+
+A container's own host is not a level (`req-fedramp-20x-vdr-reach-container-host`, Backlog).
+
+**The resolution**, per exposure:
+
+1. Gather the live records whose one target is one of the exposure's targets, named by that level's edge.
+   - An exposure-level record lapses when the exposure last opened after its `analyzed_at` (Q201c).
+   - Records at levels 2 to 4 describe their target and do not lapse.
+2. Take the most specific level that has a record. Less specific levels are not read.
+3. At that level the value is `true` if any record says `true`. Reachable wins among peers (Q199b).
+4. With no record at any level the value is `None`, which every reader takes as reachable and not analyzed.
+
+`tap_plugin.fedramp_20x_vdr.analysis.resolve_reachability(exposure_ids, *, db_alias)` returns, per exposure, `Resolution(value, level, record_ids, analyzers)`. It reads in bulk through `read_scope`, a fixed number of queries whatever the exposure count, never one per exposure. `factor_sources(exposure_ids, *, scheme, db_alias)` gives, per exposure and factor, `value`, `basis` (`record` or `None` for the two flags; `method` or `None` for `pain`), `level`, `record_ids`, `analyzers` and, for `pain`, `evaluation_id`.
+
+**Trust.** The boundary is the same as for a method's inputs (`req-fedramp-20x-vdr-method`). A GRIFT writer can write a record, and the analyzer name is asserted. History and the check make misuse visible. Authenticated writes join `req-fedramp-20x-vdr-method-auth` (Backlog).
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-reachability-1 | Keyed By Analyzer | Implemented | `(analyzer, analyzer_key)` is the key: two writes under one key are one node, and another analyzer with the same `analyzer_key` is another node. A write missing any of the five fields is refused, as is one whose `reachable` is not a boolean or whose `analysis` is not an object. | Q199a, Q201c |
+| req-fedramp-20x-vdr-reachability-2 | Analysis Is Unbounded | Implemented | An `analysis` of several megabytes is stored unchanged, and so are key columns thousands of characters long. | Q199a |
+| req-fedramp-20x-vdr-reachability-3 | Most Specific Decides | Implemented | A host-level `true` and an exposure-level `false` resolve to `false` at level `exposure`; a program-level `false` beats a container-level `true`. | Q199b |
+| req-fedramp-20x-vdr-reachability-4 | Reachable Wins Among Peers | Implemented | Two container-level records, `true` and `false`, resolve to `true`, and `record_ids` names both. | Q199b |
+| req-fedramp-20x-vdr-reachability-5 | No Record Is Reachable | In Development | With no record, the value is `None`. Every Search, the report and `backed_factors` read it as reachable and not analyzed. | Q199b. The resolution is built and tested; the readers move to it with the removal of `vdr_max` (Q198). |
+| req-fedramp-20x-vdr-reachability-6 | Exposure Records Lapse On Reopen | Implemented | An exposure-level `false` written before the exposure last opened is not read. A host-level `false` of the same age is. | Q201c |
+| req-fedramp-20x-vdr-reachability-7 | A Person Is An Analyzer | Implemented | A record with `analyzer` `person:alice` and a free-text basis resolves like any other, and needs no evidence edge to count. | Q199c, Q201f |
+| req-fedramp-20x-vdr-reachability-8 | One Target | Implemented | The `vdr-analysis-check` `module` Search lists every record with zero or several live target edges, and the resolution ignores each one. | Q201d |
+| req-fedramp-20x-vdr-reachability-9 | Evidence Is Audit Only | Implemented | Adding or removing a `CITES_ANALYSIS_EVIDENCE` edge never changes a resolution. | Q201d |
+| req-fedramp-20x-vdr-reachability-10 | Tombstone Withdraws | Implemented | Tombstoning the only `false` record returns the exposure to `None`. | |
+| req-fedramp-20x-vdr-reachability-11 | Bulk Read | Implemented | Resolving many exposures takes no more queries than resolving two. | |
+
+### Likely Exploitability
+----
+RID: `req-fedramp-20x-vdr-exploitability`
+
+Status: `In Development`
+
+FedRAMP's VER-EVA-ELX, recorded the same way as reachability (Q199d, Q201f). Methods read likely exploitability only from these records (Q201a), and no method computes it (Q202c). Where nothing else covers an exposure, the record comes from KEV and EPSS, through this plugin's `kev_epss_exploitability` action (`req-fedramp-20x-vdr-kev-epss`).
+
+#### Implementation
+
+Entity type `fedramp_20x_vdr__likely_exploitability`. Its fields, key, indexes, one target, evidence edge, lapse and trust are those of `network_reachability`, with `likely_exploitable` (a required boolean) in place of `reachable`. Display name: `Exploitability by <analyzer>`.
+
+**Resolution** (Q201b, Q202b), per exposure:
+
+1. Gather live records as for reachability, with the same exposure-level lapse.
+2. **A `kev_epss` record is a fallback.** It counts only when no record from any other analyzer covers the exposure, at any level (exposure, program, container or host). A person's or another analyzer's record always beats it (George, Q202b: "yes").
+3. Otherwise the most specific level that has a record decides, and `true` wins among peers.
+4. With no record at any level, the value is `None`, read as likely exploitable and not analyzed.
+
+`resolve_exploitability(exposure_ids, *, db_alias)` returns `Resolution(value, level, record_ids, analyzers)`.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-exploitability-1 | Same Shape | Implemented | `likely_exploitability` passes `reachability-1` to `-11`, with `likely_exploitable` in place of `reachable` and "likely exploitable" in place of "reachable". | Q199d, Q201 |
+| req-fedramp-20x-vdr-exploitability-2 | Others Beat kev_epss At Any Level | Implemented | Two exposure-level records, `kev_epss` `true` and `person:alice` `false`, resolve to `false`; `kev_epss` `false` and `scanner-x` `true` resolve to `true`. An exposure-level `kev_epss` `true` and a host-level `person:alice` `false` resolve to `false` at level `host`. A `kev_epss` record alone decides. | Q201b, Q202b |
+| req-fedramp-20x-vdr-exploitability-3 | Methods Read Only Records | Approved for Development | `backed_factors` takes `likely_exploitable` from this resolution alone. No method's evaluation supplies it, and the evaluation carries no such column. | Q201a, Q202c |
+
+### KEV And EPSS Exploitability
+----
+RID: `req-fedramp-20x-vdr-kev-epss`
+
+Status: `In Development`
+
+KEV and EPSS are published facts on `compliance_vulnerability` (compliance_core). Until Q201, `stackarmor_vdr` turned them into likely exploitability inside its own method. They now become one analyzer's records, read by every method, Search and report alike. The thresholds move with them, so stackarmor's results do not change (Q201a). The action lives in this plugin (George, Q202d: "yes"): it writes this plugin's own node type, reads this plugin's resolution and compliance_core's readings, and is VDR reasoning over the grid, which is an action's work.
+
+#### Implementation
+
+`tap_plugin/fedramp_20x_vdr/actions/kev_epss_exploitability/action.py` holds `KevEpssExploitabilityAction`. It is registered with `register_action("kev_epss_exploitability", ..., scope="fedramp_20x_vdr")`.
+
+| Declaration | Value |
+| --- | --- |
+| `CONFIG_SCHEMA` v1 | Two fields, both required and neither with a default (explicit over silent). `epss_irv`: a number in `[0, 1]`, the threshold for an exposure whose reachability resolves reachable (`None` or `true`). `epss_non_irv`: a number in `[0, 1]`, the threshold for an exposure that resolves `false`. The plugin seeds no configuration. A boot record or an operator declares it. The playground declares `0.20` and `0.55`, stackarmor's values before Q201. |
+| `SECRETS` | `NO_SECRETS`. It reads the grid only. |
+| Overlap | Neither within nor across configurations: every configuration writes under the one analyzer name, so two runs would race on the same records. |
+| `DEADLINE` | Measured on 1k, 5k and 20k exposures and approved by George before release (no arbitrary limits), as for `vdr_report`. The class carries a measurement placeholder, marked as awaiting approval, until then. |
+| `self_test` | Validates the configuration and decides the first open exposure, writing nothing. |
+
+**One run.**
+
+1. Read the open exposures. Resolve their reachability (`resolve_reachability`).
+2. Read each exposure's findings' `CONCERNS_COMPLIANCE_VULNERABILITY` vulnerabilities, with their `kev`, `kev_added`, `epss_score` and `epss_date`.
+3. For each open exposure, compute `likely_exploitable`:
+   - `true` when any vulnerability's KEV is `true`;
+   - `true` when any `epss_score` is at or above the threshold. The threshold is `epss_irv` when reachability resolves reachable (`None` or `true`) and `epss_non_irv` when it resolves `false`;
+   - `false` when every vulnerability has both readings and neither says likely;
+   - otherwise a reading is missing, and the action writes **no** record (George, Q202a: "yes"). The exposure stays not analyzed, read as likely exploitable.
+4. Send each record whose value or basis changed, with `analyzed_at` the database's time at the run:
+   - `analyzer` is `kev_epss`;
+   - `analyzer_key` is the exposure's `providerTrackingId` (`vdr-exposure:` and the SHA-256 of its key, `report.records.tracking_id`), so the key is stable across reloads;
+   - the edge is `ANALYZES_EXPOSURE`;
+   - `analysis` is `{"kev", "kev_added", "epss_score", "epss_date", "vulnerability_ids", "reachability": {"value", "level", "record_ids"}, "threshold_name", "threshold_applied", "decided_by", "run_configuration_id", "run_configuration_version"}`, where `decided_by` is `kev`, `epss` or `both_below`.
+5. Re-send the record of a reopened exposure even when it is unchanged, because the old one lapsed.
+6. Tombstone its own records that no longer stand: the exposure closed or is gone, or a reading went missing. No other writer writes `kev_epss` records.
+
+An update or tombstone carries the version read. Writes are chunked as `req-fedramp-20x-vdr-chunked-write`, sends before withdrawals. The run report counts `open_exposures`, `records_sent`, `records_withdrawn` and `reading_missing`.
+
+**Order.** Schedule it after the exposure collector and after any reachability analyzer, and before the methods. A reachability record written after a run takes effect at the next run. Until then the record shows, in `analysis`, the reachability it used.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-kev-epss-1 | Registered, Explicit | Implemented | `kev_epss_exploitability` is registered under scope `fedramp_20x_vdr`. A configuration missing either field, or with a threshold outside `[0, 1]`, is refused, naming the field. | |
+| req-fedramp-20x-vdr-kev-epss-2 | KEV Or EPSS | Implemented | KEV true gives `true`. With KEV false, EPSS 0.30 gives `true` on a reachable exposure and `false` on one that resolves `false`, under 0.20 and 0.55. With a reading missing and neither reading saying likely, no record is written. | Q201a, Q202a |
+| req-fedramp-20x-vdr-kev-epss-3 | Analysis States The Inputs | Implemented | Every record's `analysis` holds the KEV flag, the EPSS score and date, the reachability used and the threshold applied. | Q201a |
+| req-fedramp-20x-vdr-kev-epss-4 | Same As stackarmor Today | Approved for Development | On the playground grid, with the playground's configuration, the resolved likely exploitability of every open exposure equals stackarmor v0.9.11's `lev` for its row. | Q201a: "stackarmor's results don't change". Verified when stackarmor reads the records. |
+| req-fedramp-20x-vdr-kev-epss-5 | Idempotent, Lapse-Aware | Implemented | A second run with nothing changed sends nothing. A reopened exposure is re-sent. A closed exposure's record, and one whose reading went missing, is tombstoned. | Q201c, Q202a |
+| req-fedramp-20x-vdr-kev-epss-6 | Others Still Win | Implemented | With a `person:` record `false` on an exposure, the action still writes its own record, and the exposure resolves `false`. | Q201b, Q202b |
 
 ### Timeframe Rows
 ----
@@ -1065,6 +1223,8 @@ Design-time; superseded by the manifest once the owning requirement is `Implemen
 | `vdr_timeframe` | `fedramp_20x_vdr__vdr_timeframe` | Reference data | One cell of a FedRAMP table, so the table is data with a cited source. |
 | `vdr_report` | `fedramp_20x_vdr__vdr_report` | Run result | The format record of one kept FedRAMP document, minted by the run that made it. |
 | `vdr_report_chain` | `fedramp_20x_vdr__vdr_report_chain` | Run state | A guard token per offering, scheme and kind; its version makes the second of two racing runs fail. It holds no period. |
+| `network_reachability` | `fedramp_20x_vdr__network_reachability` | Judgement | One analyzer's conclusion on whether one exposure, program, container or host is internet-reachable (`req-fedramp-20x-vdr-reachability`). |
+| `likely_exploitability` | `fedramp_20x_vdr__likely_exploitability` | Judgement | One analyzer's conclusion on whether a vulnerability is likely exploited there (`req-fedramp-20x-vdr-exploitability`). |
 
 ## Edge types
 
@@ -1081,6 +1241,11 @@ Design-time; superseded by the manifest once the owning requirement is `Implemen
 | `CITES_FACTOR_EVIDENCE` | `vdr_evaluation` → `compliance_evidence` | `factor`, `basis`, `note` | The proof that lowers one factor; the existing finding-to-evidence edge cannot start at an evaluation. |
 | `FILE_CONTENTS` | `tap_file` → `vdr_report` | `sha256` | Core's edge from a stored file to its format record; this plugin uses it, it does not declare it. |
 | `HEADS_VDR_REPORT` | `vdr_report_chain` → `vdr_report` | none | The last kept report of a chain, so the head points at what it claims. |
+| `ANALYZES_EXPOSURE` | `network_reachability`, `likely_exploitability` → `vdr_exposure` | none | An analysis record's target at level 1, the most specific. |
+| `ANALYZES_PROGRAM` | `network_reachability`, `likely_exploitability` → `computing_core__program` | none | An analysis record's target at level 2. |
+| `ANALYZES_CONTAINER` | `network_reachability`, `likely_exploitability` → the container (open) | none | An analysis record's target at level 3. |
+| `ANALYZES_HOST` | `network_reachability`, `likely_exploitability` → `computing_core__host` | none | An analysis record's target at level 4. |
+| `CITES_ANALYSIS_EVIDENCE` | `network_reachability`, `likely_exploitability` → `compliance_evidence` | none | Evidence an analyzer cites, for audit; never read by the resolution. |
 
 ## Reference data
 

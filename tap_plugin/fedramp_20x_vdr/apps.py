@@ -82,3 +82,22 @@ class FedrampVdrConfig(TapPluginConfig):
                 "no external service and needs no credential."
             ),
         )
+
+        # The KEV and EPSS analyzer (req-fedramp-20x-vdr-kev-epss, George Q201a, Q202d): writes `kev_epss`
+        # likely-exploitability records, the fallback every other analyzer's record beats. Configurable: a boot record
+        # or an operator declares both EPSS thresholds; none is seeded.
+        from tap_plugin.fedramp_20x_vdr.actions.kev_epss_exploitability.action import KevEpssExploitabilityAction
+
+        register_action(
+            "kev_epss_exploitability",
+            KevEpssExploitabilityAction,
+            scope="fedramp_20x_vdr",
+            name="FedRAMP 20x VDR KEV And EPSS Exploitability",
+            description=(
+                "Writes one likely-exploitability record (analyzer kev_epss) per open VDR exposure from its "
+                "vulnerabilities' KEV and EPSS readings: likely exploitable on KEV, or at or above the EPSS threshold "
+                "its reachability chooses. Writes no record where a reading is missing. Any other analyzer's record "
+                "beats it. Schedule it after the exposure collector and before the methods. Reads the grid, calls no "
+                "external service and needs no credential."
+            ),
+        )

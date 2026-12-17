@@ -1,0 +1,15 @@
+{
+  "slug": "ANALYZES_CONTAINER__fedramp_20x_vdr",
+  "name": "Analyzes Container",
+  "description": "A network reachability or likely exploitability record concludes about this container, and so about every exposure that runs in it (level 3, read only when no exposure- or program-level record covers the exposure). Open target, because a container is whatever node runs an image, as for RUNS_IN_CONTAINER. A record at this level describes its target and does not lapse. One record names exactly one target (Q201d): a record with no live target edge, or with more than one, resolves for nothing, and the vdr-analysis-check Search lists it.",
+  "sources": [
+    "fedramp_20x_vdr__network_reachability",
+    "fedramp_20x_vdr__likely_exploitability"
+  ],
+  "identity": {
+    "discriminators": []
+  },
+  "default_dimensions": {
+    "fedramp.rule": "vdr"
+  }
+}

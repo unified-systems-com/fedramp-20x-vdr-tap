@@ -20,6 +20,10 @@ status = "compatible"
 fedramp_20x_vdr__vdr_exposure = "tap_plugin.fedramp_20x_vdr.models.vdr_exposure.VdrExposure"
 fedramp_20x_vdr__vdr_evaluation = "tap_plugin.fedramp_20x_vdr.models.vdr_evaluation.VdrEvaluation"
 fedramp_20x_vdr__vdr_timeframe = "tap_plugin.fedramp_20x_vdr.models.vdr_timeframe.VdrTimeframe"
+# What analyzers (people, tools, the kev_epss_exploitability action) conclude about reachability and exploitability
+# (req-fedramp-20x-vdr-reachability, -exploitability; George Q199, Q201).
+fedramp_20x_vdr__network_reachability = "tap_plugin.fedramp_20x_vdr.models.network_reachability.NetworkReachability"
+fedramp_20x_vdr__likely_exploitability = "tap_plugin.fedramp_20x_vdr.models.likely_exploitability.LikelyExploitability"
 # The report action's kept documents and the guard on their periods (req-fedramp-20x-vdr-report, -period).
 fedramp_20x_vdr__vdr_report = "tap_plugin.fedramp_20x_vdr.models.vdr_report.Fedramp20xVdrReport"
 fedramp_20x_vdr__vdr_report_chain = "tap_plugin.fedramp_20x_vdr.models.vdr_report_chain.VdrReportChain"
@@ -35,6 +39,12 @@ RUNS_IN_CONTAINER__fedramp_20x_vdr = "edges/RUNS_IN_CONTAINER__fedramp_20x_vdr.e
 OWNED_BY_PROGRAM__fedramp_20x_vdr = "edges/OWNED_BY_PROGRAM__fedramp_20x_vdr.edge.json"
 OWNED_BY_HOST__fedramp_20x_vdr = "edges/OWNED_BY_HOST__fedramp_20x_vdr.edge.json"
 HEADS_VDR_REPORT__fedramp_20x_vdr = "edges/HEADS_VDR_REPORT__fedramp_20x_vdr.edge.json"
+# An analysis record's one target, most specific first, and its optional audit citation (Q199b, Q201d).
+ANALYZES_EXPOSURE__fedramp_20x_vdr = "edges/ANALYZES_EXPOSURE__fedramp_20x_vdr.edge.json"
+ANALYZES_PROGRAM__fedramp_20x_vdr = "edges/ANALYZES_PROGRAM__fedramp_20x_vdr.edge.json"
+ANALYZES_CONTAINER__fedramp_20x_vdr = "edges/ANALYZES_CONTAINER__fedramp_20x_vdr.edge.json"
+ANALYZES_HOST__fedramp_20x_vdr = "edges/ANALYZES_HOST__fedramp_20x_vdr.edge.json"
+CITES_ANALYSIS_EVIDENCE__fedramp_20x_vdr = "edges/CITES_ANALYSIS_EVIDENCE__fedramp_20x_vdr.edge.json"
 
 # The report action keeps each document as a file in core's store (req-fedramp-20x-vdr-report).
 [file_store]
@@ -54,6 +64,7 @@ vdr-incidents = "tap_plugin.fedramp_20x_vdr.searches.clocks.vdr_incidents"
 vdr-summary = "tap_plugin.fedramp_20x_vdr.searches.clocks.vdr_summary"
 vdr-method-inputs-check = "tap_plugin.fedramp_20x_vdr.methods.vdr_method_inputs_check"
 vdr-report-chain = "tap_plugin.fedramp_20x_vdr.searches.report_chain.vdr_report_chain"
+vdr-analysis-check = "tap_plugin.fedramp_20x_vdr.analysis.vdr_analysis_check"
 
 [[boot.records]]
 name = "ci"

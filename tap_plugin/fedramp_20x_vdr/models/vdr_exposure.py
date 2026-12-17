@@ -80,6 +80,13 @@ class VdrExposure(BaseModel):
             "nodes": [{"type": "fedramp_20x_vdr__vdr_evaluation"}],
             "edges": [{"type": "EVALUATES_EXPOSURE__fedramp_20x_vdr"}],
         },
+        {
+            "nodes": [
+                {"type": "fedramp_20x_vdr__network_reachability"},
+                {"type": "fedramp_20x_vdr__likely_exploitability"},
+            ],
+            "edges": [{"type": "ANALYZES_EXPOSURE__fedramp_20x_vdr"}],
+        },
     ]
 
     FIELD_CRUD_SCHEMA: ClassVar[dict[str, Any]] = {

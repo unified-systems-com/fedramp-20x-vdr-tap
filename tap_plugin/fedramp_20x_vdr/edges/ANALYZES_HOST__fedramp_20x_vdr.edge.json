@@ -1,0 +1,18 @@
+{
+  "slug": "ANALYZES_HOST__fedramp_20x_vdr",
+  "name": "Analyzes Host",
+  "description": "A network reachability or likely exploitability record concludes about this host, and so about every exposure the host owns, or that a program the host runs owns when no container runs it (level 4, the least specific; read only when no more specific record covers the exposure). A record at this level describes its target and does not lapse. One record names exactly one target (Q201d): a record with no live target edge, or with more than one, resolves for nothing, and the vdr-analysis-check Search lists it.",
+  "sources": [
+    "fedramp_20x_vdr__network_reachability",
+    "fedramp_20x_vdr__likely_exploitability"
+  ],
+  "targets": [
+    "computing_core__host"
+  ],
+  "identity": {
+    "discriminators": []
+  },
+  "default_dimensions": {
+    "fedramp.rule": "vdr"
+  }
+}
