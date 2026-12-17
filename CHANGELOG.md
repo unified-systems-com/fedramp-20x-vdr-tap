@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.17](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.16...v0.5.17) (2026-12-17)
+
+
+### Bug Fixes
+
+* accept fedramp_class in upper case ([92541a1](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/92541a174b7099071482a468129a005a800a3405))
+* accept fedramp_class in upper case ([bc3ccfd](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/bc3ccfdae778e9a99018256919435ad970f98765))
+
 ## [0.5.16](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.15...v0.5.16) (2026-12-17)
 
 
