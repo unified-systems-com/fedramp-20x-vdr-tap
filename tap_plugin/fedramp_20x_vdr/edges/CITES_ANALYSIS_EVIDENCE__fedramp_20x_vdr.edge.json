@@ -1,0 +1,18 @@
+{
+  "slug": "CITES_ANALYSIS_EVIDENCE__fedramp_20x_vdr",
+  "name": "Cites Analysis Evidence",
+  "description": "A network reachability or likely exploitability record cites this piece of compliance evidence, for audit (Q201d). Optional and never read by the resolution: adding or removing one never changes what a record says or whether it counts. That the evidence supports the conclusion is attested by the analyzer and is not verified here.",
+  "sources": [
+    "fedramp_20x_vdr__network_reachability",
+    "fedramp_20x_vdr__likely_exploitability"
+  ],
+  "targets": [
+    "compliance_core__compliance_evidence"
+  ],
+  "identity": {
+    "discriminators": []
+  },
+  "default_dimensions": {
+    "fedramp.rule": "vdr"
+  }
+}

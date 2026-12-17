@@ -1,0 +1,18 @@
+{
+  "slug": "ANALYZES_EXPOSURE__fedramp_20x_vdr",
+  "name": "Analyzes Exposure",
+  "description": "A network reachability or likely exploitability record concludes about this one VDR exposure: the most specific of the four levels a record can name (level 1). An exposure-level record lapses when the exposure last reopened after the record's analyzed_at (Q201c). One record names exactly one target (Q201d): a record with no live target edge, or with more than one, resolves for nothing, and the vdr-analysis-check Search lists it.",
+  "sources": [
+    "fedramp_20x_vdr__network_reachability",
+    "fedramp_20x_vdr__likely_exploitability"
+  ],
+  "targets": [
+    "fedramp_20x_vdr__vdr_exposure"
+  ],
+  "identity": {
+    "discriminators": []
+  },
+  "default_dimensions": {
+    "fedramp.rule": "vdr"
+  }
+}
