@@ -696,7 +696,7 @@ class TestEvaluationCompletedAt:
         _vuln(f, f"CVE-2099-{key}")
         return exposure(f)
 
-    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-4")
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-17")
     @pytest.mark.spec("req-fedramp-20x-vdr-deadlines-6")
     @pytest.mark.parametrize(
         ("evaluated_at", "reach_at", "exploit_at", "latest"),
@@ -717,7 +717,7 @@ class TestEvaluationCompletedAt:
         assert (facts.pain, facts.internet_reachable, facts.likely_exploitable) == ("N3", False, True)
         assert facts.evaluated_at == datetime.fromisoformat(latest)
 
-    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-4")
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-17")
     @pytest.mark.spec("req-fedramp-20x-vdr-deadlines-6")
     @pytest.mark.parametrize("missing", ["pain", "reachability", "exploitability", "evaluation"])
     def test_it_is_absent_when_any_one_is_missing(self, missing: str) -> None:

@@ -457,7 +457,7 @@ class TestSummary:
         with pytest.raises(ValueError, match="scheme is required"):
             clocks.vdr_summary(None, {"view": "counts"}, db_alias="default")  # type: ignore[arg-type]
 
-    @pytest.mark.spec("req-fedramp-20x-vdr-summary-5")
+    @pytest.mark.spec("req-fedramp-20x-vdr-summary-6")
     def test_an_unevaluated_open_exposure_counts_in_exposures_not_evaluations(self) -> None:
         make("evaluated", ago=timedelta(hours=60))
         make("unevaluated", ago=timedelta(hours=60), scheme=None)

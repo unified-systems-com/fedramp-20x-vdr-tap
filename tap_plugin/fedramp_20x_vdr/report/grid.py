@@ -13,8 +13,8 @@ from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any
 
-from ..deadlines import acceptance_hours, deadline_hours, evaluation_hours
 from ..analysis import resolve_exploitability, resolve_reachability
+from ..deadlines import acceptance_hours, deadline_hours, evaluation_hours
 from ..evaluations import backed_pain
 from .records import ExceptionFacts, ExposureFacts, Timeframes
 
@@ -268,7 +268,7 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
         evaluation = evaluations.get(evaluation_of.get(xid, ""))
         pain, reach, exploit = pain_of.get(xid), reach_of[xid], exploit_of[xid]
         # Q201e: complete once the method backs PAIN and a record covers each flag; completed at the latest of the
-        # three (req-fedramp-20x-vdr-mapping-6).
+        # three (req-fedramp-20x-vdr-mapping-17).
         completed_at = None
         if evaluation is not None and pain is not None and reach.value is not None and exploit.value is not None:
             completed_at = max(t for t in (evaluation.evaluated_at, reach.analyzed_at, exploit.analyzed_at) if t)
