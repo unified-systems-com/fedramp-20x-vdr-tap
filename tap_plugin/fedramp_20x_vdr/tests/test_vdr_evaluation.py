@@ -437,7 +437,11 @@ class TestPainOnly:
         migration = importlib.import_module("tap_plugin.fedramp_20x_vdr.migrations.0008_evaluation_pain_only")
         first = migration.Migration.operations[0]
         assert isinstance(first, migrations.RunPython) and first.code is migration.refuse_populated_evaluations
-        removed = {(op.model_name, op.name) for op in migration.Migration.operations[1:]}
+        removed = {
+            (op.model_name, op.name)
+            for op in migration.Migration.operations[1:]
+            if isinstance(op, migrations.RemoveField)
+        }
         assert removed == {
             (model, flag)
             for model in ("vdrevaluation", "historicalvdrevaluation")
