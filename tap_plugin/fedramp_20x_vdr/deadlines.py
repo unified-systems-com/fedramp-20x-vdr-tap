@@ -14,6 +14,16 @@ from .models.vdr_timeframe import VdrTimeframe
 
 RULE = "VDR-TFR-PVR"
 CLASSES: tuple[str, ...] = ("a", "b", "c", "d")
+#: Every spelling an input may use: a class in lower or upper case (George, Q209c, 2026-12-17).
+CLASS_INPUTS: tuple[str, ...] = (*CLASSES, *(c.upper() for c in CLASSES))
+
+
+def fedramp_class_of(value: object) -> object:
+    """A class given in upper case (`A` to `D`) as its lower-case name; any other value unchanged, for the caller to
+    refuse (`req-fedramp-20x-vdr-deadlines-9`)."""
+    if isinstance(value, str) and value in CLASS_INPUTS:
+        return value.lower()
+    return value
 
 
 def deadline_hours(fedramp_class: str, pain: str, column: str, *, db_alias: str = "default") -> int | None:
@@ -22,6 +32,7 @@ def deadline_hours(fedramp_class: str, pain: str, column: str, *, db_alias: str 
     A value outside the classes, the levels or the columns is refused. A cell FedRAMP publishes (N2 to N5) that is not
     seeded raises `LookupError` naming it, because a missing row is a data fault, not an answer.
     """
+    fedramp_class = fedramp_class_of(fedramp_class)  # type: ignore[assignment]
     if fedramp_class not in CLASSES:
         raise ValueError(f"{fedramp_class!r} is not a FedRAMP class; expected one of {', '.join(CLASSES)}")
     level_rank(pain)
@@ -57,6 +68,7 @@ def _rule_hours(rule: str, fedramp_class: str, *, db_alias: str) -> int:
 
 def evaluation_hours(fedramp_class: str, *, db_alias: str = "default") -> int:
     """Hours from detection within which a vulnerability should be evaluated (`VER-TFR-EVU`) for the class."""
+    fedramp_class = fedramp_class_of(fedramp_class)  # type: ignore[assignment]
     if fedramp_class not in CLASSES:
         raise ValueError(f"{fedramp_class!r} is not a FedRAMP class; expected one of {', '.join(CLASSES)}")
     return _rule_hours(EVALUATION_RULE, fedramp_class, db_alias=db_alias)

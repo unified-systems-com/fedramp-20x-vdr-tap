@@ -92,6 +92,21 @@ class TestDeadlines:
         (row,) = due("remediation_due", fedramp_class="a")["rows"]
         assert row["hours"] == deadlines.deadline_hours("a", "N5", "lev_irv")
 
+    @pytest.mark.spec("req-fedramp-20x-vdr-deadlines-9")
+    def test_a_class_in_upper_case_reads_as_lower_case(self) -> None:
+        make("a")
+        (upper,) = due("remediation_due", fedramp_class="A")["rows"]
+        (lower,) = due("remediation_due", fedramp_class="a")["rows"]
+        assert upper == lower and upper["fedramp_class"] == "a"
+        assert deadlines.deadline_hours("C", "N5", "lev_irv") == deadlines.deadline_hours("c", "N5", "lev_irv")
+        assert deadlines.evaluation_hours("D") == deadlines.evaluation_hours("d")
+        assert keys(incidents("internet_reachable", fedramp_class="B")) == keys(incidents("internet_reachable", fedramp_class="b"))
+        for bad in ("E", "aa", " a", "Ab"):
+            with pytest.raises(ValueError, match="fedramp_class"):
+                due("remediation_due", fedramp_class=bad)
+        with pytest.raises(ValueError, match="FedRAMP class"):
+            deadlines.deadline_hours("E", "N5", "lev_irv")
+
     @pytest.mark.spec("req-fedramp-20x-vdr-deadlines-1")
     def test_overdue_is_the_due_list_past_its_deadline(self) -> None:
         make("late", ago=timedelta(hours=13))

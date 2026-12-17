@@ -669,6 +669,7 @@ Every Search above uses the v0 bound defined in the paragraph before this table,
 | req-fedramp-20x-vdr-deadlines-7 | One Finding | Implemented | The optional input `entity_id` limits `vdr-deadlines` and `vdr-incidents` to the evaluations of that finding's exposures, one row per exposure. | Lets a page follow one finding. |
 | req-fedramp-20x-vdr-deadlines-8 | One Row Per Exposure | Implemented | Every deadline and incident Search returns one row per open exposure evaluated under the scheme, naming the finding, component, owner and container. | The unit of `req-fedramp-20x-vdr-exposure`. |
 | req-fedramp-20x-vdr-deadlines-5 | Dependencies Landed | Implemented | `first_detected_at` exists on `compliance_finding` and the runner does the date arithmetic, so the Searches ship. | Issue# 43 - compliance-core-tap (v0.8.4). The runner is registered as `tap_plugin.fedramp_20x_vdr.searches.clocks:vdr-deadlines`. |
+| req-fedramp-20x-vdr-deadlines-9 | Class In Either Case | Implemented | `fedramp_class` given as `A`, `B`, `C` or `D` is read as `a`, `b`, `c` or `d` wherever it is an input: the `vdr-deadlines`, `vdr-incidents` and `vdr-summary` Searches, `deadline_hours`, `evaluation_hours` and the `vdr_report` action's configuration. Rows and reports name it in lower case. Any other value is refused as before. The configuration schema's enum is widened to both cases; every configuration valid before stays valid and means the same, so `CONFIG_SCHEMA_VERSION` stays 1 and no migration step is owed. | George, Q209c, 2026-12-17. |
 
 ### Reportable Incidents
 ----

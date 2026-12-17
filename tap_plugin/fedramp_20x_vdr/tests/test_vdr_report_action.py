@@ -649,3 +649,18 @@ class TestWithdrawnFinding:
             assert gone not in json.dumps(_body(reports[kind]))
         assert reports["vdt"].record_count == 1 and reports["mrh"].record_count == 1
         assert "1 withdrawn record(s) left out (ignored_at_source 1)" in json.dumps(job.report)
+
+
+@pytest.mark.spec("req-fedramp-20x-vdr-deadlines-9")
+def test_the_configuration_takes_the_class_in_either_case() -> None:
+    """Q209c: a class saved as `C` is valid under the same schema version and read as `c`."""
+    import jsonschema
+    from tap_plugin.fedramp_20x_vdr.actions.vdr_report import action as module
+
+    settings = {"fedramp_id": "FR1", "certification_package_overview_uri": "https://example.com/p", "fedramp_class": "C",
+                "scheme": "max", "reporting_start": "2026-01-01T00:00:00Z"}  # fmt: skip
+    jsonschema.validate(settings, module.CONFIG_SCHEMA)
+    assert module._settings(settings)["fedramp_class"] == "c"  # noqa: SLF001
+    assert module.VdrReportAction.CONFIG_SCHEMA_VERSION == 1
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({**settings, "fedramp_class": "E"}, module.CONFIG_SCHEMA)
