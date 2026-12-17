@@ -28,6 +28,7 @@ from typing import Any, ClassVar
 
 from tap_cares.actions import NO_SECRETS, ActionBase
 
+from ...deadlines import CLASS_INPUTS, fedramp_class_of
 from ...models.vdr_report import KINDS
 from ...models.vdr_report_chain import CHAINED_KINDS
 
@@ -46,7 +47,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
         "certification_package_overview_uri": {
             "type": "string", "title": "Certification package overview URI", "format": "uri", "minLength": 1,
         },
-        "fedramp_class": {"type": "string", "title": "FedRAMP class", "enum": ["a", "b", "c", "d"]},
+        "fedramp_class": {"type": "string", "title": "FedRAMP class", "enum": list(CLASS_INPUTS)},
         "scheme": {"type": "string", "title": "Evaluation scheme", "pattern": _SEGMENT},
         "reporting_start": {"type": "string", "title": "Reporting start", "format": "date-time", "minLength": 1},
     },
@@ -67,7 +68,8 @@ def _settings(settings: dict[str, Any]) -> dict[str, Any]:
     start = datetime.fromisoformat(str(settings["reporting_start"]).replace("Z", "+00:00"))
     if start.tzinfo is None:
         raise ReportRunError("reporting_start must carry a time zone")
-    return {**settings, "reporting_start": start.astimezone(UTC)}
+    # Q209c: a class given in upper case is read as lower case, so the report and its rows name it one way.
+    return {**settings, "fedramp_class": fedramp_class_of(settings["fedramp_class"]), "reporting_start": start.astimezone(UTC)}
 
 
 def _db_now(db_alias: str) -> datetime:

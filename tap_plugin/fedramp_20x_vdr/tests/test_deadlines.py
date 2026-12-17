@@ -57,7 +57,7 @@ def test_it_returns_hours_not_dates() -> None:
 
 @pytest.mark.spec("req-fedramp-20x-vdr-pain-2")
 @pytest.mark.parametrize(
-    "args", [("z", "N5", "lev_irv"), ("d", "N0", "lev_irv"), ("d", "N5", "everything"), ("D", "N5", "lev_irv")]
+    "args", [("z", "N5", "lev_irv"), ("d", "N0", "lev_irv"), ("d", "N5", "everything"), ("E", "N5", "lev_irv")]  # "D" reads as "d" (Q209c, -deadlines-9)
 )
 def test_a_value_outside_the_vocabulary_is_refused(args: tuple[str, str, str]) -> None:
     with pytest.raises(ValueError):

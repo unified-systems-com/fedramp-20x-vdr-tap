@@ -35,7 +35,7 @@ from tap_plugin.compliance_core.models.compliance_finding import ComplianceFindi
 from tap_grid.gryphon import read_scope
 from tap_grid.models import Search
 
-from ..deadlines import acceptance_hours, deadline_hours, evaluation_hours
+from ..deadlines import CLASS_INPUTS, CLASSES, acceptance_hours, deadline_hours, evaluation_hours, fedramp_class_of
 from ..evaluations import ALL_FACTORS, EVALUATES_EDGE, backed_factors
 from ..exposures import AFFECTS_EDGE, EXPOSES_EDGE, OWNED_BY_EDGE, OWNED_BY_HOST_EDGE, RUNS_IN_EDGE
 from ..levels import COLUMN_LEV_IRV, LEVELS
@@ -56,7 +56,7 @@ DEFAULT_MAX_RESULTS = 1000
 MAX_RESULTS = 5000
 
 _COMMON: dict[str, Any] = {
-    "fedramp_class": {"type": "string", "enum": ["a", "b", "c", "d"], "default": "d", "description": "Assumed system class."},
+    "fedramp_class": {"type": "string", "enum": list(CLASS_INPUTS), "default": "d", "description": "Assumed system class, a to d; upper case is accepted and read as lower case."},
     "scheme": {"type": "string", "minLength": 1, "default": "max", "description": "Evaluation scheme to read."},
     "max_results": {"type": "integer", "minimum": 1, "maximum": MAX_RESULTS, "default": DEFAULT_MAX_RESULTS},
 }
@@ -91,8 +91,9 @@ def _inputs(schema: dict[str, Any], inputs: dict[str, Any]) -> dict[str, Any]:
     merged.update({k: v for k, v in inputs.items() if v is not None})
     if merged["view"] not in props["view"]["enum"]:
         raise ValueError(f"view must be one of {', '.join(props['view']['enum'])}")
-    if merged["fedramp_class"] not in props["fedramp_class"]["enum"]:
-        raise ValueError(f"fedramp_class must be one of {', '.join(props['fedramp_class']['enum'])}")
+    merged["fedramp_class"] = fedramp_class_of(merged["fedramp_class"])  # Q209c: upper case reads as lower
+    if merged["fedramp_class"] not in CLASSES:
+        raise ValueError(f"fedramp_class must be one of {', '.join(CLASSES)} (upper case accepted)")
     if not isinstance(merged["scheme"], str) or not merged["scheme"]:
         raise ValueError("scheme must be a non-empty string")
     if merged.get("entity_id") is not None and (not isinstance(merged["entity_id"], str) or not merged["entity_id"]):
