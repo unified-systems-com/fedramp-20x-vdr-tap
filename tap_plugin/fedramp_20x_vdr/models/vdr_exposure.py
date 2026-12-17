@@ -28,6 +28,12 @@ class VdrExposure(BaseModel):
     the same key on every grid. A node whose type declares no natural key cannot be referenced; the row degrades
     (that reference is "", an unreferenceable owner or container makes it `owner_kind` `none`) and stays visible.
 
+    A **source exposure** (`req-fedramp-20x-vdr-exposure-7`, George Q197, 2026-12-17) counts one vulnerability once per
+    source package on its runner: `finding_source_key` holds the vulnerability's `vuln_id` instead of one finding's
+    `source_key`, and `component_ref` the source's `computing_core__package_stream` reference instead of one binary's. It
+    has an `EXPOSES_COMPLIANCE_FINDING` edge to each finding and an `AFFECTS_COMPONENT` edge to each binary it covers.
+    The columns' help texts describe the common case and are left as they are, so the model needs no migration.
+
     Spec: specs/spec-fedramp-20x-vdr-v0.md (req-fedramp-20x-vdr-exposure).
     """
 

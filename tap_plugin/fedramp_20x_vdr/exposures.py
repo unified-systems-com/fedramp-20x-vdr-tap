@@ -4,6 +4,13 @@ An exposure is one reach row (`req-fedramp-20x-vdr-reach`) kept as a node: a fin
 owner. It names the component, owner and container by **node reference**, the referenced node's entity type and natural
 key written canonically (`node_ref`), so the same nodes give the same key on every grid and nothing is keyed by an id.
 
+A row whose source package the grid states (its `source_stream`, `searches/vex.py`) is counted once per source package
+instead (George, Q197, 2026-12-17; `req-fedramp-20x-vdr-exposure-7`): its key names the finding source, the
+vulnerability's `vuln_id` in place of one finding's `source_key`, and the source's `package_stream` reference as the
+component, so the rows of every binary of that source, of every finding of that source and vulnerability, on one runner
+under one owner, are one **source exposure**. It names its findings (`finding_ids`) and its binaries (`binaries`, with
+`AFFECTS_COMPONENT` edges to each). Every other row keeps one exposure per binary, and its `source_unknown_reason` says why.
+
 A node of a type that declares no natural key (or whose key has a hole) cannot be referenced. Its row degrades and is
 kept (`-exposure-4`): an unreferenceable component sets `component_ref` to ``""``; an unreferenceable owner or container
 makes the exposure `owner_kind` `none` with `owner_ref` ``""``, and the unreferenceable container's `container_ref` ``""``.
@@ -15,6 +22,7 @@ For method plugins:
 - `open_exposure_rows(db_alias)` returns every open exposure with its key and the reach row it stands for, so a method can
   compute per exposure and write its evaluation keyed correctly (`evaluation_key`).
 - `node_ref(entity_type, natural_key)` is the canonical reference, for a method that needs to build or compare one.
+- `is_source_exposure(component_ref)` tells a source exposure's key from a binary's.
 
 Reads go through `tap_grid.gryphon.read_scope` with the caller's `db_alias`; nothing here writes.
 """
@@ -42,6 +50,8 @@ AFFECTS_EDGE = "AFFECTS_COMPONENT__fedramp_20x_vdr"
 RUNS_IN_EDGE = "RUNS_IN_CONTAINER__fedramp_20x_vdr"
 OWNED_BY_EDGE = "OWNED_BY_PROGRAM__fedramp_20x_vdr"
 OWNED_BY_HOST_EDGE = "OWNED_BY_HOST__fedramp_20x_vdr"
+#: computing_core's stream: the component a source exposure is keyed on (`req-fedramp-20x-vdr-exposure-7`).
+STREAM_TYPE = "computing_core__package_stream"
 
 #: The exposure's natural key, in declared order; an evaluation copies it and adds `scheme`.
 EXPOSURE_KEY_FIELDS: tuple[str, ...] = VdrExposure.NATURAL_KEY
@@ -85,6 +95,25 @@ def node_ref(entity_type: str, natural_key: Mapping[str, Any]) -> str:
         separators=(",", ":"),
         ensure_ascii=False,
     )
+
+
+def is_source_exposure(component_ref: str | None) -> bool:
+    """Whether an exposure key's `component_ref` is a `package_stream` reference: a source exposure (`-exposure-7`)."""
+    if not component_ref:
+        return False
+    try:
+        parsed = json.loads(component_ref)
+    except ValueError:
+        return False
+    return isinstance(parsed, dict) and parsed.get("type") == STREAM_TYPE
+
+
+def stream_ref(stream: Mapping[str, Any]) -> str:
+    """The reference of a source stream `{ecosystem, distro, repository, name}`, as `references` would give the node:
+    computed from the key, so the stream node need not be on the grid."""
+    from tap_plugin.computing_core.models import PackageStream
+
+    return node_ref(STREAM_TYPE, {f: stream[f] for f in PackageStream.NATURAL_KEY})
 
 
 @dataclass(frozen=True)
@@ -149,7 +178,10 @@ def references(entity_ids: Iterable[str], *, db_alias: str = "default") -> dict[
 @dataclass
 class ExposureRow:
     """One exposure the reach implies: its key, its display name, the ids its edges point at, and the reach rows it
-    stands for (more than one only when degraded rows of one finding share a key)."""
+    stands for (more than one when degraded rows of one finding share a key, or for a source exposure).
+
+    ``finding_id`` is the smallest of ``finding_ids``; ``component_ids`` are the binaries of a source exposure, else the
+    one component (or none). ``source`` is True for a source exposure (`-exposure-7`)."""
 
     key: Key
     name: str
@@ -158,6 +190,9 @@ class ExposureRow:
     container_id: str | None
     owner_id: str | None
     reach: list[dict[str, Any]] = field(default_factory=list)
+    finding_ids: list[str] = field(default_factory=list)
+    component_ids: list[str] = field(default_factory=list)
+    source: bool = False
 
     @property
     def fields(self) -> dict[str, str]:
@@ -187,6 +222,22 @@ def _finding_keys(finding_ids: Iterable[str], *, db_alias: str) -> dict[str, tup
     }
 
 
+def _vuln_ids(vulns: Iterable[str], *, db_alias: str) -> dict[str, str]:
+    """`{vulnerability entity id: vuln_id}`, the vulnerability's natural key (compliance_core keys it by `vuln_id`)."""
+    from tap_plugin.compliance_core.models.compliance_vulnerability import ComplianceVulnerability
+
+    wanted = sorted({str(v) for v in vulns if v})
+    if not wanted:
+        return {}
+    return {
+        str(entity_id): vuln_id
+        for entity_id, vuln_id in read_scope.node_relation(read_scope.DEFAULT_SCOPE, ComplianceVulnerability, db_alias=db_alias)
+        .filter(entity_id__in=wanted)
+        .values_list("entity_id", "vuln_id")
+        if vuln_id
+    }
+
+
 def _ref_of(refs: dict[str, Reference], node_id: str | None, lost: list[str]) -> str | None:
     """The node's reference; ``""`` for no node; ``None`` for an unreferenceable one, whose type is appended to ``lost``."""
     if not node_id:
@@ -205,6 +256,7 @@ def exposure_rows(rows: list[dict[str, Any]], *, db_alias: str = "default") -> E
     and gets none.
     """
     findings = _finding_keys((r["finding_id"] for r in rows), db_alias=db_alias)
+    vuln_ids = _vuln_ids((r.get("vuln_id") for r in rows if r.get("source_stream")), db_alias=db_alias)
     refs = references(
         [i for r in rows for i in (r.get("component_id"), r.get("owner_id"), r.get("container_id")) if i],
         db_alias=db_alias,
@@ -220,8 +272,15 @@ def exposure_rows(rows: list[dict[str, Any]], *, db_alias: str = "default") -> E
             unkeyed.add(finding_id)
             continue
         lost: list[str] = []
-        component_ref = _ref_of(refs, row.get("component_id"), lost)
-        component_id = row.get("component_id") if component_ref else None
+        # A source exposure (-exposure-7): the vulnerability, not one finding, and the source's stream, not one binary.
+        vuln_id = vuln_ids.get(str(row.get("vuln_id"))) if row.get("source_stream") else None
+        if vuln_id:
+            component_ref: str | None = stream_ref(row["source_stream"])
+            component_id = None
+            source_key = vuln_id
+        else:
+            component_ref = _ref_of(refs, row.get("component_id"), lost)
+            component_id = row.get("component_id") if component_ref else None
         kind = row.get("owner_kind") or "none"
         container_ref = _ref_of(refs, row.get("container_id"), lost)
         owner_ref: str | None
@@ -247,6 +306,7 @@ def exposure_rows(rows: list[dict[str, Any]], *, db_alias: str = "default") -> E
             place = ""
         name = f"{source_key} on {place}" if place else source_key
         held = exposures.get(key)
+        binary = str(row["component_id"]) if vuln_id and row.get("component_id") else None
         if held is None:
             exposures[key] = ExposureRow(
                 key=key,
@@ -256,11 +316,22 @@ def exposure_rows(rows: list[dict[str, Any]], *, db_alias: str = "default") -> E
                 container_id=str(container_id) if container_id else None,
                 owner_id=str(owner_id) if owner_id else None,
                 reach=[row],
+                finding_ids=[finding_id],
+                component_ids=[binary] if binary else ([str(component_id)] if component_id else []),
+                source=bool(vuln_id),
             )
             continue
-        # Two reach rows, one key: only a degradation can do that, since the reach dedupes on ids
-        # (req-fedramp-20x-vdr-reach-1). One exposure, and the loss of precision is counted by type.
         held.reach.append(row)
+        if finding_id not in held.finding_ids:
+            held.finding_ids = sorted({*held.finding_ids, finding_id})
+            held.finding_id = held.finding_ids[0]
+        if held.source:
+            # The binaries of one source, on one runner, under one owner: one exposure by design (-exposure-7).
+            if binary and binary not in held.component_ids:
+                held.component_ids = sorted({*held.component_ids, binary})
+            continue
+        # Two reach rows, one key, outside a source exposure: only a degradation can do that, since the reach dedupes on
+        # ids (req-fedramp-20x-vdr-reach-1). One exposure, and the loss of precision is counted by type.
         for etype in sorted(set(lost)) or ["unknown"]:
             merged[etype] += 1
     return ExposureSet(exposures=exposures, degraded=degraded, merged=merged, unkeyed_findings=unkeyed)
@@ -278,8 +349,8 @@ def evaluation_key(exposure: Mapping[str, Any], scheme: str) -> dict[str, str]:
 
 
 def _merged_reach(reach: list[dict[str, Any]]) -> dict[str, Any]:
-    """The reach fields of an exposure: one row as it is; for merged rows, a field the rows disagree on is ``None``
-    and ``programs`` is the union."""
+    """The reach fields of an exposure: one row as it is; for merged rows, a field the rows disagree on is ``None``,
+    ``programs`` and ``vex`` are the union, ``binaries`` lists each package carrier once and ``members`` names each row."""
     if not reach:
         return {
             "vuln_id": None,
@@ -298,16 +369,34 @@ def _merged_reach(reach: list[dict[str, Any]]) -> dict[str, Any]:
             "vex": [],
             "vex_stream": None,
             "vex_unjoined_reason": None,
+            "binaries": [],
+            "source_stream": None,
+            "source_route": None,
+            "source_unknown_reason": None,
+            "members": [],
         }
     out: dict[str, Any] = {}
     for name in (
         "vuln_id", "component", "component_id", "owner_id", "owner", "container_id", "container", "host_id", "host",
-        "found_on_id", "found_on", "no_owner_reason", "vex_unjoined_reason",
+        "found_on_id", "found_on", "no_owner_reason", "vex_unjoined_reason", "source_route", "source_unknown_reason",
     ):
         values = {r.get(name) for r in reach}
         out[name] = values.pop() if len(values) == 1 else None
-    streams = {json.dumps(r.get("vex_stream"), sort_keys=True) for r in reach}
-    out["vex_stream"] = json.loads(streams.pop()) if len(streams) == 1 else None
+    for name in ("vex_stream", "source_stream"):
+        streams = {json.dumps(r.get(name), sort_keys=True) for r in reach}
+        out[name] = json.loads(streams.pop()) if len(streams) == 1 else None
+    binaries: dict[str, dict[str, Any]] = {}  # -exposure-10: the binaries a source exposure stands for, by name
+    for r in reach:
+        if r.get("binary"):
+            binaries.setdefault(str(r["binary"]["id"]), dict(r["binary"]))
+    out["binaries"] = sorted(binaries.values(), key=lambda b: (b["name"], b["version"], b["id"]))
+    out["members"] = sorted(
+        (
+            {k: r.get(k) for k in ("finding_id", "component_id", "owner_kind", "owner_id", "container_id", "host_id")}
+            for r in reach
+        ),
+        key=lambda m: tuple(str(v or "") for v in m.values()),
+    )
     statements: dict[str, dict[str, Any]] = {}  # req-fedramp-20x-vdr-vex: the union, once each
     for r in reach:
         for statement in r.get("vex") or []:
@@ -334,8 +423,13 @@ def open_exposure_rows(db_alias: str = "default", *, finding_id: str | None = No
       ``container`` and ``programs`` (the ``{id, name}`` of every program involved, for reading profiles);
     - ``in_reach``: ``False`` when the reach no longer has the exposure (the exposure collector has not yet closed it);
       its reach fields are then ``None`` and ``programs`` empty, and a method gives it its documented default;
-    - ``merged``: how many reach rows the exposure stands for (more than 1 only when degraded rows share a key; fields
-      the rows disagree on are ``None`` and ``programs`` is their union).
+    - ``merged``: how many reach rows the exposure stands for (more than 1 when degraded rows share a key, or for a
+      source exposure; fields the rows disagree on are ``None`` and ``programs`` is their union);
+    - ``source``: True for a source exposure (`-exposure-7`); ``finding_ids``, every finding it stands for (its
+      ``finding_id`` is the smallest); ``binaries``, the ``{id, name, version}`` of each package it covers;
+      ``source_stream``, ``source_route`` and ``source_unknown_reason`` from the reach rows; and ``members``, the
+      ``finding_id``, ``component_id``, ``owner_kind``, ``owner_id``, ``container_id`` and ``host_id`` of each reach
+      row it stands for, so a Search that lists reach rows finds each row's exposure.
 
     ``owner_kind`` and the ids come from the exposure, so a degraded exposure reads as `none` even though its reach
     row named an owner. The method writes one evaluation per row, keyed by `evaluation_key`, with an
@@ -347,17 +441,23 @@ def open_exposure_rows(db_alias: str = "default", *, finding_id: str | None = No
     held = list(read_scope.node_relation(scope, VdrExposure, db_alias=db_alias).filter(status="open"))
     if not held:
         return []
-    finding_of: dict[str, str] = {
-        str(x): str(f)
-        for x, f in read_scope.edge_relation(scope, db_alias=db_alias)
+    findings_of: dict[str, set[str]] = defaultdict(set)
+    for x, f in (
+        read_scope.edge_relation(scope, db_alias=db_alias)
         .filter(edge_type=EXPOSES_EDGE, from_entity_id__in=[str(e.entity_id) for e in held])
         .values_list("from_entity_id", "to_entity_id")
-    }
+    ):
+        findings_of[str(x)].add(str(f))
     if finding_id is not None:
-        held = [e for e in held if finding_of.get(str(e.entity_id)) == str(finding_id)]
+        held = [e for e in held if str(finding_id) in findings_of.get(str(e.entity_id), set())]
         if not held:
             return []
-    reach = reach_rows({"entity_id": str(finding_id)} if finding_id is not None else {}, db_alias=db_alias)
+    if finding_id is None:
+        reach = reach_rows({}, db_alias=db_alias)
+    else:
+        # The finding's exposures, read whole: a source exposure also stands for its other findings' rows.
+        wanted = {str(finding_id)} | {f for e in held for f in findings_of.get(str(e.entity_id), ())}
+        reach = [r for f in sorted(wanted) for r in reach_rows({"entity_id": f}, db_alias=db_alias)]
     implied = exposure_rows(reach, db_alias=db_alias).exposures
     out: list[dict[str, Any]] = []
     for exposure in held:
@@ -366,9 +466,13 @@ def open_exposure_rows(db_alias: str = "default", *, finding_id: str | None = No
         row: dict[str, Any] = {"exposure_id": str(exposure.entity_id), **dict(zip(EXPOSURE_KEY_FIELDS, key, strict=True))}
         row["name"] = exposure.get_name()
         row["opened_at"] = exposure.opened_at.isoformat() if exposure.opened_at else None
-        row["finding_id"] = finding_of.get(str(exposure.entity_id)) or (found.finding_id if found else None)
+        edged = sorted(findings_of.get(str(exposure.entity_id), ()))
+        finding_ids = found.finding_ids if found else edged
+        row["finding_id"] = finding_ids[0] if finding_ids else None
+        row["finding_ids"] = list(finding_ids)
         row.update(_merged_reach(found.reach if found else []))
         row["in_reach"] = found is not None
         row["merged"] = len(found.reach) if found else 0
+        row["source"] = is_source_exposure(exposure.component_ref)
         out.append(row)
     return sorted(out, key=lambda r: (*(r[f] for f in EXPOSURE_KEY_FIELDS), r["exposure_id"]))
