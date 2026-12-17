@@ -10,6 +10,7 @@ end. The scenario is the one in Issue# 105 - vuln-mosaic-tap (invented): CVE-209
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -23,11 +24,10 @@ from tap_plugin.fedramp_20x_vdr.models import VdrExposure
 from tap_plugin.fedramp_20x_vdr.searches import vex
 from tap_plugin.fedramp_20x_vdr.searches.reach import reach_rows
 from tap_plugin.fedramp_20x_vdr.tests._report import summary_of
-from tap_plugin.fedramp_20x_vdr.tests.test_vdr_exposures import (  # noqa: F401 - the fixture is used by name
-    _collector,
-    _run,
-    isolate_collector_registry,
-)
+from tap_plugin.fedramp_20x_vdr.tests.test_vdr_exposures import _collector, _run
+
+from tap.pytest_harness import isolated_registry
+from tap_cares.registry import collector_registry
 
 from tap_grid.models import Edge, Entity
 from tap_grid.services import create_edge, create_node, patch_node
@@ -40,6 +40,12 @@ HOST_TYPE = "dimension:tap.computing.host_type"
 CVE = "CVE-2099-0010"
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
+
+
+@pytest.fixture
+def isolate_collector_registry() -> Iterator[None]:
+    with isolated_registry(collector_registry):
+        yield
 
 
 def _node(type_slug: str, payload: dict[str, Any], dimensions: dict[str, str] | None = None) -> Entity:
@@ -377,3 +383,22 @@ class TestTheReport:
         create_edge(instance.entity, f_tools, "COVERS_COMPLIANCE_FINDING__compliance_core")
         (facts,) = exposure_facts("algo", datetime.now(UTC) + timedelta(seconds=1), db_alias="default")
         assert [x.kind for x in facts.exceptions] == ["accepted-risk"]
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-15")
+    def test_a_finding_that_joined_after_the_report_instant_is_not_in_it(self, isolate_collector_registry: Any) -> None:
+        from tap_plugin.fedramp_20x_vdr.report.grid import exposure_facts
+
+        e = Estate()
+        host, *_ = e.scenario()
+        for f in Entity.objects.filter(entity_type=CC + "compliance_finding"):
+            assert patch_node(f.pk, {"first_detected_at": "2099-01-05T00:00:00+00:00"}).success
+        e.fixed_widget("widget", "widget-tools", "widget-headers")
+        collector = _collector()
+        _run(collector)
+        instant = datetime.now(UTC) + timedelta(milliseconds=1)
+        e.finding(e.package("widget-headers", host), host, "vm-a-headers", detected="2099-01-01T00:00:00+00:00")
+        _run(collector)
+        (then,) = exposure_facts("algo", instant, db_alias="default")
+        assert then.detected_at == datetime(2099, 1, 5, tzinfo=UTC), "the later finding is not in the earlier report"
+        (now,) = exposure_facts("algo", datetime.now(UTC) + timedelta(seconds=1), db_alias="default")
+        assert now.detected_at == datetime(2099, 1, 1, tzinfo=UTC)

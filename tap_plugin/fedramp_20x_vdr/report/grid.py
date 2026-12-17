@@ -207,9 +207,17 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
 
     vex_of = {row["exposure_id"]: tuple(row.get("vex") or ()) for row in open_exposure_rows(db_alias)}
     # A source exposure stands for several findings (req-fedramp-20x-vdr-exposure-7); any other, one.
+    # An edge added after generated_at (a finding that joined the exposure later) is not in this report's instant.
     findings_of: dict[str, set[str]] = defaultdict(set)
-    for exposure, finding in _pairs(EXPOSES, sources=exposures, db_alias=db_alias):
-        findings_of[exposure].add(finding)
+    exposes = list(
+        read_scope.edge_relation(read_scope.DEFAULT_SCOPE, db_alias=db_alias)
+        .filter(edge_type=EXPOSES, from_entity_id__in=sorted(exposures))
+        .values_list("entity_id", "from_entity_id", "to_entity_id")
+    )
+    made = _created([str(e) for e, _x, _f in exposes], db_alias=db_alias)
+    for edge, exposure, finding in exposes:
+        if made.get(str(edge), generated_at) <= generated_at:
+            findings_of[str(exposure)].add(str(finding))
     findings = _nodes(ComplianceFinding, {f for fs in findings_of.values() for f in fs}, db_alias=db_alias)
     created = _created(findings, db_alias=db_alias)
 
