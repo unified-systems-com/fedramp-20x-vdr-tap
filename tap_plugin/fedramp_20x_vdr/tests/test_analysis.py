@@ -396,3 +396,38 @@ class TestAsOf:
         assert backed_pain([x], scheme="algo", as_of=instant)[x] is None
         assert backed_pain([x], scheme="algo")[x] == "N2"
         assert backed_pain([x], scheme="algo", as_of=datetime.now(UTC))[x] == "N2"
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-15")
+    def test_a_target_edge_made_after_the_instant_attaches_nothing(self) -> None:
+        """Review of #112 round 3: a later owner edge cannot attach an older host record to an earlier report."""
+        from datetime import UTC, datetime
+
+        h = host("vm-late")
+        record(REACH, "scanner-x", False, h)
+        x = exposure(finding("f-late"), owner_kind="host", owner_ref="hl")
+        instant = datetime.now(UTC)
+        create_edge(x, h, "OWNED_BY_HOST__fedramp_20x_vdr")
+        assert resolve_reachability([str(x.pk)], as_of=instant)[str(x.pk)].value is None
+        assert resolve_reachability([str(x.pk)])[str(x.pk)].value is False
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-15")
+    def test_an_evaluation_linked_or_dated_after_the_instant_backs_nothing(self, method_registry: Any) -> None:
+        from datetime import UTC, datetime, timedelta
+
+        from tap_plugin.fedramp_20x_vdr.evaluations import backed_pain
+        from tap_plugin.fedramp_20x_vdr.tests.grid import back_with_input, evaluation
+
+        method_registry.register_method(scheme="algo", evaluator="algo", collector=("tests", "algo"), documented_defaults=())
+        e = Estate()
+        unlinked = evaluation(e.on_host, "algo", edge=False, pain="N2", evaluator="algo", evaluated_at=LATE)
+        back_with_input(unlinked, "pain")
+        instant = datetime.now(UTC)
+        create_edge(unlinked, e.on_host, "EVALUATES_EXPOSURE__fedramp_20x_vdr")
+        x = str(e.on_host.pk)
+        assert backed_pain([x], scheme="algo", as_of=instant)[x] is None
+        assert backed_pain([x], scheme="algo")[x] == "N2"
+        future = (datetime.now(UTC) + timedelta(days=2)).isoformat()
+        dated = evaluation(e.in_container, "algo", pain="N3", evaluator="algo", evaluated_at=future)
+        back_with_input(dated, "pain")
+        y = str(e.in_container.pk)
+        assert backed_pain([y], scheme="algo", as_of=datetime.now(UTC))[y] is None

@@ -75,9 +75,17 @@ def backed_pain(
     scope = read_scope.DEFAULT_SCOPE
     edges = read_scope.edge_relation(scope, db_alias=db_alias)
     evaluated: dict[str, str] = {}  # evaluation id -> exposure id
-    for evaluation, exposure in edges.filter(edge_type=EVALUATES_EDGE, to_entity_id__in=wanted).values_list(
-        "from_entity_id", "to_entity_id"
-    ):
+    links = list(
+        edges.filter(edge_type=EVALUATES_EDGE, to_entity_id__in=wanted).values_list(
+            "entity_id", "from_entity_id", "to_entity_id"
+        )
+    )
+    if as_of is not None:
+        from .analysis import changed_after
+
+        late_links = changed_after([str(e) for e, *_ in links], as_of, db_alias=db_alias)
+        links = [link for link in links if str(link[0]) not in late_links]
+    for _edge, evaluation, exposure in links:
         evaluated[str(evaluation)] = str(exposure)
     if not evaluated:
         return out
@@ -118,7 +126,7 @@ def backed_pain(
     for evaluation_id in sorted(rows):
         row = rows[evaluation_id]
         exposure = evaluated[evaluation_id]
-        if row.evaluated_at is None or row.pain not in PAIN_ORDER:
+        if row.evaluated_at is None or row.pain not in PAIN_ORDER or (as_of is not None and row.evaluated_at > as_of):
             continue  # no time, no value, or a stray value the schema refuses: backs nothing
         opened = opened_at.get(exposure)
         if opened is None or row.evaluated_at < opened:

@@ -86,7 +86,9 @@ class Resolution:
 UNANALYZED = Resolution(None, None, (), (), None)
 
 
-def exposure_targets(exposure_ids: Iterable[str], *, db_alias: str = "default") -> dict[str, dict[str, set[str]]]:
+def exposure_targets(
+    exposure_ids: Iterable[str], *, db_alias: str = "default", as_of: datetime | None = None
+) -> dict[str, dict[str, set[str]]]:
     """`{exposure_id: {level: {target id}}}` from the exposure's own edges, for every live exposure asked for.
 
     Level ``exposure`` is the exposure; ``program`` its `OWNED_BY_PROGRAM` target; ``container`` its
@@ -110,19 +112,30 @@ def exposure_targets(exposure_ids: Iterable[str], *, db_alias: str = "default") 
         return out
     edges = read_scope.edge_relation(scope, db_alias=db_alias)
     level_of = {OWNED_BY_PROGRAM: "program", RUNS_IN_CONTAINER: "container", OWNED_BY_HOST: "host"}
-    for x, target, edge_type in edges.filter(edge_type__in=list(level_of), from_entity_id__in=sorted(out)).values_list(
-        "from_entity_id", "to_entity_id", "edge_type"
-    ):
-        out[str(x)][level_of[edge_type]].add(str(target))
+    owned = list(
+        edges.filter(edge_type__in=list(level_of), from_entity_id__in=sorted(out)).values_list(
+            "entity_id", "from_entity_id", "to_entity_id", "edge_type"
+        )
+    )
+    # As of an instant, an edge made after it does not exist yet, so it cannot attach an older record (-mapping-15).
+    late = changed_after([str(e) for e, *_ in owned], as_of, db_alias=db_alias) if as_of else set()
+    for edge_id, x, target, edge_type in owned:
+        if str(edge_id) not in late:
+            out[str(x)][level_of[edge_type]].add(str(target))
     # A program owner with no container: its host is the host that runs the program (reach-17).
     bare = {x: t["program"] for x, t in out.items() if t["program"] and not t["container"]}
     programs = sorted({p for ps in bare.values() for p in ps})
     if programs:
         runners: dict[str, set[str]] = defaultdict(set)
-        for runner, program in edges.filter(edge_type=RUNS_PROGRAM, to_entity_id__in=programs).values_list(
-            "from_entity_id", "to_entity_id"
-        ):
-            runners[str(program)].add(str(runner))
+        running = list(
+            edges.filter(edge_type=RUNS_PROGRAM, to_entity_id__in=programs).values_list(
+                "entity_id", "from_entity_id", "to_entity_id"
+            )
+        )
+        late = changed_after([str(e) for e, *_ in running], as_of, db_alias=db_alias) if as_of else set()
+        for edge_id, runner, program in running:
+            if str(edge_id) not in late:
+                runners[str(program)].add(str(runner))
         candidates = sorted({r for rs in runners.values() for r in rs})
         hosts = (
             {
@@ -226,7 +239,7 @@ def _resolve(
     out: dict[str, Resolution] = dict.fromkeys(wanted, UNANALYZED)
     if not wanted:
         return out
-    targets = exposure_targets(wanted, db_alias=db_alias)
+    targets = exposure_targets(wanted, db_alias=db_alias, as_of=as_of)
     rows, named = _records(model, targets, db_alias=db_alias, as_of=as_of)
     if not rows:
         return out
