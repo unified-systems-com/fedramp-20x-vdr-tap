@@ -6,7 +6,7 @@ from django.contrib.postgres.indexes import HashIndex
 from django.db import models
 
 from tap_grid.event_time import Moment
-from tap_grid.models import BaseModel, Entity, clamp_to_fields
+from tap_grid.models import BaseModel, Entity, clamp_to_fields, natural_key_index_name
 
 from . import _analysis
 
@@ -78,11 +78,13 @@ class NetworkReachability(BaseModel):
 
     class Meta(BaseModel.Meta):
         db_table = "fedramp_20x_vdr__network_reachability"
-        # The key columns are unbounded, so a btree index could refuse a long value; a hash index has no row limit
-        # and serves the key's equality lookup, as compliance_core's rating does.
+        # The key columns are unbounded, so no btree may index them: a btree entry over about 2,700 bytes is refused.
+        # Declaring the natural-key index by its generated name as a hash index (no row-size limit) stops core
+        # generating the btree one (tap_grid.models._install_natural_key_index), as compliance_core's rating does.
+        # The analyzer gets its own, for the kev_epss action's read of its records.
         indexes = [
+            HashIndex(fields=["analyzer_key"], name=natural_key_index_name("fedramp_20x_vdr__network_reachability")),
             HashIndex(fields=["analyzer"], name="fvdr_reach_analyzer"),
-            HashIndex(fields=["analyzer_key"], name="fvdr_reach_akey"),
         ]
 
     def get_name(self) -> str:

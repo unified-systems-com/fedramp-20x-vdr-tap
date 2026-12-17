@@ -160,10 +160,17 @@ class TestShape:
         assert model.objects.get(entity=made).analysis == body
 
     @pytest.mark.spec("req-fedramp-20x-vdr-reachability-1")
-    def test_the_key_columns_are_unbounded(self) -> None:
-        long_key = "k" * 5000
-        made = record(REACH, "a" * 3000, True, key=long_key)
-        assert vdr.NetworkReachability.objects.get(entity=made).analyzer_key == long_key
+    @pytest.mark.parametrize("kind", [REACH, EXPLOIT])
+    def test_the_key_columns_are_unbounded(self, kind: str) -> None:
+        """Random, incompressible values far past a btree entry's limit (about 2,700 bytes) are stored: no btree
+        indexes either key column (found in review of fedramp-20x-vdr-tap#111)."""
+        import secrets
+
+        analyzer, long_key = secrets.token_hex(3000), secrets.token_hex(5000)
+        made = record(kind, analyzer, True, key=long_key)
+        model = vdr.NetworkReachability if kind == REACH else vdr.LikelyExploitability
+        row = model.objects.get(entity=made)
+        assert (row.analyzer, row.analyzer_key) == (analyzer, long_key)
 
 
 class TestReachability:
