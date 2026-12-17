@@ -410,7 +410,7 @@ KEV and EPSS are published facts on `compliance_vulnerability` (compliance_core)
 | `CONFIG_SCHEMA` v1 | Two fields, both required and neither with a default (explicit over silent). `epss_irv`: a number in `[0, 1]`, the threshold for an exposure whose reachability resolves reachable (`None` or `true`). `epss_non_irv`: a number in `[0, 1]`, the threshold for an exposure that resolves `false`. The plugin seeds no configuration. A boot record or an operator declares it. The playground declares `0.20` and `0.55`, stackarmor's values before Q201. |
 | `SECRETS` | `NO_SECRETS`. It reads the grid only. |
 | Overlap | Neither within nor across configurations: every configuration writes under the one analyzer name, so two runs would race on the same records. |
-| `DEADLINE` | Measured on 1k, 5k and 20k exposures and approved by George before release (no arbitrary limits), as for `vdr_report`. The class carries a measurement placeholder, marked as awaiting approval, until then. |
+| `DEADLINE` | Measured on 1k, 5k and 20k exposures and approved by George before release (no arbitrary limits), as for `vdr_report`. The class carries a measurement placeholder, marked as awaiting approval, until then. Measured 2026-12-17 on synthetic grids (one finding and one vulnerability per open exposure, about 89% with both readings), full runs through the worker on a shared development machine: 1,000 exposures 10.4 s writing 886 records, then 0.7 s with nothing changed; 5,000 exposures 42.0 s writing 3,571, then 2.1 s; 20,000 exposures 120.7 s writing 13,338, then 6.3 s. |
 | `self_test` | Validates the configuration and decides the first open exposure, writing nothing. |
 
 **One run.**
