@@ -3,7 +3,7 @@ plugin_version = "0.5.17" # x-release-please-version
 requires_tap = ">=0.8.0"  # fleet floor (tap#1760); first floored at 0.6.4 for the core run report (Q108/Q113): emit/run(ctx) and ctx.report
 slug = "fedramp_20x_vdr"
 name = "TAP FedRAMP 20x VDR"
-description = "The normalized, per-exposure FedRAMP 20x Vulnerability Detection and Response results (LEV, IRV, PAIN) of every evaluation method, the remediation timeframe tables as data, and the deadlines they imply."
+description = "The normalized, per-exposure FedRAMP 20x Vulnerability Detection and Response PAIN of every evaluation method, what analyzers concluded about reachability and exploitability, the remediation timeframe tables as data, and the deadlines they imply."
 
 depends_on = [
     { slug = "compliance_core", min_version = "0.9.9", note = "vocabulary dependency: the exposure and evaluation edges target compliance_core__compliance_finding and compliance_core__compliance_evidence, the exposure collector reads findings and their CONCERNS_COMPLIANCE_VULNERABILITY edges, and the reach reads FOUND_ON_COMPLIANCE_TARGET (first shipped in v0.9.4). Needs those types registered and boot-ordered ahead. Also: the coverage snapshot collector subclasses compliance_core's SearchSnapshotCollector, first shipped in v0.8.7. Floor v0.9.9: its first release whose compliance_vex_statement carries `binary_packages`, which the source exposure reads (req-fedramp-20x-vdr-exposure-8, fedramp-20x-vdr-tap VM-10). v0.9.6 was its first release with the finding status `withdrawn` and `withdrawal_reason`, which the report's withdrawn disposition reads (req-fedramp-20x-vdr-mapping-16, compliance-core-tap#137); v0.9.4 added the found-on edge (fedramp-20x-vdr-tap#68)." },
