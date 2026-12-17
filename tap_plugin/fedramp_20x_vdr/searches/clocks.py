@@ -141,20 +141,24 @@ def _open_evaluations(scheme: str, *, db_alias: str, finding_id: str | None = No
     if not exposures:
         return []
     targets: dict[str, dict[str, str]] = {x: {} for x in exposures}  # exposure -> {edge type: target id}
+    # A source exposure names several findings and binaries (req-fedramp-20x-vdr-exposure-7): every one is kept.
+    many: dict[str, dict[str, set[str]]] = {x: {EXPOSES_EDGE: set(), AFFECTS_EDGE: set()} for x in exposures}
     for x, target, edge_type in edges.filter(
         edge_type__in=[EXPOSES_EDGE, AFFECTS_EDGE, RUNS_IN_EDGE, OWNED_BY_EDGE, OWNED_BY_HOST_EDGE], from_entity_id__in=sorted(exposures)
     ).values_list("from_entity_id", "to_entity_id", "edge_type"):
         targets[str(x)][edge_type] = str(target)
+        if edge_type in (EXPOSES_EDGE, AFFECTS_EDGE):
+            many[str(x)][edge_type].add(str(target))
     findings = {
         str(row.entity_id): row
         for row in read_scope.node_relation(scope, ComplianceFinding, db_alias=db_alias).filter(
-            entity_id__in=sorted({t[EXPOSES_EDGE] for t in targets.values() if EXPOSES_EDGE in t})
+            entity_id__in=sorted({f for m in many.values() for f in m[EXPOSES_EDGE]})
         )
     }
     names = {
         str(pk): name or ""
         for pk, name in read_scope.node_relation(scope, None, db_alias=db_alias)
-        .filter(pk__in=sorted({v for t in targets.values() for v in t.values()}))
+        .filter(pk__in=sorted({v for t in targets.values() for v in t.values()} | {c for m in many.values() for c in m[AFFECTS_EDGE]}))
         .values_list("pk", "name")
     }
     out = []
@@ -163,11 +167,16 @@ def _open_evaluations(scheme: str, *, db_alias: str, finding_id: str | None = No
         if exposure is None:
             continue
         linked = targets[exposure_id]
-        finding = findings.get(linked.get(EXPOSES_EDGE, ""))
-        if finding is None:
+        found = [findings[f] for f in sorted(many[exposure_id][EXPOSES_EDGE]) if f in findings]
+        if not found:
             continue  # an exposure with no finding has no detection time and names nothing; it is not listed
-        if finding_id is not None and str(finding.entity_id) != finding_id:
+        if finding_id is not None and finding_id not in {str(f.entity_id) for f in found}:
             continue
+        # The earliest-detected finding stands for the exposure: its detection starts the clock (the worst case).
+        finding = min(
+            found,
+            key=lambda f: (f.first_detected_at is None, f.first_detected_at or datetime.min.replace(tzinfo=UTC), str(f.entity_id)),
+        )
         container = linked.get(RUNS_IN_EDGE)
         owner = {
             "program": linked.get(OWNED_BY_EDGE),
@@ -182,7 +191,7 @@ def _open_evaluations(scheme: str, *, db_alias: str, finding_id: str | None = No
                 "exposure": exposure,
                 "finding_id": str(finding.entity_id),
                 "finding": finding,
-                "component": names.get(linked.get(AFFECTS_EDGE, ""), ""),
+                "component": ", ".join(sorted({names.get(c, "") for c in many[exposure_id][AFFECTS_EDGE]} - {""})),
                 "owner": names.get(owner, "") if owner else "",
                 "container": names.get(container, "") if container else "",
             }

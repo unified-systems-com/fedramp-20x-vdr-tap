@@ -1,4 +1,4 @@
-"""Vendor VEX statements on the reach rows (`req-fedramp-20x-vdr-vex`).
+"""Vendor VEX statements and the source package on the reach rows (`req-fedramp-20x-vdr-vex`, `-exposure-7`).
 
 A vendor's VEX statement (compliance_core `compliance_vex_statement`) is a claim, not a decision. It scopes to a
 computing_core `package_stream` (`ecosystem`, `distro`, `repository`, `name`), and computing_core leaves the join from a
@@ -6,13 +6,22 @@ host's installed package to its stream to the reader. This module is that join: 
 known host, it derives the stream key from the grid and lists the current statements on that stream that assess the
 row's vulnerability.
 
+It also names the row's **source package stream** when the grid states it (George, Q197, 2026-12-17), so the exposure
+collector counts one vulnerability once per source package on a runner instead of once per installed binary. The source
+is known through one of two routes and never guessed: the package's `DERIVES_FROM_SOURCE_PACKAGE` edge to one source
+name, or a current `fixed` statement for the row's vulnerability, on the host's distro token and the package's
+ecosystem and repository, whose `binary_packages` names the package (compliance_core >= 0.9.9). Two sources, or an edge
+and a statement that disagree, leave the source unknown, and the row says why (`source_unknown_reason`).
+
 Mark and cite only (George, atc2 Q39a, 2026-12-11): the statements are cited on the row and in the report and change
-nothing else. Withdrawn statements are never read. The join writes nothing and reads through `read_scope`.
+nothing else; a `fixed` statement's `binary_packages` names a source and decides nothing about the finding. Withdrawn
+statements are never read. The join writes nothing and reads through `read_scope`.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -52,7 +61,36 @@ DISTRO_AMBIGUOUS = "distro_ambiguous"
 SOURCE_AMBIGUOUS = "source_ambiguous"
 UNJOINED_REASONS = (NOT_A_PACKAGE, NO_HOST, NO_OPERATING_SYSTEM, DISTRO_NOT_MAPPED, DISTRO_AMBIGUOUS, SOURCE_AMBIGUOUS)
 
+#: How a row's source package was known (`req-fedramp-20x-vdr-exposure-8`). An open vocabulary: these are the values written.
+ROUTE_DERIVES = "derives_from_source"  # the package's one DERIVES_FROM_SOURCE_PACKAGE source name
+ROUTE_FIXED_STATEMENT = "fixed_statement_binaries"  # a current fixed statement's binary_packages names the package
+SOURCE_ROUTES = (ROUTE_DERIVES, ROUTE_FIXED_STATEMENT)
+
+#: Why a row's source package is not known (`req-fedramp-20x-vdr-exposure-9`): any unjoined reason above (a source stream
+#: needs a package, a host and one distro token, as the VEX join does), or one of these. An open vocabulary.
+#: Two sources' current fixed statements for the row's vulnerability name the package.
+BINARY_AMBIGUOUS = "binary_ambiguous"
+#: The package's one source name by edge differs from the source whose fixed statement names it.
+SOURCE_CONFLICT = "source_conflict"
+#: No DERIVES_FROM_SOURCE_PACKAGE edge, and no current fixed statement for the row's vulnerability names the package.
+NO_SOURCE = "no_source"
+SOURCE_UNKNOWN_REASONS = (*UNJOINED_REASONS, BINARY_AMBIGUOUS, SOURCE_CONFLICT, NO_SOURCE)
+
+FIXED = "fixed"
+STREAM_FIELDS = ("ecosystem", "distro", "repository", "name")
+
 StreamKey = tuple[str, str, str, str]
+
+
+@dataclass(frozen=True)
+class _Package:
+    """What the join reads of one installed package: its own stream parts, its version, and its source names by edge."""
+
+    ecosystem: str
+    repository: str
+    name: str
+    version: str
+    sources: tuple[str, ...]
 
 
 def repository_of(purl: str | None) -> str:
@@ -106,19 +144,16 @@ def _distros(hosts: list[str], *, db_alias: str) -> dict[str, str | tuple[str, .
     return out
 
 
-def _package_parts(packages: list[str], *, db_alias: str) -> dict[str, tuple[str, str, str] | tuple[str]]:
-    """`{package: (ecosystem, repository, name)}`: the source package's name when one is drawn, else the package's.
-
-    A package drawn to more than one source name maps to the reason, as a 1-tuple: it joins nothing.
-    """
+def _packages(packages: list[str], *, db_alias: str) -> dict[str, _Package]:
+    """`{package: _Package}`: its ecosystem, purl repository, name and version, and the source names it is drawn to."""
     from tap_plugin.computing_core.models import Package, SourcePackage
 
     scope = read_scope.DEFAULT_SCOPE
     own = {
-        str(entity): (ecosystem, repository_of(purl), name)
-        for entity, ecosystem, name, purl in read_scope.node_relation(scope, Package, db_alias=db_alias)
+        str(entity): (ecosystem, repository_of(purl), name, version or "")
+        for entity, ecosystem, name, version, purl in read_scope.node_relation(scope, Package, db_alias=db_alias)
         .filter(entity_id__in=packages)
-        .values_list("entity_id", "ecosystem", "name", "purl")
+        .values_list("entity_id", "ecosystem", "name", "version", "purl")
     }
     sources: dict[str, set[str]] = defaultdict(set)
     for package, source in _pairs(DERIVES_EDGE, db_alias=db_alias, from_entity_id__in=packages):
@@ -130,14 +165,67 @@ def _package_parts(packages: list[str], *, db_alias: str) -> dict[str, tuple[str
         .filter(entity_id__in=source_ids)
         .values_list("entity_id", "name")
     }
-    out: dict[str, tuple[str, str, str] | tuple[str]] = {}
-    for package, (ecosystem, repository, name) in own.items():
-        names = sorted({source_names[s] for s in sources.get(package, ()) if s in source_names})
-        if len(names) > 1:
-            out[package] = (SOURCE_AMBIGUOUS,)  # fail closed: never pick one source's statements
-        else:
-            out[package] = (ecosystem, repository, names[0] if names else name)
-    return out
+    return {
+        package: _Package(
+            ecosystem=ecosystem,
+            repository=repository,
+            name=name,
+            version=version,
+            sources=tuple(sorted({source_names[s] for s in sources.get(package, ()) if s in source_names})),
+        )
+        for package, (ecosystem, repository, name, version) in own.items()
+    }
+
+
+def naming_streams(vuln_ids: set[str], *, db_alias: str) -> dict[tuple[str, str, str, str, str], set[StreamKey]]:
+    """`{(vulnerability id, ecosystem, distro, repository, binary name): {stream key, ...}}` from the current `fixed`
+    statements that assess each vulnerability and whose `binary_packages` names the binary (`req-fedramp-20x-vdr-vex-10`).
+
+    A statement names its binaries on the stream it is scoped to, which is its source package's stream: a binary is
+    paired with its source in one `vendor_fix` entry at one version-release (`req-vuln-mosaic-csaf-vex-11`), so the
+    binary shares the stream's ecosystem, distro and repository. A name listed by statements on two streams maps to both.
+    """
+    from tap_plugin.compliance_core.models.compliance_vex_statement import ComplianceVexStatement
+    from tap_plugin.computing_core.models import PackageStream
+
+    if not vuln_ids:
+        return {}
+    scope = read_scope.DEFAULT_SCOPE
+    assesses: dict[str, set[str]] = defaultdict(set)  # statement -> the wanted vulnerabilities it assesses
+    for statement, vuln in _pairs(ASSESSES_EDGE, db_alias=db_alias, to_entity_id__in=sorted(vuln_ids)):
+        assesses[statement].add(vuln)
+    if not assesses:
+        return {}
+    binaries: dict[str, list[str]] = {}
+    for entity, names in (
+        read_scope.node_relation(scope, ComplianceVexStatement, db_alias=db_alias)
+        .filter(entity_id__in=sorted(assesses), state=CURRENT, status=FIXED)
+        .values_list("entity_id", "binary_packages")
+    ):
+        if isinstance(names, list) and names:
+            binaries[str(entity)] = [n for n in names if isinstance(n, str) and n]
+    if not binaries:
+        return {}
+    scoped: dict[str, set[str]] = defaultdict(set)  # statement -> streams
+    for statement, stream in _pairs(SCOPED_TO_EDGE, db_alias=db_alias, from_entity_id__in=sorted(binaries)):
+        scoped[statement].add(stream)
+    stream_keys = {
+        str(entity): (ecosystem, distro, repository, name)
+        for entity, ecosystem, distro, repository, name in read_scope.node_relation(scope, PackageStream, db_alias=db_alias)
+        .filter(entity_id__in=sorted({s for ss in scoped.values() for s in ss}))
+        .values_list("entity_id", *STREAM_FIELDS)
+    }
+    out: dict[tuple[str, str, str, str, str], set[StreamKey]] = defaultdict(set)
+    for statement, names in binaries.items():
+        for stream in scoped.get(statement, ()):
+            key = stream_keys.get(stream)
+            if key is None:
+                continue
+            ecosystem, distro, repository, _source = key
+            for vuln in assesses[statement]:
+                for name in names:
+                    out[(vuln, ecosystem, distro, repository, name)].add(key)
+    return dict(out)
 
 
 def statements_for(
@@ -204,8 +292,17 @@ def statements_for(
     return dict(out)
 
 
+def _stream(key: StreamKey) -> dict[str, str]:
+    return dict(zip(STREAM_FIELDS, key, strict=True))
+
+
 def vex_for(rows: list[dict[str, Any]], *, db_alias: str) -> list[dict[str, Any]]:
-    """Set `vex`, `vex_stream` and `vex_unjoined_reason` on every reach row, in place, and return the rows."""
+    """Set the VEX and source fields on every reach row, in place, and return the rows.
+
+    `vex`, `vex_stream` and `vex_unjoined_reason` (`req-fedramp-20x-vdr-vex`); `binary`, the `{id, name, version}` of a
+    package carrier, else null; and `source_stream`, `source_route` and `source_unknown_reason`
+    (`req-fedramp-20x-vdr-exposure-8`, `-9`): the row's source package stream when the grid states it, how, or why not.
+    """
     carriers = sorted({r["component_id"] for r in rows if r.get("component_id")})
     types = {
         str(pk): etype
@@ -217,32 +314,52 @@ def vex_for(rows: list[dict[str, Any]], *, db_alias: str) -> list[dict[str, Any]
     package_set = set(packages)
     hosts = sorted({r["host_id"] for r in rows if r.get("host_id") and r.get("component_id") in package_set})
     distros = _distros(hosts, db_alias=db_alias) if hosts else {}
-    parts = _package_parts(packages, db_alias=db_alias) if packages else {}
+    parts = _packages(packages, db_alias=db_alias) if packages else {}
+    vulns = {str(r["vuln_id"]) for r in rows if r.get("vuln_id") and r.get("component_id") in package_set and r.get("host_id")}
+    named = naming_streams(vulns, db_alias=db_alias) if vulns else {}
 
     joined: dict[int, tuple[StreamKey, str]] = {}
     for i, row in enumerate(rows):
         row["vex"] = []
         row["vex_stream"] = None
         row["vex_unjoined_reason"] = None
+        row["binary"] = None
+        row["source_stream"] = None
+        row["source_route"] = None
+        row["source_unknown_reason"] = None
         carrier = row.get("component_id")
-        if carrier not in parts:
-            row["vex_unjoined_reason"] = NOT_A_PACKAGE
+        package = parts.get(carrier) if carrier else None
+        if package is None:
+            row["vex_unjoined_reason"] = row["source_unknown_reason"] = NOT_A_PACKAGE
             continue
+        row["binary"] = {"id": carrier, "name": package.name, "version": package.version}
         host = row.get("host_id")
         if not host:
-            row["vex_unjoined_reason"] = NO_HOST
+            row["vex_unjoined_reason"] = row["source_unknown_reason"] = NO_HOST
             continue
         distro = distros.get(host, (NO_OPERATING_SYSTEM,))
         if isinstance(distro, tuple):
-            row["vex_unjoined_reason"] = distro[0]
+            row["vex_unjoined_reason"] = row["source_unknown_reason"] = distro[0]
             continue
-        part = parts[carrier]
-        if len(part) == 1:
-            row["vex_unjoined_reason"] = part[0]
+        if len(package.sources) > 1:
+            # fail closed: never pick one source's statements, and never collapse on a guess
+            row["vex_unjoined_reason"] = row["source_unknown_reason"] = SOURCE_AMBIGUOUS
             continue
-        ecosystem, repository, name = part
-        key: StreamKey = (ecosystem, distro, repository, name)
-        row["vex_stream"] = {"ecosystem": ecosystem, "distro": distro, "repository": repository, "name": name}
+        by_statement = named.get((str(row.get("vuln_id")), package.ecosystem, distro, package.repository, package.name), set())
+        if package.sources:
+            by_edge: StreamKey = (package.ecosystem, distro, package.repository, package.sources[0])
+            key = by_edge  # the VEX join reads the edge's source, as before
+            if by_statement and by_statement != {by_edge}:
+                row["source_unknown_reason"] = SOURCE_CONFLICT
+            else:
+                row["source_stream"], row["source_route"] = _stream(by_edge), ROUTE_DERIVES
+        elif len(by_statement) == 1:
+            (key,) = by_statement
+            row["source_stream"], row["source_route"] = _stream(key), ROUTE_FIXED_STATEMENT
+        else:
+            key = (package.ecosystem, distro, package.repository, package.name)
+            row["source_unknown_reason"] = BINARY_AMBIGUOUS if by_statement else NO_SOURCE
+        row["vex_stream"] = _stream(key)
         joined[i] = (key, row["vuln_id"])
     found = statements_for(set(joined.values()), db_alias=db_alias)
     for i, pair in joined.items():

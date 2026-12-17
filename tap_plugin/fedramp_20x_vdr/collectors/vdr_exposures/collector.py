@@ -17,6 +17,13 @@ closes it either way. An exposure is closed only when
 - the reach returned rows for its finding, none of them is this exposure, and a second reach read scoped to that finding
   (``entity_id``) gives the same exposures.
 
+A **source exposure** (``req-fedramp-20x-vdr-exposure-7``) stands for every finding of its source and vulnerability on its
+runner, so its evidence is read over those findings: it closes only when no finding in the open linked set has that
+source and vulnerability and a direct read finds no open, linked finding that does, or when every such finding has reach
+rows, none of them is this exposure, and a second reach read scoped to each finding agrees. A finding that joins a held
+source exposure (another binary of its source) gets its ``EXPOSES_COMPLIANCE_FINDING`` edge, and the binary its
+``AFFECTS_COMPONENT`` edge, on the next run; an edge already held is not sent again.
+
 A finding in the set with no reach row, or a second read that disagrees with the first, means the reads disagree: the run
 records ``INCONSISTENT_READ``, fails and submits nothing. A read that raises fails the run likewise. A finding that the
 set misses but the direct read finds open and linked closes nothing.
@@ -51,6 +58,7 @@ from ...exposures import (
     Key,
     exposure_key,
     exposure_rows,
+    is_source_exposure,
 )
 from ...models.vdr_exposure import VdrExposure
 from ...searches.reach import CONCERNS_EDGE, reach_rows
@@ -68,7 +76,7 @@ OPEN_LINKED_FINDINGS = (
     "-[:CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core]->"
     "(v:compliance_core__compliance_vulnerability) "
     'WHERE f.data.status = "open" '
-    "RETURN f.entity_id AS id, f.data.source AS source, f.data.source_key AS source_key"
+    "RETURN f.entity_id AS id, f.data.source AS source, f.data.source_key AS source_key, v.data.vuln_id AS vuln"
 )
 
 _SITE_RUN_STARTED = "a1e0"
@@ -105,7 +113,7 @@ class VdrExposuresCollector(CollectorBase):
         report.info(_SITE_RUN_STARTED, "RUN_STARTED", "Reading open findings that concern a vulnerability, and their reach.")
         ctx.declare_no_surfaces()
 
-        linked = self._open_linked_findings(ctx)  # finding id -> (source, source_key)
+        linked, by_vulnerability = self._open_linked_findings(ctx)  # finding id -> (source, source_key); (source, vuln_id) -> ids
         rows = reach_rows({}, db_alias=self.db_alias)
         implied = exposure_rows(rows, db_alias=self.db_alias)
 
@@ -122,11 +130,14 @@ class VdrExposuresCollector(CollectorBase):
             )
 
         # The exposures the reach implies, for the findings in the set only.
-        desired: dict[Key, ExposureRow] = {k: x for k, x in implied.exposures.items() if x.finding_id in linked}
+        desired: dict[Key, ExposureRow] = {
+            k: x for k, x in implied.exposures.items() if any(f in linked for f in x.finding_ids)
+        }
         keyed_findings = {key: fid for fid, key in linked.items()}
         reach_keys_of: dict[str, set[Key]] = {}
         for key, exposure in desired.items():
-            reach_keys_of.setdefault(exposure.finding_id, set()).add(key)
+            for finding_id in exposure.finding_ids:
+                reach_keys_of.setdefault(finding_id, set()).add(key)
 
         held = {exposure_key(x): x for x in read_scope.node_relation(read_scope.DEFAULT_SCOPE, VdrExposure, db_alias=self.db_alias)}
 
@@ -138,6 +149,10 @@ class VdrExposuresCollector(CollectorBase):
         for key, exposure in sorted(held.items()):
             if exposure.status != "open" or key in desired:
                 continue
+            if is_source_exposure(key[2]):
+                if self._source_exposure_left(ctx, key, by_vulnerability, reach_keys_of, confirmed, direct):
+                    close.append(key)
+                continue
             finding_key = (key[0], key[1])
             finding_id = keyed_findings.get(finding_key)
             if finding_id is None:
@@ -148,35 +163,32 @@ class VdrExposuresCollector(CollectorBase):
                     close.append(key)
                 continue
             # In the set, with reach rows, none of them this exposure: a second read scoped to the finding must agree.
-            if finding_id not in confirmed:
-                again = exposure_rows(reach_rows({"entity_id": finding_id}, db_alias=self.db_alias), db_alias=self.db_alias)
-                confirmed[finding_id] = {k for k, x in again.exposures.items() if x.finding_id == finding_id}
-            if confirmed[finding_id] != reach_keys_of.get(finding_id, set()):
-                self._inconsistent(
-                    ctx,
-                    "A second reach read scoped to one finding disagrees with the first; nothing was submitted.", 1
-                )
+            self._confirm(ctx, finding_id, reach_keys_of, confirmed)
             close.append(key)
+        top_up = self._top_up(desired, held, set(new))
 
         self._warn(ctx, implied)
         open_count = len(desired)
-        if not new and not reopen and not close:
+        if not new and not reopen and not close and not top_up:
             summary = f"No changes: {open_count} open exposure(s) for {len(linked)} open linked finding(s)."
             report.set_summary(summary)
             report.info(_SITE_NOTHING_TO_DO, "NOTHING_TO_DO", summary)
             return
 
-        docs = self._documents(desired, held, new, reopen, close, opened_at=datetime.now(UTC).isoformat())
+        docs = self._documents(desired, held, new, reopen, close, top_up, opened_at=datetime.now(UTC).isoformat())
         for document in docs:
             # In order, closes last: a refused batch raises and stops the run, so a failure leaves an exposure open
             # (the worst case) rather than closed (reported remediated). What committed stays; the next run sends the rest.
             ctx.submit_grift(document)
         summary = (
-            f"Submitted {len(new)} new exposure(s), closed {len(close)} and reopened {len(reopen)} in {len(docs)} "
-            f"batch(es); {open_count} open exposure(s) for {len(linked)} open linked finding(s)."
+            f"Submitted {len(new)} new exposure(s), closed {len(close)} and reopened {len(reopen)}, and added "
+            f"{len(top_up)} edge(s) to held exposures, in {len(docs)} batch(es); {open_count} open exposure(s) for "
+            f"{len(linked)} open linked finding(s)."
         )
         report.set_summary(summary)
-        for label, value in (("new", len(new)), ("closed", len(close)), ("reopened", len(reopen)), ("open", open_count)):
+        for label, value in (
+            ("new", len(new)), ("closed", len(close)), ("reopened", len(reopen)), ("edges_added", len(top_up)), ("open", open_count)
+        ):
             report.count(label, value)
         report.info(
             _SITE_BATCH_SUBMITTED,
@@ -186,6 +198,7 @@ class VdrExposuresCollector(CollectorBase):
                 "new": len(new),
                 "closed": len(close),
                 "reopened": len(reopen),
+                "edges_added": len(top_up),
                 "open": open_count,
                 "batches": len(docs),
             },
@@ -193,7 +206,10 @@ class VdrExposuresCollector(CollectorBase):
 
     # --- reads -------------------------------------------------------------------------------------------------------
 
-    def _open_linked_findings(self, ctx: CollectionContext) -> dict[str, tuple[str, str]]:
+    def _open_linked_findings(
+        self, ctx: CollectionContext
+    ) -> tuple[dict[str, tuple[str, str]], dict[tuple[str, str], set[str]]]:
+        """`{finding id: (source, source_key)}`, and `{(source, vuln_id): finding ids}` for the source exposures."""
         envelope = execute_gryphon_raw(OPEN_LINKED_FINDINGS, {})
         rows = envelope.get("rows")
         if rows is None and envelope.get("nodes") == [] and envelope.get("edges") == []:
@@ -207,10 +223,113 @@ class VdrExposuresCollector(CollectorBase):
             )
             raise VdrExposuresCollectorError("The Gryphon read did not return rows.")
         out: dict[str, tuple[str, str]] = {}
+        by_vulnerability: dict[tuple[str, str], set[str]] = {}
         for row in rows:
             if row.get("id"):
                 out[str(row["id"])] = (str(row.get("source") or ""), str(row.get("source_key") or ""))
-        return out
+                if row.get("vuln"):
+                    by_vulnerability.setdefault((str(row.get("source") or ""), str(row["vuln"])), set()).add(str(row["id"]))
+        return out, by_vulnerability
+
+    def _confirm(
+        self,
+        ctx: CollectionContext,
+        finding_id: str,
+        reach_keys_of: dict[str, set[Key]],
+        confirmed: dict[str, set[Key]],
+    ) -> set[Key]:
+        """The second read: the keys a reach scoped to the finding gives, which must equal the first read's."""
+        if finding_id not in confirmed:
+            again = exposure_rows(reach_rows({"entity_id": finding_id}, db_alias=self.db_alias), db_alias=self.db_alias)
+            confirmed[finding_id] = {k for k, x in again.exposures.items() if finding_id in x.finding_ids}
+        if confirmed[finding_id] != reach_keys_of.get(finding_id, set()):
+            self._inconsistent(
+                ctx, "A second reach read scoped to one finding disagrees with the first; nothing was submitted.", 1
+            )
+        return confirmed[finding_id]
+
+    def _source_exposure_left(
+        self,
+        ctx: CollectionContext,
+        key: Key,
+        by_vulnerability: dict[tuple[str, str], set[str]],
+        reach_keys_of: dict[str, set[Key]],
+        confirmed: dict[str, set[Key]],
+        direct: dict[tuple[str, str], bool],
+    ) -> bool:
+        """Whether a held open source exposure the first read does not have may close (``-exposure-collector-6``).
+
+        Its findings are every open linked finding of its source and vulnerability. None in the set: close only when a
+        direct read finds no open finding of that source linked to that vulnerability. Some in the set: each has reach
+        rows (checked for the whole set before this), none of them is this exposure, and a second read scoped to each
+        must agree.
+        """
+        source, vuln_id = key[0], key[1]
+        candidates = sorted(by_vulnerability.get((source, vuln_id), ()))
+        if not candidates:
+            marker = (source, "\x00vuln:" + vuln_id)
+            if marker not in direct:
+                direct[marker] = self._vulnerability_left(source, vuln_id)
+            return direct[marker]
+        for finding_id in candidates:
+            self._confirm(ctx, finding_id, reach_keys_of, confirmed)
+        return True
+
+    def _vulnerability_left(self, source: str, vuln_id: str) -> bool:
+        """The direct read for a source exposure: True only when no live open finding of ``source`` concerns a
+        vulnerability whose ``vuln_id`` is ``vuln_id``."""
+        from tap_plugin.compliance_core.models.compliance_finding import ComplianceFinding
+        from tap_plugin.compliance_core.models.compliance_vulnerability import ComplianceVulnerability
+
+        scope = read_scope.DEFAULT_SCOPE
+        vulns = [
+            str(v)
+            for v in read_scope.node_relation(scope, ComplianceVulnerability, db_alias=self.db_alias)
+            .filter(vuln_id=vuln_id)
+            .values_list("entity_id", flat=True)
+        ]
+        if not vulns:
+            return True
+        concerning = sorted(
+            {
+                str(f)
+                for f in read_scope.edge_relation(scope, db_alias=self.db_alias)
+                .filter(edge_type=CONCERNS_EDGE, to_entity_id__in=vulns)
+                .values_list("from_entity_id", flat=True)
+            }
+        )
+        if not concerning:
+            return True
+        still = (
+            read_scope.node_relation(scope, ComplianceFinding, db_alias=self.db_alias)
+            .filter(entity_id__in=concerning, source=source, status="open")
+            .exists()
+        )
+        return not still
+
+    def _top_up(self, desired: dict[Key, ExposureRow], held: dict[Key, Any], new: set[Key]) -> list[tuple[str, str, str]]:
+        """``(exposure id, edge type, target id)`` for each finding or binary edge a held exposure the reach still has
+        lacks: a source exposure gains a finding or a binary when another binary of its source is found on its runner."""
+        wanted: dict[str, set[tuple[str, str]]] = {}
+        for key, exposure in desired.items():
+            if key in new or key not in held:
+                continue
+            edges = {(EXPOSES_EDGE, f) for f in exposure.finding_ids} | {(AFFECTS_EDGE, c) for c in exposure.component_ids}
+            wanted[str(held[key].entity_id)] = edges
+        if not wanted:
+            return []
+        have: set[tuple[str, str, str]] = {
+            (str(x), edge_type, str(target))
+            for x, edge_type, target in read_scope.edge_relation(read_scope.DEFAULT_SCOPE, db_alias=self.db_alias)
+            .filter(edge_type__in=[EXPOSES_EDGE, AFFECTS_EDGE], from_entity_id__in=sorted(wanted))
+            .values_list("from_entity_id", "edge_type", "to_entity_id")
+        }
+        return sorted(
+            (x, edge_type, target)
+            for x, edges in wanted.items()
+            for edge_type, target in edges
+            if (x, edge_type, target) not in have
+        )
 
     def _finding_left(self, finding_key: tuple[str, str]) -> bool:
         """The direct read: True only when no live finding has the key, or it is not open, or it concerns no vulnerability."""
@@ -279,10 +398,11 @@ class VdrExposuresCollector(CollectorBase):
         }
 
     @staticmethod
-    def _edge(ref: str, from_ref: str, edge_type: str, to_id: str) -> dict[str, Any]:
+    def _edge(ref: str, from_ref: str, edge_type: str, to_id: str, *, from_id: str | None = None) -> dict[str, Any]:
+        source = {"from_entity_id": from_id} if from_id else {"from_ref": from_ref}
         return {
             "entity": {"ref": ref, "entity_type": "edge", "name": edge_type, "dimensions": dict(DIMENSIONS)},
-            "edge": {"from_ref": from_ref, "to_entity_id": to_id, "edge_type": edge_type, "properties": {}},
+            "edge": {**source, "to_entity_id": to_id, "edge_type": edge_type, "properties": {}},
         }
 
     def _documents(
@@ -292,6 +412,7 @@ class VdrExposuresCollector(CollectorBase):
         new: list[Key],
         reopen: list[Key],
         close: list[Key],
+        top_up: list[tuple[str, str, str]],
         *,
         opened_at: str,
     ) -> list[dict[str, Any]]:
@@ -306,9 +427,15 @@ class VdrExposuresCollector(CollectorBase):
         for index, key in enumerate(new):
             exposure = desired[key]
             ref = f"exposure-{index}"
-            edges = [self._edge(f"exposes-{index}", ref, EXPOSES_EDGE, exposure.finding_id)]
-            if exposure.component_id:
-                edges.append(self._edge(f"affects-{index}", ref, AFFECTS_EDGE, exposure.component_id))
+            # One edge to each finding and each component: a source exposure names every finding and binary (-exposure-3).
+            edges = [
+                self._edge(f"exposes-{index}-{n}", ref, EXPOSES_EDGE, finding)
+                for n, finding in enumerate(exposure.finding_ids)
+            ]
+            edges += [
+                self._edge(f"affects-{index}-{n}", ref, AFFECTS_EDGE, component)
+                for n, component in enumerate(exposure.component_ids)
+            ]
             if exposure.container_id:
                 edges.append(self._edge(f"runs-in-{index}", ref, RUNS_IN_EDGE, exposure.container_id))
             if exposure.key[3] == "program" and exposure.owner_id:
@@ -324,6 +451,9 @@ class VdrExposuresCollector(CollectorBase):
                 when = opened_at if status == "open" else row.opened_at.isoformat()
                 section = opening if status == "open" else closing
                 section.append(([self._node(f"{prefix}-{index}", fields, status, row.name or row.finding_source_key, when)], []))
+        # An edge a held exposure lacks names it by id; each is a group alone, with the openings.
+        for index, (exposure_id, edge_type, target) in enumerate(top_up):
+            opening.append(([], [self._edge(f"top-up-{index}", "", edge_type, target, from_id=exposure_id)]))
         counts = {"new": len(new), "closed": len(close), "reopened": len(reopen)}
         return documents([opening, closing], lambda nodes, edges, part, parts: self._batch(nodes, edges, part, parts, counts))
 

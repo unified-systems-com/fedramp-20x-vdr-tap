@@ -206,9 +206,12 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
     from ..exposures import open_exposure_rows
 
     vex_of = {row["exposure_id"]: tuple(row.get("vex") or ()) for row in open_exposure_rows(db_alias)}
-    finding_of = dict(_pairs(EXPOSES, sources=exposures, db_alias=db_alias))
-    findings = _nodes(ComplianceFinding, finding_of.values(), db_alias=db_alias)
-    created = _created([*finding_of.values()], db_alias=db_alias)
+    # A source exposure stands for several findings (req-fedramp-20x-vdr-exposure-7); any other, one.
+    findings_of: dict[str, set[str]] = defaultdict(set)
+    for exposure, finding in _pairs(EXPOSES, sources=exposures, db_alias=db_alias):
+        findings_of[exposure].add(finding)
+    findings = _nodes(ComplianceFinding, {f for fs in findings_of.values() for f in fs}, db_alias=db_alias)
+    created = _created(findings, db_alias=db_alias)
 
     vulns_of: dict[str, list[str]] = defaultdict(list)
     for finding, vuln in _pairs(CONCERNS, sources=findings, db_alias=db_alias):
@@ -245,37 +248,48 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
 
     out: list[ExposureFacts] = []
     for xid, x in exposures.items():
-        fid = finding_of.get(xid)
-        finding = findings.get(fid) if fid else None
-        if finding is None:
+        fids = sorted(f for f in findings_of.get(xid, ()) if f in findings)
+        if not fids:
             continue  # an exposure with no finding names nothing that can be reported
+        fid = fids[0]
+        finding = findings[fid]
         factors = backed.get(xid, {})
         evaluation = evaluations.get(evaluation_of.get(xid, ""))
         all_backed = evaluation is not None and all(factors.get(f) is not None for f in factors)
         if not exposure_history.get(xid):
             continue  # recorded only after generated_at: it did not exist at this report's instant
-        finding_status = _value_at(finding_history.get(fid, []), "status", finding.status)
+        status_of = {f: _value_at(finding_history.get(f, []), "status", findings[f].status) for f in fids}
         exposure_closed = _value_at(exposure_history[xid], "status", x.status) == "closed"
-        finding_open = finding_status not in ("resolved", WITHDRAWN_STATUS)
+        # Open while any of its findings is (a source exposure's binaries share one vulnerability on one runner).
+        finding_open = any(status not in ("resolved", WITHDRAWN_STATUS) for status in status_of.values())
         is_open = not exposure_closed and finding_open
         withdrawn_at = None
         withdrawal_reason = None
-        if finding_status == WITHDRAWN_STATUS:
+        # The finding whose departure from open ended the exposure: the last to leave (one finding: that one).
+        departures = {f: _left_open(finding_history.get(f, [])) for f in fids}
+        last = max(fids, key=lambda f: (departures[f][0] is not None, departures[f][0] or generated_at, f))
+        if not finding_open and status_of[last] == WITHDRAWN_STATUS:
             # Withdrawn only when the withdrawal ended the exposure: the finding's last departure from open went
             # straight to withdrawn (not resolved, then withdrawn), and no earlier than any closing of the exposure
             # (its package left, say) would have made it remediated.
-            left_at, left_to = _left_open(finding_history.get(fid, []))
+            left_at, left_to = departures[last]
             closed = _latest_into(exposure_history[xid], "status", {"closed"}) if exposure_closed else None
             if left_to == WITHDRAWN_STATUS and (closed is None or left_at is None or left_at <= closed):
                 withdrawn_at = left_at or generated_at
-                withdrawal_reason = _value_at(finding_history.get(fid, []), "withdrawal_reason", finding.withdrawal_reason)
+                withdrawal_reason = _value_at(
+                    finding_history.get(last, []), "withdrawal_reason", findings[last].withdrawal_reason
+                )
         closed_at = None
         if not is_open:
             times = [
                 _latest_into(exposure_history.get(xid, []), "status", {"closed"}),
-                _latest_into(finding_history.get(fid, []), "status", {"resolved"}),
+                *(_latest_into(finding_history.get(f, []), "status", {"resolved"}) for f in fids),
             ]
             closed_at = max((t for t in times if t is not None), default=None)
+        # An exception counts for the exposure only when it covers every finding still open in it: one covering a
+        # single binary's finding never settles the source's exposure (fail-safe).
+        open_fids = [f for f in fids if status_of[f] not in ("resolved", WITHDRAWN_STATUS)] or fids
+        covered = set.intersection(*(set(covering.get(f, ())) for f in open_fids))
         exc_facts = tuple(
             ExceptionFacts(
                 kind=in_force[e].kind,
@@ -285,10 +299,15 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
                 or in_force[e].granted_at
                 or generated_at,
             )
-            for e in sorted(covering.get(fid, ()))
+            for e in sorted(covered)
         )
-        linked = [vulns[v] for v in sorted(vulns_of.get(fid, [])) if v in vulns]
-        names = [scanners[s].name for s in sorted(scanner_of.get(fid, [])) if s in scanners and scanners[s].name]
+        linked = [vulns[v] for v in sorted({v for f in fids for v in vulns_of.get(f, [])}) if v in vulns]
+        names = [
+            scanners[s].name
+            for s in sorted({s for f in fids for s in scanner_of.get(f, [])})
+            if s in scanners and scanners[s].name
+        ]
+        detected = [findings[f].first_detected_at for f in fids if findings[f].first_detected_at is not None]
         kev = any(bool(v.kev) for v in linked)
         epss = [v for v in linked if v.epss_score is not None]
         pain_versions = tuple(
@@ -298,8 +317,9 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
             ExposureFacts(
                 key={f: str(getattr(x, f) or "") for f in _KEY},
                 open=is_open,
-                detected_at=finding.first_detected_at,
-                created_at=created.get(fid, generated_at),
+                # The earliest detection of any of its findings: the vulnerability was on the runner from then.
+                detected_at=min(detected, default=None),
+                created_at=min((created[f] for f in fids if f in created), default=generated_at),
                 detection_source=names[0] if names else finding.source,
                 finding_name=finding.name or "",
                 vulnerabilities=tuple((v.vuln_id, v.title or "") for v in linked),
