@@ -247,7 +247,7 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
     }
     for evaluation, exposure in _pairs(EVALUATES, sources=evaluations, targets=exposures, db_alias=db_alias):
         evaluation_of[exposure] = evaluation
-    pain_of = backed_pain(sorted(exposures), scheme=scheme, db_alias=db_alias)
+    pain_of = backed_pain(sorted(exposures), scheme=scheme, db_alias=db_alias, as_of=generated_at)
     # As of generated_at, like every history below: a record written later belongs to a later report (mapping-15).
     reach_of = resolve_reachability(sorted(exposures), db_alias=db_alias, as_of=generated_at)
     exploit_of = resolve_exploitability(sorted(exposures), db_alias=db_alias, as_of=generated_at)

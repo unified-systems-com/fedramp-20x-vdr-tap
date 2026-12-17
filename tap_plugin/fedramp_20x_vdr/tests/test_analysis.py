@@ -365,3 +365,34 @@ class TestAsOf:
         record(EXPLOIT, "person:bob", False, e.on_host, key="future", analyzed_at=later)
         assert resolve_exploitability([str(e.on_host.pk)], as_of=just_after_write)[str(e.on_host.pk)].value is None
         assert resolve_exploitability([str(e.on_host.pk)])[str(e.on_host.pk)].value is False
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-15")
+    def test_a_record_rewritten_after_the_instant_reads_as_not_analyzed(self) -> None:
+        """Even with a backdated analyzed_at, a rewrite after the instant never makes the earlier answer better."""
+        from datetime import UTC, datetime
+
+        from tap_grid.services import patch_node
+
+        e = Estate()
+        made = record(REACH, "person:alice", True, e.on_host, key="r1", analyzed_at=LATE)
+        instant = datetime.now(UTC)
+        assert patch_node(made.pk, {"reachable": False}).success  # analyzed_at still LATE, before the instant
+        assert resolve_reachability([str(e.on_host.pk)], as_of=instant)[str(e.on_host.pk)].value is None
+        assert resolve_reachability([str(e.on_host.pk)])[str(e.on_host.pk)].value is False
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-15")
+    def test_pain_written_after_the_instant_backs_nothing(self, method_registry: Any) -> None:
+        from datetime import UTC, datetime
+
+        from tap_plugin.fedramp_20x_vdr.evaluations import backed_pain
+        from tap_plugin.fedramp_20x_vdr.tests.grid import back_with_input, evaluation
+
+        method_registry.register_method(scheme="algo", evaluator="algo", collector=("tests", "algo"), documented_defaults=())
+        e = Estate()
+        instant = datetime.now(UTC)
+        ev = evaluation(e.on_host, "algo", pain="N2", evaluator="algo", evaluated_at=LATE)
+        back_with_input(ev, "pain")
+        x = str(e.on_host.pk)
+        assert backed_pain([x], scheme="algo", as_of=instant)[x] is None
+        assert backed_pain([x], scheme="algo")[x] == "N2"
+        assert backed_pain([x], scheme="algo", as_of=datetime.now(UTC))[x] == "N2"

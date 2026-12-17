@@ -24,6 +24,7 @@ with the caller's `db_alias`.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from datetime import datetime
 from typing import Any
 
 from tap_grid.gryphon import read_scope
@@ -58,8 +59,14 @@ def require_scheme(scheme: object) -> str:
     return scheme
 
 
-def backed_pain(exposure_ids: Iterable[str], *, scheme: str, db_alias: str = "default") -> dict[str, str | None]:
-    """`{exposure_id: level | None}`: the scheme's method-backed PAIN for every requested exposure."""
+def backed_pain(
+    exposure_ids: Iterable[str], *, scheme: str, db_alias: str = "default", as_of: datetime | None = None
+) -> dict[str, str | None]:
+    """`{exposure_id: level | None}`: the scheme's method-backed PAIN for every requested exposure.
+
+    With ``as_of``, an evaluation or input edge created or written after it backs nothing, so a report built as of an
+    instant never takes a PAIN written later (`req-fedramp-20x-vdr-mapping-15`); such an exposure reads as N5.
+    """
     require_scheme(scheme)
     wanted = sorted({str(x) for x in exposure_ids})
     out: dict[str, str | None] = dict.fromkeys(wanted)
@@ -80,6 +87,11 @@ def backed_pain(exposure_ids: Iterable[str], *, scheme: str, db_alias: str = "de
             entity_id__in=sorted(evaluated), scheme=scheme
         )
     }
+    if as_of is not None:
+        from .analysis import changed_after
+
+        later = changed_after(rows, as_of, db_alias=db_alias)
+        rows = {e: row for e, row in rows.items() if e not in later}
     if not rows:
         return out
     opened_at = {
@@ -89,9 +101,17 @@ def backed_pain(exposure_ids: Iterable[str], *, scheme: str, db_alias: str = "de
         .values_list("entity_id", "opened_at")
     }
     method_input: set[str] = set()  # evaluations with a method-input edge listing pain
-    for evaluation, properties in edges.filter(edge_type=METHOD_INPUT_EDGE, from_entity_id__in=sorted(rows)).values_list(
-        "from_entity_id", "properties"
-    ):
+    inputs = list(
+        edges.filter(edge_type=METHOD_INPUT_EDGE, from_entity_id__in=sorted(rows)).values_list(
+            "entity_id", "from_entity_id", "properties"
+        )
+    )
+    if as_of is not None:
+        from .analysis import changed_after
+
+        late_edges = changed_after([str(e) for e, _f, _p in inputs], as_of, db_alias=db_alias)
+        inputs = [i for i in inputs if str(i[0]) not in late_edges]
+    for _edge, evaluation, properties in inputs:
         listed = (properties or {}).get("factors")
         if isinstance(listed, list) and "pain" in listed:
             method_input.add(str(evaluation))

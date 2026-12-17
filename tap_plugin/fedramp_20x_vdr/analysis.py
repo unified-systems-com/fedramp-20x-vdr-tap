@@ -140,8 +140,14 @@ def exposure_targets(exposure_ids: Iterable[str], *, db_alias: str = "default") 
     return out
 
 
-def _created_after(ids: Iterable[str], as_of: datetime, *, db_alias: str) -> set[str]:
-    """The ids among ``ids`` whose entity was created after ``as_of``."""
+def changed_after(ids: Iterable[str], as_of: datetime, *, db_alias: str) -> set[str]:
+    """The ids among ``ids`` whose entity was created, or last written, after ``as_of``.
+
+    A reader that must answer as of an instant leaves these out: what such a row said at the instant is not on the
+    row any more, so it reads as absent, the worst case, never as its later value.
+    """
+    from django.db.models import Q
+
     from tap_grid.models import Entity
 
     wanted = sorted(set(ids))
@@ -149,7 +155,9 @@ def _created_after(ids: Iterable[str], as_of: datetime, *, db_alias: str) -> set
         return set()
     return {
         str(pk)
-        for pk in Entity.objects.using(db_alias).filter(pk__in=wanted, created_at__gt=as_of).values_list("pk", flat=True)
+        for pk in Entity.objects.using(db_alias)
+        .filter(Q(created_at__gt=as_of) | Q(updated_at__gt=as_of), pk__in=wanted)
+        .values_list("pk", flat=True)
     }
 
 
@@ -157,8 +165,8 @@ def _records(
     model: type, targets: dict[str, dict[str, set[str]]], *, db_alias: str, as_of: datetime | None = None
 ) -> tuple[dict[str, Any], dict[str, list[tuple[str, str]]]]:
     """`(rows, named)`: the live records with exactly one live target edge that names one of the targets, by id, and
-    `{target id: [(record id, level)]}`. With ``as_of``, a record or edge created after it, and a record whose
-    ``analyzed_at`` is after it, is left out: the answer is the one that instant could have read (`-mapping-15`)."""
+    `{target id: [(record id, level)]}`. With ``as_of``, a record or edge created or written after it, and a record
+    whose ``analyzed_at`` is after it, is left out: a later write never makes an earlier answer better (`-mapping-15`)."""
     scope = read_scope.DEFAULT_SCOPE
     all_targets = sorted({t for levels in targets.values() for ts in levels.values() for t in ts})
     if not all_targets:
@@ -170,7 +178,7 @@ def _records(
             "entity_id", "from_entity_id", "to_entity_id", "edge_type"
         )
     )
-    later = _created_after([str(e) for e, *_ in found_edges], as_of, db_alias=db_alias) if as_of else set()
+    later = changed_after([str(e) for e, *_ in found_edges], as_of, db_alias=db_alias) if as_of else set()
     for edge_id, record, target, edge_type in found_edges:
         if str(edge_id) not in later:
             pointing[str(record)].append((str(target), LEVEL_OF_EDGE[edge_type]))
@@ -181,7 +189,7 @@ def _records(
         for row in read_scope.node_relation(scope, model, db_alias=db_alias).filter(entity_id__in=sorted(pointing))
     }
     if as_of is not None:
-        made_later = _created_after(rows, as_of, db_alias=db_alias)
+        made_later = changed_after(rows, as_of, db_alias=db_alias)
         rows = {r: row for r, row in rows.items() if r not in made_later and row.analyzed_at <= as_of}
     if not rows:
         return {}, {}
@@ -192,7 +200,7 @@ def _records(
             "entity_id", "from_entity_id"
         )
     )
-    later = _created_after([str(e) for e, _r in all_edges], as_of, db_alias=db_alias) if as_of else set()
+    later = changed_after([str(e) for e, _r in all_edges], as_of, db_alias=db_alias) if as_of else set()
     for edge_id, record in all_edges:
         if str(edge_id) not in later:
             count[str(record)] += 1
