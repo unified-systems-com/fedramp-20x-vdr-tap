@@ -349,6 +349,31 @@ class TestTheCollectorKeepsItEqual:
         assert {x.finding_source_key for x in _open()} == {"vm-a-widget", "vm-a-tools"}
 
 
+class TestAPartialReKey:
+    @pytest.mark.spec("req-fedramp-20x-vdr-exposure-collector-7")
+    def test_a_binary_that_leaves_its_source_is_counted_once(self, isolate_collector_registry: Any) -> None:
+        from tap_plugin.fedramp_20x_vdr.report.grid import exposure_facts
+
+        e = Estate()
+        _host, widget, tools, f_widget, f_tools = e.scenario()
+        statement = e.fixed_widget()
+        collector = _collector()
+        _run(collector)
+        (source,) = _open()
+        assert patch_node(statement.pk, {"binary_packages": ["widget"]}).success
+        job = _run(collector)
+        assert job.report["counts"]["component"]["edges_moved"] == 2
+        assert VdrExposure.objects.get(entity_id=source.entity_id).status == "open"
+        assert _targets(source, exposures.EXPOSES_EDGE) == [str(f_widget.pk)]
+        assert _targets(source, exposures.AFFECTS_EDGE) == [str(widget.pk)]
+        binary = [x for x in _open() if x.entity_id != source.entity_id]
+        assert [x.finding_source_key for x in binary] == ["vm-a-tools"]
+        assert _targets(binary[0], exposures.AFFECTS_EDGE) == [str(tools.pk)]
+        facts = exposure_facts("algo", datetime.now(UTC) + timedelta(seconds=1), db_alias="default")
+        assert sorted(f.key["finding_source_key"] for f in facts) == sorted([CVE, "vm-a-tools"])
+        assert "No changes" in summary_of(_run(collector))
+
+
 class TestTheReport:
     @pytest.mark.spec("req-fedramp-20x-vdr-exposure-7")
     def test_one_record_detected_at_the_earliest_and_an_exception_must_cover_every_open_finding(

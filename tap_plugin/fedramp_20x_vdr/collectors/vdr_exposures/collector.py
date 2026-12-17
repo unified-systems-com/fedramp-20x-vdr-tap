@@ -165,29 +165,30 @@ class VdrExposuresCollector(CollectorBase):
             # In the set, with reach rows, none of them this exposure: a second read scoped to the finding must agree.
             self._confirm(ctx, finding_id, reach_keys_of, confirmed)
             close.append(key)
-        top_up = self._top_up(desired, held, set(new))
+        top_up, moved = self._top_up(desired, held, set(new))
 
         self._warn(ctx, implied)
         open_count = len(desired)
-        if not new and not reopen and not close and not top_up:
+        if not new and not reopen and not close and not top_up and not moved:
             summary = f"No changes: {open_count} open exposure(s) for {len(linked)} open linked finding(s)."
             report.set_summary(summary)
             report.info(_SITE_NOTHING_TO_DO, "NOTHING_TO_DO", summary)
             return
 
         docs = self._documents(desired, held, new, reopen, close, top_up, opened_at=datetime.now(UTC).isoformat())
+        docs += self._move_documents(moved)
         for document in docs:
             # In order, closes last: a refused batch raises and stops the run, so a failure leaves an exposure open
             # (the worst case) rather than closed (reported remediated). What committed stays; the next run sends the rest.
             ctx.submit_grift(document)
         summary = (
             f"Submitted {len(new)} new exposure(s), closed {len(close)} and reopened {len(reopen)}, and added "
-            f"{len(top_up)} edge(s) to held exposures, in {len(docs)} batch(es); {open_count} open exposure(s) for "
+            f"{len(top_up)} edge(s) to held exposures and removed {len(moved)} that moved to another, in {len(docs)} batch(es); {open_count} open exposure(s) for "
             f"{len(linked)} open linked finding(s)."
         )
         report.set_summary(summary)
         for label, value in (
-            ("new", len(new)), ("closed", len(close)), ("reopened", len(reopen)), ("edges_added", len(top_up)), ("open", open_count)
+            ("new", len(new)), ("closed", len(close)), ("reopened", len(reopen)), ("edges_added", len(top_up)), ("edges_moved", len(moved)), ("open", open_count)
         ):
             report.count(label, value)
         report.info(
@@ -199,6 +200,7 @@ class VdrExposuresCollector(CollectorBase):
                 "closed": len(close),
                 "reopened": len(reopen),
                 "edges_added": len(top_up),
+                "edges_moved": len(moved),
                 "open": open_count,
                 "batches": len(docs),
             },
@@ -307,9 +309,17 @@ class VdrExposuresCollector(CollectorBase):
         )
         return not still
 
-    def _top_up(self, desired: dict[Key, ExposureRow], held: dict[Key, Any], new: set[Key]) -> list[tuple[str, str, str]]:
-        """``(exposure id, edge type, target id)`` for each finding or binary edge a held exposure the reach still has
-        lacks: a source exposure gains a finding or a binary when another binary of its source is found on its runner."""
+    def _top_up(
+        self, desired: dict[Key, ExposureRow], held: dict[Key, Any], new: set[Key]
+    ) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
+        """``(added, moved)``, each ``(exposure id, edge type, target id)``.
+
+        ``added``: each finding or binary edge a held exposure the reach still has lacks (a source exposure gains a
+        finding or a binary when another binary of its source is found on its runner). ``moved``: each finding or binary
+        edge a held exposure the reach still has holds to a finding or binary that is no longer its own and is now
+        another open exposure's (a binary whose source stopped being known), so no finding is counted in two open
+        exposures. An edge to a finding that left the reach altogether is kept, as history.
+        """
         wanted: dict[str, set[tuple[str, str]]] = {}
         for key, exposure in desired.items():
             if key in new or key not in held:
@@ -317,19 +327,69 @@ class VdrExposuresCollector(CollectorBase):
             edges = {(EXPOSES_EDGE, f) for f in exposure.finding_ids} | {(AFFECTS_EDGE, c) for c in exposure.component_ids}
             wanted[str(held[key].entity_id)] = edges
         if not wanted:
-            return []
+            return [], []
         have: set[tuple[str, str, str]] = {
             (str(x), edge_type, str(target))
             for x, edge_type, target in read_scope.edge_relation(read_scope.DEFAULT_SCOPE, db_alias=self.db_alias)
             .filter(edge_type__in=[EXPOSES_EDGE, AFFECTS_EDGE], from_entity_id__in=sorted(wanted))
             .values_list("from_entity_id", "edge_type", "to_entity_id")
         }
-        return sorted(
+        added = sorted(
             (x, edge_type, target)
             for x, edges in wanted.items()
             for edge_type, target in edges
             if (x, edge_type, target) not in have
         )
+        owners: dict[tuple[str, str], int] = {}
+        for exposure in desired.values():
+            for target in {(EXPOSES_EDGE, f) for f in exposure.finding_ids} | {(AFFECTS_EDGE, c) for c in exposure.component_ids}:
+                owners[target] = owners.get(target, 0) + 1
+        moved = sorted(
+            (x, edge_type, target)
+            for x, edge_type, target in have
+            if (edge_type, target) not in wanted[x] and owners.get((edge_type, target), 0) > 0
+        )
+        return added, moved
+
+    def _move_documents(self, moved: list[tuple[str, str, str]]) -> list[dict[str, Any]]:
+        """The moved edges' deletes, after every other write, in batches of at most ``CHUNK_ROWS`` (the chunked-write bound)."""
+        from ...chunking import CHUNK_ROWS
+        from tap_grid.grift.upgrade import build_header
+
+        out: list[dict[str, Any]] = []
+        for start in range(0, len(moved), CHUNK_ROWS):
+            part = moved[start : start + CHUNK_ROWS]
+            title = f"FedRAMP 20x VDR exposures ({len(part)} edge(s) moved to another exposure)"
+            batch = {
+                "batch_entity": {"entity_id": str(uuid.uuid4()), "entity_type": "batch", "name": title, "dimensions": {}},
+                "batch_node": {
+                    "source": BATCH_SOURCE,
+                    "name": title,
+                    "description": "Finding and binary edges of held exposures whose finding or binary now belongs to "
+                    "another open exposure, removed so it is counted once.",
+                    "description_json": {"format": "tap.fedramp_20x_vdr.exposures-v0", "data": {"edges_moved": len(part)}},
+                },
+                "nodes": [],
+                "edges": [],
+                "deletes": {
+                    "on_missing": "warn",
+                    "on_tombstoned": "ignore",
+                    "nodes": [],
+                    "edges": [
+                        {
+                            "edge_type": edge_type,
+                            "from": {"entity_id": x},
+                            "to": {"entity_id": target},
+                            "reason": "the finding or binary now belongs to another open exposure",
+                        }
+                        for x, edge_type, target in part
+                    ],
+                },
+            }
+            document: dict[str, Any] = {"_reserved": {}, "batches": [batch]}
+            document["metadata"] = build_header(document)
+            out.append(document)
+        return out
 
     def _finding_left(self, finding_key: tuple[str, str]) -> bool:
         """The direct read: True only when no live finding has the key, or it is not open, or it concerns no vulnerability."""
