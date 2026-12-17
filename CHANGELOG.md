@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.16](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.15...v0.5.16) (2026-12-17)
+
+
+### Features
+
+* count a vulnerability once per source package on a runner ([eefacc5](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/eefacc55a99e4b843513b7e28928c7632573c49b))
+* count a vulnerability once per source package on a runner ([c856033](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/c8560338ed5af472b8fcba2120cb57984584521f))
+
+
+### Bug Fixes
+
+* count a finding in one open exposure after a partial re-key ([70ef6e1](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/70ef6e11019e955b59f8e8df3dddbee5899b36ca))
+* read a source exposure's findings as of the report instant ([08b786f](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/08b786fccd994a5ba310997e1fc68d67b1ef5468))
+
 ## [0.5.15](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.14...v0.5.15) (2026-12-16)
 
 
