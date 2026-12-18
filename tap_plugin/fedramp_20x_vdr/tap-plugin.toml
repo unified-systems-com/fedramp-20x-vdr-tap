@@ -57,6 +57,9 @@ run_configuration = "grift/run-configuration.grift.json"
 # The kept-report pages: the index, one page per kind and the record page (req-fedramp-20x-vdr-page-reports,
 # -page-report-vdt, -avi, -mrh, -record). Produced by report_pages.py from grift/vdr-reports-page.ids.json.
 vdr_reports_page = "grift/vdr-reports-page.grift.json"
+# The exposure pages: Severity By Age and Most Open Findings (req-fedramp-20x-vdr-page-severity-age,
+# -page-open-findings, -page-view-mode). Produced by vdr_pages.py from grift/vdr-pages.ids.json.
+vdr_pages = "grift/vdr-pages.grift.json"
 
 # Module Search runners (req-fedramp-20x-vdr-reach). Registered under the runner's module scope.
 [searches]
@@ -75,6 +78,11 @@ vdr-report-records = "tap_plugin.fedramp_20x_vdr.searches.report_view.vdr_report
 vdr-report-record-header = "tap_plugin.fedramp_20x_vdr.searches.report_view.vdr_report_record_header"
 vdr-report-record = "tap_plugin.fedramp_20x_vdr.searches.report_view.vdr_report_record"
 vdr-report-reductions = "tap_plugin.fedramp_20x_vdr.searches.report_view.vdr_report_reductions"
+# The exposure pages read the open exposures and the exceptions that cover them (searches/pages.py).
+vdr-exposure-ages = "tap_plugin.fedramp_20x_vdr.searches.pages.vdr_exposure_ages"
+vdr-open-by-component = "tap_plugin.fedramp_20x_vdr.searches.pages.vdr_open_by_component"
+vdr-view-mode = "tap_plugin.fedramp_20x_vdr.searches.pages.vdr_view_mode"
+vdr-exception-acceptance = "tap_plugin.fedramp_20x_vdr.searches.pages.vdr_exception_acceptance"
 
 [[boot.records]]
 name = "ci"

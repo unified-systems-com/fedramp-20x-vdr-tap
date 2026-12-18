@@ -35,7 +35,7 @@ FedRAMP's rules ask a provider to evaluate each detected vulnerability and then 
 
 **Null is the worst case.** An unset factor is treated as the worst case, and that is actionable: it appears as work to do. A flag leaves the worst case, in the **effective** sense that every Search uses, only through an analysis record, and PAIN only through a method's backed result. The stored fields are raw inputs, not answers: a PAIN without its method's backing can be stored (an edge cannot be checked when its node is written), and it is read as null by every shipped Search, so a page or Search that reads `vdr_evaluation` or the analysis records' booleans directly instead of through the shipped Searches and resolutions is non-conformant (`req-fedramp-20x-vdr-effective-7`). The worst-case value is computed where it is read and is never written into the factor, so a reader cannot mistake "no one has looked" for "someone concluded N5". This is the grid's three-state rule (`req-grid-node-observation`): null is unobserved, an empty value is observed-empty, and a concrete value is an observation.
 
-**What the plugin deliberately does not do.** It does not judge anything about a vulnerability's published facts (CVSS, EPSS, KEV, SSVC live on `compliance_vulnerability` in compliance_core). It is not a scanner and mints no findings. Its only pages are the kept VDR reports, read as issued (`req-fedramp-20x-vdr-page-reports`, `req-fedramp-20x-vdr-page-report-vdt`, `-avi`, `-mrh`, `-record`).
+**What the plugin deliberately does not do.** It does not judge anything about a vulnerability's published facts (CVSS, EPSS, KEV, SSVC live on `compliance_vulnerability` in compliance_core). It is not a scanner and mints no findings. It ships two kinds of page and no other: the kept VDR reports, read as issued (`req-fedramp-20x-vdr-page-reports`, `req-fedramp-20x-vdr-page-report-vdt`, `-avi`, `-mrh`, `-record`), and two pages over the open exposures, Severity By Age and Most Open Findings (`req-fedramp-20x-vdr-page-severity-age`, `-page-open-findings`). Neither kind rates anything: the exposure pages draw what a scheme's evaluations and the analysis records already say.
 
 **Provenance markers.**
 - *Observed:* the FedRAMP pages `reference/vulnerability-detection-and-response`, `reference/vulnerability-evaluation-and-reporting` and `definitions` at `https://www.fedramp.gov/2026/`, read as raw HTML on 2026-10-16 (fetched with curl, tags stripped), including the four timeframe tables and the N0 to N5 definitions (changelog 2026-10-05). The `compliance_core` v0.7.1 spec and models, read on 2026-10-16.
@@ -91,6 +91,10 @@ FedRAMP's rules ask a provider to evaluate each detected vulnerability and then 
 | req-fedramp-20x-vdr-page-report-mrh | [Historical Activity Page](#historical-activity-page) | Implemented | One Historical VER Activity snapshot as issued: header, cards, three charts, the active and the accepted records. |
 | req-fedramp-20x-vdr-page-report-record | [Record Page](#record-page) | Implemented | One record of a kept report in full, with its PAIN reductions and a link back to its report. |
 | req-fedramp-20x-vdr-page-report | [Report Page](#report-page) | Retired | The monospace JSON page (Q121) is replaced by the three summarizing pages and the record page; the download is the kept bytes (George, 2026-12-18). |
+| req-fedramp-20x-vdr-page-view-mode | [Exposure Page Selectors](#exposure-page-selectors) | Implemented | `scheme` and `fedramp_class` are chosen in the page address and have no default; `deviations` is `show` or `hide`; one html panel states all three and links to every other choice, with no JavaScript. | Owner rulings 2026-12-18 (Q246a, c). |
+| req-fedramp-20x-vdr-page-severity-age | [Severity By Age Page](#severity-by-age-page) | Implemented | `/vdr/severity-by-age`: open exposures by age in days against PAIN level, each level's deadline band for the class, each point toned by its own deadline; exposures covered by an exception hidden on request. | Owner rulings 2026-12-18 (Q241a, c; Q246b, d). No one has seen the chart draw: see Design. |
+| req-fedramp-20x-vdr-page-open-findings | [Most Open Findings Page](#most-open-findings-page) | Implemented | `/vdr/most-open-findings`: components ranked by open exposures, stacked by PAIN level, with owner kind as a column and a link to the component. | Owner rulings 2026-12-18 (Q241b, c). No one has seen the chart draw: see Design. |
+| req-fedramp-20x-vdr-page-exception-acceptance | [Exceptions Counted As Accepted](#exceptions-counted-as-accepted) | In Development | The `vdr-exception-acceptance` runner: which exceptions cover an open exposure whole and whether the report counts each as an accepted vulnerability. Where it is shown is not decided. | Owner ruling 2026-12-18 (Q247b) asked for a panel on compliance_core's pages, which a second plugin cannot add; the question is back with the owner. |
 | req-fedramp-20x-vdr-report-upload | [Reading A Kept Report](#reading-a-kept-report) | Backlog | Summarizing a report file that TAP did not keep (an agency's or assessor's copy), uploaded or fetched. Not in v1 (George, 2026-12-18): the documents name no schema of their own, so the uploader would declare the kind. |
 | req-fedramp-20x-vdr-nongoals | [v0 Non-Goals](#v0-non-goals) | Proposed | What v0 does not build. |
 | req-fedramp-20x-vdr-grouping | [Grouping](#v0-non-goals) | Backlog | Logical groupings of affected resources (VER-EVA-GRV). |
@@ -1330,6 +1334,112 @@ Status: `Implemented`
 | --- | --- | :---: | --- | --- |
 | req-fedramp-20x-vdr-page-report-record-1 | One Record In Full | Implemented | The record page names the record and links back to its report, shows every FedRAMP field with absent ones marked, carries provider markup as text, and lists its reductions. | |
 
+### Exposure Page Selectors
+----
+RID: `req-fedramp-20x-vdr-page-view-mode`
+
+Status: `Implemented`
+
+The two exposure pages read three values from the page address, and every Search on them declares the same three inputs, so one address shows one consistent page.
+
+- **`scheme`** and **`fedramp_class`** have no default (owner ruling 2026-12-18, Q246c). A PAIN level belongs to one scheme's evaluation and a deadline to one class, and there is no honest choice to make on a reader's behalf. Until both are given, every data Search of the pages returns no rows and the selector panel says which is missing.
+- **`deviations`** is `show`, the default, or `hide` (Q241c). An open exposure is a deviation when at least one exception covers every finding still open in it. "Covers" is compliance_core's coverage rule unchanged (`req-compliance-core-exception-coverage`: the exception has a kind, is active, granted and unexpired, and its instance held on a check inside the exception's own `verify_within_hours`), read through the report's own test, `report.grid.covering_exceptions` (Q246b). A falsified instance, one never checked, a check older than the window, and an exception that covers only some of the exposure's open findings hide nothing.
+- **The panel.** `vdr-view-mode` returns one row whose `html` field is markup the core html panel cleans and draws: the scheme, class and mode in force, each other choice as a link to the same page with that one value changed and the others kept, and a sentence when something is not chosen or the grid holds no evaluation. It is not JavaScript and it rewrites nothing: a choice is a link (Q246a). The mode in force is always written out, in either mode. The schemes offered are those with at least one evaluation on the grid. `page` must be one of the two page addresses, so a link can only lead back to these pages, and a scheme taken from the address is escaped.
+
+Core's page variables (`req-web-page-params`) are Proposed and are not used; nothing in core changes.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-page-view-mode-1 | Runners Registered | Implemented | `vdr-exposure-ages`, `vdr-open-by-component`, `vdr-view-mode` and `vdr-exception-acceptance` are registered from the manifest. | |
+| req-fedramp-20x-vdr-page-view-mode-2 | No Default Selector | Implemented | With `scheme` or `fedramp_class` absent or empty, the two data runners return no rows; a class outside a to d, a mode outside show and hide, a view outside its list, and an input the runner does not read are each refused by name. | |
+| req-fedramp-20x-vdr-page-view-mode-3 | The Mode Is Always Stated | Implemented | The row says what is missing, offers each scheme on the grid and each class as a link that keeps the other choices, draws the current choice as text and not a link, and writes out the deviations mode in force with a link to the other. | |
+| req-fedramp-20x-vdr-page-view-mode-4 | Links Lead Only Here | Implemented | A scheme from the address is escaped in the markup; `page` outside the two addresses, or absent, is refused. | |
+
+### Severity By Age Page
+----
+RID: `req-fedramp-20x-vdr-page-severity-age`
+
+Status: `Implemented`
+
+`/vdr/severity-by-age` (owner ruling 2026-12-18, Q241a) plots every open exposure that has a detection time: its age in days since its finding was first detected, against the PAIN level the chosen scheme gave it. It is not the playground's CVSS-by-publication-date chart and shares nothing with it.
+
+**What a point is.** `vdr-exposure-ages`, view `chart`, returns one point row per plotted exposure with `pain`, `rated`, `column`, `age_days`, `deadline_days`, `state` and `state_n`, and its component and owner. The level is `backed_factors`' method-backed PAIN, or N5 with `rated: false` when the scheme has not rated the exposure, the plugin's worst-case rule. The age runs from the earliest `first_detected_at` among the exposure's findings.
+
+**Each point's own deadline** (Q246d). `deadline_hours` for the class, the level and the exposure's own column (`exposure_column` over the two analysis resolutions, an unknown reading as the worst case). This differs on purpose from `vdr-deadlines`, whose v0 bound is the single worst-case cell for every row. `state` is `past deadline`, `within deadline`, or `no deadline` for N0 and N1.
+
+**The bands** (Q246d). The same view returns, before the points, one band row per level N2 to N5: the shortest and the longest of that level's three deadlines for the class. They are read from the seeded timeframe rows, so a change to the rows changes the chart. N0 and N1 have no band.
+
+**The cards.** View `summary` counts the open exposures, those plotted, those past their own deadline, those not rated, those with no detection time (counted, never plotted) and those covered by an exception, which it reports in either mode.
+
+**The page.** Four full-width panels: the selector panel, a text panel on how to read the chart, the cards, and the chart (core's chart panel: two stacked bar series draw the band, a scatter series draws the points, and a piecewise visual map tones a point by `state_n`).
+
+#### Design
+
+- **Job.** Someone answerable for remediation opens it to see which open exposures are past, or close to, their FedRAMP deadline, by level. A board.
+- **Summary first.** The cards say what is counted and why anything is missing before the chart is read.
+- **Three states.** An exposure with no detection time is counted and not drawn; one the scheme has not rated is drawn at N5 and counted as not rated; nothing chosen is a sentence, not an empty chart.
+- **Tones.** A point's colour is its own deadline: red past it, green inside it, grey with none. A level takes no tone. The band is one muted amber.
+- **Not verified.** The chart is drawn in the browser, and the browser driver on the build host could not load a page when this was written (Issue# 2052 - tap). The rows and the configuration are tested; that the bands, axes and tones draw as described has not been seen by anyone.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-page-severity-age-1 | A Point's Fields | Implemented | A point carries its age, level, column, its own deadline in days and its state, with its component and owner kind. | |
+| req-fedramp-20x-vdr-page-severity-age-2 | Its Own Column | Implemented | Two exposures of one level and one age differ in state when a record says one is not likely exploitable: each is judged by its own column, never by the worst case. | |
+| req-fedramp-20x-vdr-page-severity-age-3 | Bands From The Timeframes | Implemented | One band per level N2 to N5, from the shortest to the longest of its deadlines for the class; another class gives other bands. | |
+| req-fedramp-20x-vdr-page-severity-age-4 | Low Levels, Unrated, Undetected | Implemented | N0 and N1 have no deadline; an unrated exposure is plotted at N5 and counted as not rated; one with no detection time is counted and not plotted. | |
+| req-fedramp-20x-vdr-page-severity-age-5 | Hide Deviations | Implemented | `hide` leaves out exactly the exposures an exception covers whole; a falsified, never-checked, stale, revoked, expired or window-less exception hides nothing, nor does one that covers only some of the open findings; the card counts the deviations in either mode. | Q241c, Q246b. |
+| req-fedramp-20x-vdr-page-severity-age-6 | The Bundle | Implemented | The committed bundle equals what `vdr_pages.py` builds and every key has an id; both pages are at their addresses with the selector panel first; the chart is full width with a band and a point series; the bundle imports twice and every field a panel names is one its Search returns. | |
+
+### Most Open Findings Page
+----
+RID: `req-fedramp-20x-vdr-page-open-findings`
+
+Status: `Implemented`
+
+`/vdr/most-open-findings` (owner ruling 2026-12-18, Q241b) ranks components by the open exposures that name them. `vdr-open-by-component` counts each component's exposures by PAIN level (`n0` to `n5`, `total`, `not_rated`), under the same selectors and the same deviations rule as the page above. View `chart` has one row per component; view `table` has one row per component and owner kind (`host`, `container`, `program` or `none`). An exposure that names several components counts once under each.
+
+**The page.** Four full-width panels: the selector panel, a text panel, a horizontal bar chart of the ten components with the most open exposures, stacked by level, and a table of every component by owner kind. A bar, a table row and a component's name each open the component on core's object page (`/object/<type>/component--<id>/`); this plugin has no component page of its own.
+
+#### Design
+
+- **Job.** The same reader asks where the open exposures are concentrated, to decide what to patch first. A board.
+- **Ten in the chart, all in the table.** The chart keeps the playground chart's size of ten; the table below it is the complete list, sortable and filterable.
+- **Nine count columns.** Component, owner kind, six levels, not rated and total: more than the design-page skill's six, because the owner asked for the stack by level and the owner kind as a column. The number columns are narrow and right-aligned.
+- **Tones.** Levels are drawn in one hue from light (N0) to dark (N5): a classification, not a judgement, so no level is red.
+- **Not verified.** As for the page above: the rows and the configuration are tested, and no one has seen the chart draw.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-page-open-findings-1 | Ranked And Counted By Level | Implemented | Components come in order of open exposures, each with its count per level, its total and how many are not rated, its entity id and type. | |
+| req-fedramp-20x-vdr-page-open-findings-2 | Owner Kind In The Table | Implemented | The `table` view has a row per component and owner kind; the `chart` view has none. | |
+| req-fedramp-20x-vdr-page-open-findings-3 | Several Components | Implemented | An exposure that names two components counts under each. | |
+| req-fedramp-20x-vdr-page-open-findings-4 | Hide Deviations | Implemented | `hide` leaves a covered exposure out of both views. | |
+| req-fedramp-20x-vdr-page-open-findings-5 | The Panels | Implemented | The chart stacks one bar series per level and opens the component on click; the table leads with component and owner kind, ends with the total, and links the component. | |
+
+### Exceptions Counted As Accepted
+----
+RID: `req-fedramp-20x-vdr-page-exception-acceptance`
+
+Status: `In Development`
+
+The report counts an exposure as an accepted vulnerability when an exception of kind `accepted-risk` or `operational-requirement` covers it (`req-fedramp-20x-vdr-mapping`). `vdr-exception-acceptance` answers the same question per exception, for a reader of the exception register: one row per live exception that covers at least one open exposure whole under a scheme, with its kind, whether the report counts that kind, and how many exposures it covers. With `exception_id` it returns that one exception, with a count of zero when it covers none, and no count when no scheme is given.
+
+The owner ruled (2026-12-18, Q247b) that this be a panel on compliance_core's exception register and a line on its profile. A page's layout names its slots and core checks them against the page's own edges exactly, so a second plugin cannot add a panel to compliance_core's page. Where the rows are shown is back with the owner; until then the runner is registered and tested and no page mounts it.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-page-exception-acceptance-1 | One Row Per Covering Exception | Implemented | Each exception that covers an open exposure whole has a row with whether the report counts its kind and how many exposures it covers; one that covers nothing has none. | |
+| req-fedramp-20x-vdr-page-exception-acceptance-2 | One Exception By Id | Implemented | With `exception_id`, that exception is always one row, with no count when no scheme is given; an unknown or malformed id is no rows. | |
+| req-fedramp-20x-vdr-page-exception-acceptance-3 | Shown To The Reader | In Development | The rows are mounted where a reader of the exception register meets them. | Waits on the owner. |
+
 ### Report Page
 ----
 RID: `req-fedramp-20x-vdr-page-report`
@@ -1346,7 +1456,7 @@ Status: `Proposed`
 
 The plugin does not, in v0:
 
-- ship pages, panels or a layout beyond the report pages (the list, one page per kind and the record page); the Searches are the surface other pages read;
+- ship pages, panels or a layout beyond the report pages (the list, one page per kind and the record page) and the two exposure pages (Severity By Age, Most Open Findings); it ships no panel type of its own, and the Searches are the surface other pages read;
 - mint findings, vulnerabilities, scanners or scan runs, or store a detection time (compliance_core owns them; Issue# 43 - compliance-core-tap);
 - store a date: the deadline Searches compute dates on read in the runner, and no node holds one;
 - evaluate a finding that has no vulnerability edge, or a resolved one;
