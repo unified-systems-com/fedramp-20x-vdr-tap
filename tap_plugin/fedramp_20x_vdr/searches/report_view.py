@@ -10,7 +10,8 @@ reason as a stated error, never an empty table. The header alone answers bad inp
 what it is looking at and links back to the index.
 
 A runner returns every row; the table panel pages them with a true total (`req-web-stdpanel-table-rows-3`). Each request
-re-reads and re-parses the file: there is no cache (owner ruling 2026-12-18, measured costs in the spec).
+re-reads the file, checks its digest and size, and re-parses it; the schema is not re-run (Q255 a) and there is no cache
+(owner rulings 2026-12-18, measured costs in the spec).
 """
 
 from __future__ import annotations
@@ -132,8 +133,8 @@ def header_row(report_id: str | None, kind: str, *, db_alias: str) -> dict[str, 
         # one file's digest matches its record. Reading and validating the bytes is each panel's, which says so if it
         # cannot (review round 1 on PR #120).
         state = (
-            "Kept file found and its recorded schema is one this plugin reads. Each panel below reads the file and "
-            "checks it against that schema, and says so if it cannot."
+            "Kept file found and its recorded schema is one this plugin reads. Each panel below reads the file, checks "
+            "its digest and size against the record, and says so if it cannot."
         )
         file_id = str(file_row.entity_id)
     except summary.ReportUnreadable as exc:

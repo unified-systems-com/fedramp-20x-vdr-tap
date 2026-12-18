@@ -85,7 +85,7 @@ FedRAMP's rules ask a provider to evaluate each detected vulnerability and then 
 | req-fedramp-20x-vdr-period | [Period Chain](#period-chain) | Implemented | Periods chain per FedRAMP ID, scheme and kind across configurations, guarded by a versioned chain node; empty periods reported. |
 | req-fedramp-20x-vdr-class-explicit | [Explicit Class](#explicit-class) | Proposed | No default class anywhere: the action's configuration names it and the shipped Searches require it; timeframe rows re-read before shipping. |
 | req-fedramp-20x-vdr-page-reports | [Reports Page](#reports-page) | Implemented | The kept reports, newest first, each linking to its page for its kind; the period-chain issues below them. |
-| req-fedramp-20x-vdr-report-read | [Reading A Kept Report](#reading-a-kept-report) | Implemented | A report page reads the kept file as issued, through the file store, and refuses one it cannot read as issued (unknown kind or schema, no file or two, a digest that disagrees, not JSON, a schema failure). Re-validated on every read; no cache (George, 2026-12-18). |
+| req-fedramp-20x-vdr-report-read | [Reading A Kept Report](#reading-a-kept-report) | Implemented | A report page reads the kept file as issued, through the file store, and refuses one it cannot read as issued (unknown kind or schema, no file or two, a digest or size that disagrees, not JSON, no record arrays). Not re-validated on read: the bytes passed the write gate and their digest and size are checked (George, Q255 a, amending Q249b); no cache. |
 | req-fedramp-20x-vdr-page-report-vdt | [Report Pages](#report-pages) | Implemented | One Vulnerability Detail Report as issued: header, summary cards, four charts, every record. |
 | req-fedramp-20x-vdr-page-report-avi | [Accepted Vulnerability Info Page](#accepted-vulnerability-info-page) | Implemented | One Accepted Vulnerability Info report as issued: header, cards, two charts, every record with its rationale. |
 | req-fedramp-20x-vdr-page-report-mrh | [Historical Activity Page](#historical-activity-page) | Implemented | One Historical VER Activity snapshot as issued: header, cards, three charts, the active and the accepted records. |
@@ -1219,31 +1219,34 @@ The report pages show what was issued, so they read the kept file, never the gri
 2. The node's `kind` must be one of `KINDS`, and its `(schema_id, schema_version)` the identity of one of that kind's files in `report.schemas.READ_FILES`. Every schema file a kind has ever been written against stays vendored and listed there, newest last, so a report kept under an older schema stays readable (George, 2026-12-18).
 3. Exactly one `FILE_CONTENTS` edge into the report; its `sha256` equals the `tap_file`'s; the file's media type is `application/json`.
 4. The bytes of the version the `tap_file` records, through `tap_files.services.open_file` with the node's digest and size, as the download route reads them. The viewer needs `files.read` (held by `tap_viewer`); each read leaves the gateway's `FILE_OPERATION` record.
-5. `json.loads`, then the pinned schema (`schemas.validate_file`) on every read. A refusal names the pointer and the keyword, never a value.
+5. `json.loads` (`summary.parse`): a JSON object holding its kind's record arrays (`RECORD_ARRAYS`), else refused. The schema is **not** re-run on read (George, 2026-12-18, Q255 a, amending Q249b): the action validated these exact bytes before keeping them (`schemas.checked`, `req-fedramp-20x-vdr-report-action-4`), and steps 3 and 4 tie the bytes read to the digest and size recorded when they were kept, so a changed byte is refused before it is parsed.
 
 Each refusal is a `ReportUnreadable` with a stable reason. The runners in `searches/report_view.py` raise it, so the panel shows the reason as a stated error; the header runner alone answers bad input with a row (no report chosen, no such report, another kind, cannot be shown as issued) and links back to the list.
 
-**Large reports.** A runner returns every row and the table panel pages them with a true total. There is no cap and no cache: every panel request re-reads, re-validates and re-parses the file (George, 2026-12-18: no cache in v1, measure, then ask). Measured 2026-12-18 in a session stack (`ci` boot record, CPython 3.14, a shared 12-CPU host with another stack near 345% CPU), on documents the action's own builder made:
+**Large reports.** A runner returns every row and the table panel pages them with a true total. There is no cap and no cache: every panel request re-reads the file, checks its digest and size, and re-parses it (George, 2026-12-18: no cache).
 
-| Exposures | Kind | Records | Bytes | `open_file` + read | `json.loads` | Schema validation | Cards and rows |
-| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1,000 | vdt | 916 | 557,751 | 3 ms | 3 ms | 117 ms | 3 ms |
-| 1,000 | mrh | 1,000 | 617,119 | 4 ms | 3 ms | 128 ms | 4 ms |
-| 5,000 | vdt | 4,561 | 2,777,426 | 4 ms | 13 ms | 592 ms | 17 ms |
-| 5,000 | mrh | 5,000 | 3,087,323 | 6 ms | 15 ms | 656 ms | 21 ms |
-| 20,000 | vdt | 18,212 | 11,091,800 | 15 ms | 62 ms | 2,635 ms | 69 ms |
-| 20,000 | mrh | 20,000 | 12,352,977 | 11 ms | 90 ms | 2,607 ms | 73 ms |
+Measured 2026-12-18 in a session stack (`ci` boot record, CPython 3.14, a shared 12-CPU host), on documents the action's own builder made, before and after Q255 a:
 
-Validation is about 95% of a read, roughly 130 ms per thousand records, and a report page makes six reads (cards, the charts, the tables); the header reads no bytes. Whether to cache the validated parse by the file's digest (the file never changes) is the owner's next question, with these numbers.
+| Exposures | Kind | Records | Bytes | `open_file` + read | Parse | Schema validation | Cards and rows | One page (six reads) |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | vdt | 916 | 557,751 | 3 ms | 3 ms | 117 ms (before) | 3 ms | |
+| 5,000 | vdt | 4,561 | 2,777,426 | 4 ms | 13 ms | 592 ms (before) | 17 ms | |
+| 20,000 | vdt | 18,212 | 11,091,800 | 15 ms | 62 ms | 2,635 ms (before) | 69 ms | about 16 s (before) |
+| 20,000 | mrh | 20,000 | 12,352,977 | 11 ms | 90 ms | 2,607 ms (before) | 73 ms | about 16 s (before) |
+| 20,000 | vdt | 18,212 | 11,091,800 | 20 ms | 140 ms | not run (after) | 192 ms | 2.0 s (after) |
+| 20,000 | mrh | 20,000 | 12,352,977 | 23 ms | 159 ms | not run (after) | 189 ms | 2.5 s (after) |
+
+The "before" rows ran beside one other stack near 345% CPU; the "after" rows beside three busy stacks (up to 240% each), which is why their parse and projection times are higher. Validation was about 95% of a read before; after, a page view of a 20,000-exposure report is about six times the read, parse and projection, about 2 to 2.5 s of server CPU. The header reads no bytes.
 
 #### Acceptance Criteria
 
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
-| req-fedramp-20x-vdr-report-read-1 | Refuses What It Cannot Read As Issued | Implemented | A digest that disagrees with the `FILE_CONTENTS` edge, bytes the store no longer holds, bytes that are not a JSON object, and a document failing its schema are each refused with a reason that quotes no value. The header reads no bytes, so its state claims only what it checked (the schema is known, the one file's digest matches its record) and never that the document was read or validated. | `tests/test_report_pages.py`, `tests/test_report_summary.py` |
+| req-fedramp-20x-vdr-report-read-1 | Refuses What It Cannot Read As Issued | Implemented | A digest that disagrees with the `FILE_CONTENTS` edge, bytes the store no longer holds, bytes that are not a JSON object, and a document without its kind's record arrays are each refused with a reason that quotes no value. The header reads no bytes, so its state claims only what it checked (the schema is known, the one file's digest matches its record) and never that the document was read or validated. | `tests/test_report_pages.py`, `tests/test_report_summary.py` |
 | req-fedramp-20x-vdr-report-read-2 | Known Schemas Only | Implemented | A report whose recorded schema identity is none of its kind's files is refused, naming the identity; every file in `READ_FILES` is vendored and pinned. | |
 | req-fedramp-20x-vdr-report-read-3 | Bad Input Is A State | Implemented | No report id, an unknown id, and a report of another kind each give a header row saying so with a link back (and to the right page for another kind); the content panels refuse the other kind naming it. | |
 | req-fedramp-20x-vdr-report-read-4 | Not Stated Is Not False | Implemented | A field the document leaves out is `None` (shown "not stated") in every row and is counted apart from a stated `false`; every chart lists every category, at zero too. | |
+| req-fedramp-20x-vdr-report-read-5 | Trusts The Write Gate, Not Changed Bytes | Implemented | A read does not run the schema; stored bytes altered after they were kept, at the same size or a different one, are refused by the digest and size check before they are parsed; a document without its kind's record arrays is refused by name. | George, Q255 a (2026-12-18). `tests/test_report_pages.py::test_tampered_stored_bytes_are_refused`, `tests/test_report_summary.py::TestParse` |
 
 ### Report Pages
 ----

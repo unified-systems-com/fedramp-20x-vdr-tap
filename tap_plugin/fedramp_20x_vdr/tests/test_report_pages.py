@@ -288,6 +288,35 @@ def test_missing_bytes_are_refused_and_the_header_never_vouches_for_them(kept: d
 
 @pytestmark_db
 @pytest.mark.spec("req-fedramp-20x-vdr-report-read-1")
+@pytest.mark.spec("req-fedramp-20x-vdr-report-read-5")
+@pytest.mark.parametrize("change", ["same_length", "appended"])
+def test_tampered_stored_bytes_are_refused(kept: dict[str, Any], settings: Any, change: str) -> None:
+    """With no schema re-run on read (Q255 a), the digest and size check is the gate: altered bytes never parse."""
+    from tap_grid.exceptions import SearchExecutionError
+
+    report = kept["first"]["vdt"]
+    [edge] = Edge.objects.filter(edge_type="FILE_CONTENTS", to_entity_id=report.entity_id)
+    from tap_files.models import TapFile
+
+    held = TapFile.objects.get(entity_id=edge.from_entity_id)
+    root = Path(settings.TAP_FILES_ROOT)
+    stored = [p for p in root.rglob("*") if p.is_file() and p.stat().st_size == held.size_bytes and p.suffix == ".json"]
+    import hashlib
+
+    [content] = [p for p in stored if hashlib.sha256(p.read_bytes()).hexdigest() == held.sha256]
+    body = content.read_bytes()
+    content.chmod(0o600)
+    if change == "same_length":
+        assert b"libexample" in body
+        content.write_bytes(body.replace(b"libexample", b"libExample", 1))  # same size, still valid JSON
+    else:
+        content.write_bytes(body + b" ")
+    with pytest.raises(SearchExecutionError, match="differ"):
+        _rows("report cards", report_id=str(report.entity_id), kind="vdt")
+
+
+@pytestmark_db
+@pytest.mark.spec("req-fedramp-20x-vdr-report-read-1")
 def test_a_file_digest_that_disagrees_is_refused(kept: dict[str, Any]) -> None:
     from tap_grid.exceptions import SearchExecutionError
 

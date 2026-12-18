@@ -166,22 +166,33 @@ class TestParse:
         import json
 
         doc = _docs()["vdt"]
-        assert s.parse("vdt", schemas.KIND_FILES["vdt"], json.dumps(doc).encode()) == doc
+        assert s.parse("vdt", json.dumps(doc).encode()) == doc
 
     @pytest.mark.parametrize(
-        ("body", "reason"),
-        [(b"\xff\xfe", "not_json"), (b"{", "not_json"), (b"[]", "not_json"), (b'{"vulnerabilities": []}', "schema")],
+        ("kind", "body", "reason"),
+        [
+            ("vdt", b"\xff\xfe", "not_json"),
+            ("vdt", b"{", "not_json"),
+            ("vdt", b"[]", "not_json"),
+            ("vdt", b'{"acceptedVulnerabilities": []}', "shape"),
+            ("mrh", b'{"activeVulnerabilities": []}', "shape"),
+            ("avi", b'{"acceptedVulnerabilities": {}}', "shape"),
+        ],
     )
-    def test_bytes_it_cannot_read_as_issued_are_refused(self, body, reason):
+    def test_bytes_it_cannot_read_are_refused(self, kind, body, reason):
         with pytest.raises(s.ReportUnreadable) as err:
-            s.parse("vdt", schemas.KIND_FILES["vdt"], body)
+            s.parse(kind, body)
         assert err.value.reason == reason
 
-    def test_a_schema_refusal_never_quotes_the_document(self):
+    @pytest.mark.spec("req-fedramp-20x-vdr-report-read-5")
+    def test_the_schema_is_not_re_run_on_read(self, monkeypatch):
+        """Q255 a: the bytes passed the write gate; the read trusts them once their digest and size match."""
         import json
 
-        doc = _docs()["vdt"]
-        doc["vulnerabilities"][0]["currentRating"] = "<script>canary-7f3a</script>"
-        with pytest.raises(s.ReportUnreadable) as err:
-            s.parse("vdt", schemas.KIND_FILES["vdt"], json.dumps(doc).encode())
-        assert "canary-7f3a" not in str(err.value) and "/vulnerabilities/" in str(err.value)
+        def refuse(*args, **kwargs):
+            raise AssertionError("schema validation ran on read")
+
+        doc = _docs()["mrh"]  # built and validated as the action does, before the read is watched
+        monkeypatch.setattr(schemas, "validate_file", refuse)
+        monkeypatch.setattr(schemas, "validate", refuse)
+        assert s.parse("mrh", json.dumps(doc).encode()) == doc
