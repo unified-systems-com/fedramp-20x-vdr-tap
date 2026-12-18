@@ -14,8 +14,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/compliance-core-tap",
-          "rev": "v0.9.9",
-          "commit": "5c576f80f4ecfcdc981f0e856b2bb57c7f6aa0fb"
+          "rev": "v0.9.10",
+          "commit": "2c9d58abe344577b0c50f9d4058258207943791e"
         }
       },
       {
@@ -44,9 +44,15 @@
     "steps": [
       {
         "type": "seed-plugin",
+        "plugin": "compliance_core",
+        "enabled": true,
+        "note": "compliance_core's own GRIFT, seeded first: this plugin's vdr_exceptions_page bundle mounts two panels that compliance_core's exception_pages bundle seeds, so that bundle must already be on the grid."
+      },
+      {
+        "type": "seed-plugin",
         "plugin": "fedramp_20x_vdr",
         "enabled": true,
-        "note": "Own GRIFT: seeding it proves the 53 timeframe rows import and satisfy the model schemas against a real registry."
+        "note": "Own GRIFT: seeding it proves the 53 timeframe rows import and satisfy the model schemas against a real registry, and that the page bundles import, the exceptions page onto compliance_core's two panels."
       }
     ]
   }
