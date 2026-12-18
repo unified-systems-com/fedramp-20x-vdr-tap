@@ -196,3 +196,27 @@ class TestParse:
         monkeypatch.setattr(schemas, "validate_file", refuse)
         monkeypatch.setattr(schemas, "validate", refuse)
         assert s.parse("mrh", json.dumps(doc).encode()) == doc
+
+
+@pytest.mark.spec("req-fedramp-20x-vdr-report-read-5")
+@pytest.mark.parametrize("kind", ["vdt", "avi", "mrh"])
+def test_a_malformed_record_is_a_stated_refusal_not_a_raw_error(kind):
+    """No schema re-run on read (Q255 a): a record no write gate checked is refused by name when projected."""
+    doc = _docs()[kind]
+    array = s.RECORD_ARRAYS[kind][0]
+    doc[array] = [{"not": "a record"}]
+    projections = (
+        lambda: s.cards(kind, doc),  # reads optional fields only, so it may count the record and pass
+        lambda: [s.row(rec) for rec in s.records(kind, doc)],
+        lambda: s.breakdown(kind, doc, "detected_month"),
+        lambda: view.card_rows(kind, doc),
+    )
+    refused = 0
+    for project in projections:
+        try:
+            with s.shaped():
+                project()
+        except s.ReportUnreadable as err:  # anything else is a raw error and fails the test
+            assert err.reason == "shape"
+            refused += 1
+    assert refused >= 2  # the rows and the month breakdown need a tracking ID and a detection

@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -182,6 +183,22 @@ def parse(kind: str, body: bytes) -> dict[str, Any]:
     if missing:
         raise ReportUnreadable("shape", f"The document has no {' or '.join(missing)} array.")
     return document
+
+
+@contextmanager
+def shaped() -> Iterator[None]:
+    """Turn a record that is not shaped as its schema says into a stated refusal, never a raw error.
+
+    The read trusts the write gate (Q255 a), and the report action is the only writer of a report's file. A file that
+    reaches a page by any other path and holds a malformed record is refused here, by name, when it is projected.
+    """
+    try:
+        yield
+    except KeyError, TypeError, AttributeError, IndexError:
+        raise ReportUnreadable(
+            "shape",
+            "A record in the document is not shaped as its FedRAMP schema says; it was not written by the report action.",
+        ) from None
 
 
 def load(report_id: str, *, db_alias: str, kind: str | None = None) -> Loaded:
