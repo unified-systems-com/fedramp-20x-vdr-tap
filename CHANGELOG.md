@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.5.18](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.17...v0.5.18) (2026-12-18)
+
+
+### Features
+
+* analysis records for reachability and exploitability, and the kev_epss_exploitability action ([2a8f246](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/2a8f246bc448ec6b2efa1ebcbb5668fb4c584bbc))
+* analysis records for reachability and exploitability, and the kev_epss_exploitability action ([77f7b0f](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/77f7b0f4ea5e4f6f5fb7128839bed51429b8acc1))
+
+
+### Bug Fixes
+
+* index the unbounded record keys by hash only, so no btree refuses a long key ([8acf6f2](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/8acf6f23a18fef7694a3f6b01539ba0f385312a3))
+
+
+### Documentation
+
+* record the kev_epss_exploitability deadline measurements, awaiting approval ([b019547](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/b0195473c8286d32c4804f52bf1ef572db1945be))
+
 ## [0.5.17](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.16...v0.5.17) (2026-12-17)
 
 
