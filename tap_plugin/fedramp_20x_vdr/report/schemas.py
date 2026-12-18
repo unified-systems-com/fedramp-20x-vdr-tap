@@ -31,6 +31,11 @@ KIND_FILES: dict[str, str] = {
     "mrh": "fedramp-historical-ver-activity-schema-2026-06-24.json",
 }
 COMMON_FILE = "fedramp-common-definitions-schema-2026-06-24.json"
+
+#: Every vendored file each kind has ever been written against, newest last (`req-fedramp-20x-vdr-report-read-2`).
+#: A kept report is read only against the file its recorded `$id` and `$schemaVersion` name, so when FedRAMP publishes
+#: a new schema the old file stays vendored and stays listed here, and every report kept under it stays readable.
+READ_FILES: dict[str, tuple[str, ...]] = {kind: (name,) for kind, name in KIND_FILES.items()}
 _DATA = "data/fedramp"
 
 # RFC 3339 date-time: a date, a "T", a time, and an explicit offset or Z. fromisoformat alone also accepts a naive time.
@@ -53,7 +58,12 @@ def schema(kind: str) -> dict[str, Any]:
 
 def schema_identity(kind: str) -> tuple[str, str]:
     """The `$id` and `$schemaVersion` a report of this kind records (`req-fedramp-20x-vdr-schemas-1`)."""
-    s = schema(kind)
+    return schema_file_identity(KIND_FILES[kind])
+
+
+def schema_file_identity(name: str) -> tuple[str, str]:
+    """The `$id` and `$schemaVersion` of one vendored document schema file."""
+    s = json.loads(_read(name))
     return s["$id"], s["$schemaVersion"]
 
 
@@ -88,7 +98,7 @@ def format_checker() -> FormatChecker:
 @cache
 def _registry() -> Registry:
     resources_ = []
-    for name in (*KIND_FILES.values(), COMMON_FILE):
+    for name in sorted({*(n for names in READ_FILES.values() for n in names), COMMON_FILE}):
         contents = json.loads(_read(name))
         resources_.append((contents["$id"], Resource.from_contents(contents, default_specification=DRAFT202012)))
     return Registry().with_resources(resources_)
@@ -127,7 +137,12 @@ def validate(kind: str, document: dict[str, Any]) -> list[str]:
     The message is built from the schema side only. jsonschema's own message quotes the offending value, which could
     be exactly the text the screen exists to keep out of logs.
     """
-    validator = Draft202012Validator(schema(kind), registry=_registry(), format_checker=format_checker())
+    return validate_file(KIND_FILES[kind], document)
+
+
+def validate_file(name: str, document: dict[str, Any]) -> list[str]:
+    """`validate` against one vendored document schema file, named by its file name in `data/fedramp/`."""
+    validator = Draft202012Validator(json.loads(_read(name)), registry=_registry(), format_checker=format_checker())
     errors = sorted(validator.iter_errors(document), key=lambda e: list(e.absolute_path))
     return [
         f"/{'/'.join(str(p) for p in e.absolute_path)}: fails {e.validator} ({json.dumps(e.validator_value)[:120]})"

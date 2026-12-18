@@ -1,0 +1,303 @@
+"""The kept-report pages on a grid: the bundle, and its Searches over reports a real run kept.
+
+Spec: specs/spec-fedramp-20x-vdr-v0.md (`req-fedramp-20x-vdr-report-read`, `-page-reports`, `-page-report-vdt`,
+`-page-report-avi`, `-page-report-mrh`, `-page-report-record`). Every value is invented (CVE-2099).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from pathlib import Path
+from typing import Any
+
+import pytest
+import tap_plugin.compliance_core.models as compliance  # noqa: F401 - trigger model registration
+import tap_plugin.fedramp_20x_vdr.models as vdr
+from tap_plugin.fedramp_20x_vdr import report_pages
+from tap_plugin.fedramp_20x_vdr.report import summary
+from tap_plugin.fedramp_20x_vdr.tests.grid import (
+    back_with_input,
+    evaluation,
+    exploitability,
+    exposure,
+    finding,
+    node,
+    reachability,
+)
+
+from tap_grid.grift import grift_import
+from tap_grid.models import Edge, Entity, Search
+from tap_grid.services import create_edge
+
+KEY = "fedramp_20x_vdr:vdr_report"
+PACKAGE = Path(vdr.__file__).resolve().parents[1]
+GRIFT = PACKAGE / "grift"
+SETTINGS = {
+    "fedramp_id": "FR2099000001",
+    "certification_package_overview_uri": "https://example.com/package",
+    "fedramp_class": "b",
+    "scheme": "algo",
+    "reporting_start": "2026-01-01T00:00:00Z",
+}
+UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+
+
+def _bundle() -> dict[str, Any]:
+    return json.loads((GRIFT / "vdr-reports-page.grift.json").read_text(encoding="utf-8"))
+
+
+# -- the bundle, without a grid ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.spec("req-fedramp-20x-vdr-page-reports-3")
+def test_the_committed_bundle_is_what_the_producer_builds() -> None:
+    assert (GRIFT / "vdr-reports-page.grift.json").read_text(encoding="utf-8") == report_pages.render()
+
+
+@pytest.mark.spec("req-fedramp-20x-vdr-page-reports-3")
+def test_every_id_is_a_real_uuid7_and_every_key_is_used() -> None:
+    ids = json.loads((GRIFT / "vdr-reports-page.ids.json").read_text(encoding="utf-8"))
+    assert sorted(ids) == sorted(report_pages.keys())
+    assert all(UUID.match(v) for v in ids.values()) and len(set(ids.values())) == len(ids)
+
+
+@pytest.mark.spec("req-fedramp-20x-vdr-page-reports-3")
+def test_slugs_and_ids_are_unique_across_every_bundle_of_the_plugin() -> None:
+    """The plugin's page bundles are written by more than one change; none may reuse another's slug or id."""
+    ids: dict[str, str] = {}
+    slugs: dict[str, str] = {}
+    for path in sorted(GRIFT.glob("*.grift.json")):
+        for batch in json.loads(path.read_text(encoding="utf-8")).get("batches", []):
+            items = (
+                [batch["batch_entity"]]
+                + [n["entity"] for n in batch.get("nodes", [])]
+                + [e["entity"] for e in batch.get("edges", [])]
+            )
+            for entity in items:
+                assert ids.setdefault(entity["entity_id"], path.name) == path.name, entity["entity_id"]
+            for n in batch.get("nodes", []):
+                if n["entity"]["entity_type"] in ("page", "panel"):
+                    slug = f"{n['entity']['entity_type']}:{n['node']['slug']}"
+                    assert slugs.setdefault(slug, path.name) == path.name, slug
+
+
+@pytest.mark.spec("req-fedramp-20x-vdr-page-reports-3")
+def test_every_slot_has_one_panel_edge_and_every_panel_one_search() -> None:
+    [batch] = _bundle()["batches"]
+    nodes = {n["entity"]["entity_id"]: n for n in batch["nodes"]}
+    by_type: dict[str, list[dict[str, Any]]] = {}
+    for e in batch["edges"]:
+        by_type.setdefault(e["edge"]["edge_type"], []).append(e["edge"])
+    for page in (n for n in batch["nodes"] if n["entity"]["entity_type"] == "page"):
+        slots = [row["panel-id"] for col in page["node"]["layout"]["columns"].values() for row in col["rows"].values()]
+        edges = [e for e in by_type["USES_PANEL"] if e["from_entity_id"] == page["entity"]["entity_id"]]
+        assert sorted(slots) == sorted(e["properties"]["hotlink"]["value"] for e in edges)
+        for e in edges:
+            assert nodes[e["to_entity_id"]]["entity"]["entity_type"] == "panel"
+            search = nodes[
+                next(u["to_entity_id"] for u in by_type["USES_SEARCH"] if u["from_entity_id"] == e["to_entity_id"])
+            ]
+            declared = set(search["node"].get("input_schema", {}).get("properties", {}))
+            assert (
+                set(e["properties"].get("inputs", {})) <= declared
+            )  # a fixed input the Search does not take is dropped
+    panels = [n for n in batch["nodes"] if n["entity"]["entity_type"] == "panel"]
+    assert sorted(u["from_entity_id"] for u in by_type["USES_SEARCH"]) == sorted(
+        p["entity"]["entity_id"] for p in panels
+    )
+
+
+@pytest.mark.spec("req-fedramp-20x-vdr-page-report-vdt-1")
+def test_each_kind_page_fixes_its_kind_on_every_slot() -> None:
+    [batch] = _bundle()["batches"]
+    pages = {
+        n["node"]["slug"]: n["entity"]["entity_id"] for n in batch["nodes"] if n["entity"]["entity_type"] == "page"
+    }
+    for kind in ("vdt", "avi", "mrh"):
+        edges = [
+            e["edge"]
+            for e in batch["edges"]
+            if e["edge"]["from_entity_id"] == pages[f"/fedramp-20x-vdr/reports/{kind}"]
+        ]
+        assert edges and all(e["properties"]["inputs"]["kind"] == kind for e in edges)
+
+
+@pytest.mark.spec("req-fedramp-20x-vdr-page-report-vdt-1")
+def test_no_card_or_column_tones_a_rating() -> None:
+    """A rating is a classification; bad is kept for a fact that needs action (agreed with the method pages)."""
+    text = json.dumps(_bundle())
+    assert not re.search(r'"N[0-5]": "(bad|warn|good)"', text)
+
+
+# -- the Searches, over reports a run kept ----------------------------------------------------------------------------
+
+pytestmark_db = pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
+
+
+@pytest.fixture
+def kept(tmp_path: Path, settings: Any, method_registry: Any) -> dict[str, Any]:
+    """Two runs of the report action over three rated exposures, one accepted; the pages bundle imported."""
+    from tap_auth.actors import BOOTLOADER, acting_as, get_builtin_actor
+    from tap_cares.models import Action
+    from tap_cares.registry import reconcile_action_nodes
+    from tap_cares.services import create_run_configuration, run_action
+    from tap_files.store.local import LocalBackend
+
+    for name in ("timeframes.grift.json", "vdr-reports-page.grift.json"):
+        result = grift_import(json.loads((GRIFT / name).read_text(encoding="utf-8")))
+        assert result.success, [e.message for e in result.errors]
+    root = tmp_path / "files"
+    root.mkdir()
+    LocalBackend(root).initialise()
+    settings.TAP_FILES_ROOT = str(root)
+    method_registry.register_method(
+        scheme="algo", evaluator="algo", collector=("tests", "algo"), documented_defaults=()
+    )
+    with acting_as(get_builtin_actor(BOOTLOADER)):
+        reconcile_action_nodes()
+    action = Action.objects.get(action_registry=KEY)
+    for n, pain in ((1, "N5"), (2, "N2"), (3, "N3")):
+        f = finding(f"k{n}", first_detected_at="2026-11-01T00:00:00+00:00")
+        v = node(
+            "compliance_core__compliance_vulnerability", {"vuln_id": f"CVE-2099-000{n}", "title": "<b>libexample</b>"}
+        )
+        create_edge(f, v, "CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core")
+        x = exposure(f)
+        e = evaluation(x, "algo", pain=pain, evaluator="algo", evaluated_at="2026-11-29T09:00:00+00:00")
+        back_with_input(e, "pain")
+        reachability(x, n == 1)
+        exploitability(x, True)
+    config = create_run_configuration(component=KEY, name=f"vdr {uuid.uuid4().hex[:6]}", settings=SETTINGS)
+    jobs = []
+    for _ in range(2):
+        job = run_action(action, run_configuration=config, manual_run=True, manual_run_source="test")
+        job.refresh_from_db()
+        assert job.conclusion == "complete", job.report
+        jobs.append(job)
+    reports = [{r.kind: r for r in vdr.Fedramp20xVdrReport.objects.filter(run_id=j.entity_id)} for j in jobs]
+    return {"first": reports[0], "second": reports[1]}
+
+
+def _search(name: str) -> Search:
+    return Search.objects.get(name=f"fedramp_20x_vdr — {name}")
+
+
+def _rows(name: str, **inputs: Any) -> list[dict[str, Any]]:
+    from tap_grid.search import execute_search
+
+    envelope = execute_search(_search(name), inputs or None, paginate=False)
+    return envelope["rows"]
+
+
+@pytestmark_db
+@pytest.mark.spec("req-fedramp-20x-vdr-page-reports-1")
+def test_the_index_lists_every_kept_report_newest_first(kept: dict[str, Any]) -> None:
+    rows = _rows("kept reports")
+    assert len(rows) == 6
+    stamps = [row["generated_at"] for row in rows]
+    assert stamps == sorted(stamps, reverse=True)
+    assert {row["id"] for row in rows[:3]} == {str(r.entity_id) for r in kept["second"].values()}
+
+
+@pytestmark_db
+@pytest.mark.spec("req-fedramp-20x-vdr-page-report-vdt-1")
+@pytest.mark.spec("req-fedramp-20x-vdr-page-report-avi-1")
+@pytest.mark.spec("req-fedramp-20x-vdr-page-report-mrh-1")
+@pytest.mark.parametrize("kind", ["vdt", "avi", "mrh"])
+def test_each_kind_reads_its_kept_file_as_issued(kept: dict[str, Any], kind: str) -> None:
+    report = kept["first"][kind]
+    rid = str(report.entity_id)
+    [header] = _rows("report header", report_id=rid, kind=kind)
+    assert header["title"] == SETTINGS["fedramp_id"] and header["record_count"] == report.record_count
+    assert header["state"].startswith("As issued") and header["download_url"].startswith("/files/")
+    assert header["previous_url"] is None and header["next_url"] == report_view_url(kind, kept["second"][kind])
+    cards = {row["card"]: row["n"] for row in _rows("report cards", report_id=rid, kind=kind)}
+    first_card = next(iter(cards))
+    assert first_card in ("Records", "Accepted records", "Active")
+    sides = ("active", "accepted") if kind == "mrh" else (None,)
+    total = 0
+    for side in sides:
+        inputs = {"report_id": rid, "kind": kind, **({"side": side} if side else {})}
+        rows = _rows("report records", **inputs)
+        total += len(rows)
+        for row in rows:
+            assert row["record_url"].startswith("/fedramp-20x-vdr/reports/record?")
+            if kind == "avi" or side == "accepted":
+                assert row["rationale"]
+    assert total == report.record_count
+    for by in ("rating", "disposition"):
+        assert (
+            sum(row["n"] for row in _rows("report breakdown", report_id=rid, kind=kind, by=by)) == report.record_count
+        )
+
+
+def report_view_url(kind: str, report: Any) -> str:
+    return f"/fedramp-20x-vdr/reports/{kind}?report_id={report.entity_id}"
+
+
+@pytestmark_db
+@pytest.mark.spec("req-fedramp-20x-vdr-report-read-3")
+def test_bad_input_is_a_stated_row_never_a_crash(kept: dict[str, Any]) -> None:
+    [missing] = _rows("report header", kind="vdt")
+    assert missing["title"] == "No report chosen" and missing["index_url"] == "/fedramp-20x-vdr/reports"
+    [unknown] = _rows("report header", report_id=str(uuid.uuid4()), kind="vdt")
+    assert unknown["title"] == "No such report"
+    [other] = _rows("report header", report_id=str(kept["first"]["avi"].entity_id), kind="vdt")
+    assert "VER-RPT-AVI" in other["state"] and other["other_url"].startswith("/fedramp-20x-vdr/reports/avi?")
+    from tap_grid.exceptions import SearchExecutionError
+
+    with pytest.raises(SearchExecutionError, match="VER-RPT-AVI"):
+        _rows("report cards", report_id=str(kept["first"]["avi"].entity_id), kind="vdt")
+
+
+@pytestmark_db
+@pytest.mark.spec("req-fedramp-20x-vdr-report-read-2")
+def test_a_schema_the_plugin_never_wrote_is_refused(kept: dict[str, Any]) -> None:
+    from tap_grid.exceptions import SearchExecutionError
+    from tap_grid.services import patch_node
+
+    report = kept["first"]["vdt"]
+    assert patch_node(report.entity_id, {"schema_version": "9.9.9"}).success
+    [header] = _rows("report header", report_id=str(report.entity_id), kind="vdt")
+    assert header["state"].startswith("Cannot be shown as issued") and "9.9.9" in header["state"]
+    with pytest.raises(SearchExecutionError, match="does not read"):
+        _rows("report cards", report_id=str(report.entity_id), kind="vdt")
+
+
+@pytestmark_db
+@pytest.mark.spec("req-fedramp-20x-vdr-report-read-1")
+def test_a_file_digest_that_disagrees_is_refused(kept: dict[str, Any]) -> None:
+    from tap_grid.exceptions import SearchExecutionError
+
+    report = kept["first"]["vdt"]
+    Edge.objects.filter(edge_type="FILE_CONTENTS", to_entity_id=report.entity_id).update(
+        properties={"sha256": "0" * 64}
+    )
+    with pytest.raises(SearchExecutionError, match="digest"):
+        _rows("report cards", report_id=str(report.entity_id), kind="vdt")
+
+
+@pytestmark_db
+@pytest.mark.spec("req-fedramp-20x-vdr-page-report-record-1")
+def test_the_record_page_shows_one_record_and_links_back(kept: dict[str, Any]) -> None:
+    report = kept["first"]["vdt"]
+    rid = str(report.entity_id)
+    [first] = _rows("report records", report_id=rid, kind="vdt")[:1]
+    [head] = _rows("record header", report_id=rid, tracking_id=first["tracking_id"])
+    assert head["report_url"] == report_view_url("vdt", report)
+    facts = {
+        row["field"]: row["value"] for row in _rows("record facts", report_id=rid, tracking_id=first["tracking_id"])
+    }
+    assert facts["Provider tracking ID"] == first["tracking_id"]
+    assert "<b>libexample</b>" in facts["Description"]  # the provider's text, carried as text; the table escapes it
+    assert _rows("record reductions", report_id=rid, tracking_id=first["tracking_id"]) == []
+
+
+@pytestmark_db
+@pytest.mark.spec("req-fedramp-20x-vdr-page-reports-2")
+def test_the_chain_table_reads_the_existing_check(kept: dict[str, Any]) -> None:
+    assert _rows("report chain issues") == []
+    assert summary.KIND_CODES["vdt"] == "VER-RPT-VDT"
+    assert Entity.objects.filter(entity_type="page").count() >= 5
