@@ -1,0 +1,16 @@
+{
+  "batch": "01a28ad1-4262-7996-84af-fc92b589ae73",
+  "search.mode.exceptions": "01a28ad1-42b4-7ad9-9361-834ec50e4688",
+  "search.exceptions.accepted": "01a28ad1-430a-77c6-b7d5-f97f1d22b682",
+  "panel.exceptions.mode": "01a28ad1-435e-7a9c-9367-a486d646fb41",
+  "panel.exceptions.mode/USES_SEARCH": "01a28ad1-43b4-7201-8953-9aab6b02a854",
+  "panel.exceptions.about": "01a28ad1-4405-77b9-a164-1063a2a71789",
+  "panel.exceptions.accepted": "01a28ad1-445c-72d0-a009-04ac0648cc66",
+  "panel.exceptions.accepted/USES_SEARCH": "01a28ad1-44aa-7ce4-8d4b-f2fbb9a4988d",
+  "page.exceptions": "01a28ad1-44fb-7e44-8455-c1b6b9fb3efd",
+  "page.exceptions/panel.exceptions.mode": "01a28ad1-4548-7f5d-9359-1215fad11aef",
+  "page.exceptions/panel.exceptions.about": "01a28ad1-4598-707b-a543-5bdb02dc891c",
+  "page.exceptions/panel.exceptions.accepted": "01a28ad1-45e6-7d9b-8005-7a1d69d3910f",
+  "page.exceptions/compliance-exceptions-by-status": "01a28a38-13ab-73ee-9f31-2dd6be5afbe3",
+  "page.exceptions/compliance-exceptions-attention": "01a28a38-13fd-77a6-9e9e-cc9ccc9fa873"
+}

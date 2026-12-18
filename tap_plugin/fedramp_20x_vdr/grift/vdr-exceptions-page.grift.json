@@ -1,0 +1,406 @@
+{
+  "metadata": {
+    "grift_version": "1",
+    "spine_version": 2,
+    "type_versions": {
+      "USES_PANEL": 1,
+      "USES_SEARCH": 1,
+      "batch": 2,
+      "page": 1,
+      "panel": 1,
+      "search": 1
+    }
+  },
+  "_reserved": {},
+  "batches": [
+    {
+      "batch_entity": {
+        "entity_id": "01a28ad1-4262-7996-84af-fc92b589ae73",
+        "entity_type": "batch",
+        "name": "fedramp_20x_vdr exceptions page v0.1.0",
+        "dimensions": {}
+      },
+      "batch_node": {
+        "source": "tap_plugin.fedramp_20x_vdr.grift.vdr-exceptions-page",
+        "name": "fedramp_20x_vdr exceptions page v0.1.0",
+        "description": "The Exceptions In The VDR Report page at /vdr/exceptions: one page, three panels of its own and two Searches, plus two count panels that compliance_core's exception_pages bundle seeds, mounted by their ids. Produced by vdr_pages.py."
+      },
+      "nodes": [
+        {
+          "entity": {
+            "entity_id": "01a28ad1-42b4-7ad9-9361-834ec50e4688",
+            "entity_type": "search",
+            "name": "vdr — view mode, exceptions",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "vdr — view mode, exceptions",
+            "description": "The scheme in force on the Exceptions In The VDR Report page, with a link to every other scheme and to the other VDR pages.",
+            "search_type": "module",
+            "root": "node",
+            "definition": {
+              "runner_key": "tap_plugin.fedramp_20x_vdr.searches.pages:vdr-view-mode"
+            },
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "scheme": {
+                  "type": "string",
+                  "description": "The evaluation scheme whose PAIN is read, from the page address. No default: absent, the page asks for one."
+                },
+                "page": {
+                  "type": "string",
+                  "default": "/vdr/exceptions",
+                  "description": "Fixed for this Search: /vdr/exceptions."
+                }
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28ad1-430a-77c6-b7d5-f97f1d22b682",
+            "entity_type": "search",
+            "name": "vdr — exceptions counted as accepted",
+            "dimensions": {}
+          },
+          "node": {
+            "name": "vdr — exceptions counted as accepted",
+            "description": "Each exception that covers an open exposure whole: whether the report counts its kind as an accepted vulnerability, and how many exposures it covers.",
+            "search_type": "module",
+            "root": "node",
+            "definition": {
+              "runner_key": "tap_plugin.fedramp_20x_vdr.searches.pages:vdr-exception-acceptance"
+            },
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "scheme": {
+                  "type": "string",
+                  "description": "The evaluation scheme whose PAIN is read, from the page address. No default: absent, the page asks for one."
+                }
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28ad1-435e-7a9c-9367-a486d646fb41",
+            "entity_type": "panel",
+            "name": "View",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "View",
+            "slug": "vdr-exceptions-mode",
+            "description": "The scheme whose evaluations decide which exposures are open, chosen by a link, and links to the other VDR pages.",
+            "view": "tap_web/panels/html.html",
+            "editor_view": "",
+            "config": {
+              "field": "html",
+              "features": [
+                "text",
+                "links"
+              ],
+              "classes": [
+                "tap-html-badge",
+                "tap-html-muted",
+                "tap-html-callout-note",
+                "tap-html-callout-warning"
+              ],
+              "hide_header": true
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28ad1-4405-77b9-a164-1063a2a71789",
+            "entity_type": "panel",
+            "name": "How To Read This Page",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "How To Read This Page",
+            "slug": "vdr-exceptions-about",
+            "description": "What counted as accepted means on the Exceptions In The VDR Report page.",
+            "view": "tap_web/panels/text_panel.html",
+            "editor_view": "",
+            "config": {
+              "hide_header": true,
+              "text": "An exception is a recorded decision not to fix a finding. The VDR report counts an open exposure as an accepted vulnerability when an exception of kind accepted-risk or operational-requirement covers every finding still open in it. An exception of another kind (a false positive, not affected, mitigated) changes how the report describes the exposure and does not make it accepted.\nThe table lists every exception that covers at least one open exposure whole today, under the chosen scheme: its kind, whether the report counts that kind as accepted, and how many open exposures it covers. An exception's name opens its own page in the exception register.\nThe two rows of cards are the exception register's own, for every exception on the grid and not only those in the table: how many are in each status, and how many need a look.\nEverything is read from the grid when the page loads."
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28ad1-445c-72d0-a009-04ac0648cc66",
+            "entity_type": "panel",
+            "name": "Exceptions That Cover An Open Exposure",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Exceptions That Cover An Open Exposure",
+            "slug": "vdr-exceptions-accepted",
+            "description": "Each exception that covers an open exposure whole, whether the report counts it as an accepted vulnerability, and how many exposures it covers.",
+            "view": "tap_web/panels/table_panel.html",
+            "editor_view": "",
+            "config": {
+              "striped": true,
+              "quick_filter": true,
+              "default_page_size": 50,
+              "initial_sort": [
+                {
+                  "field": "exposures_covered",
+                  "dir": "desc"
+                }
+              ],
+              "row_url_template": "/compliance/exception?exception_id={exception_id}",
+              "columns": [
+                {
+                  "field": "name",
+                  "title": "Exception",
+                  "widthGrow": 3,
+                  "formatter": "link",
+                  "formatter_params": {
+                    "href_template": "/compliance/exception?exception_id={data.exception_id}",
+                    "external": false
+                  }
+                },
+                {
+                  "field": "kind",
+                  "title": "Kind",
+                  "width": 210,
+                  "empty_text": "not stated"
+                },
+                {
+                  "field": "counted",
+                  "title": "Counted as accepted",
+                  "width": 190,
+                  "formatter": "toneBadge",
+                  "formatter_params": {
+                    "tones": {
+                      "no": "muted"
+                    }
+                  }
+                },
+                {
+                  "field": "exposures_covered",
+                  "title": "Open exposures covered",
+                  "align": "right",
+                  "width": 200,
+                  "empty_text": "choose a scheme"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28ad1-44fb-7e44-8455-c1b6b9fb3efd",
+            "entity_type": "page",
+            "name": "Exceptions In The VDR Report",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Exceptions In The VDR Report",
+            "slug": "/vdr/exceptions",
+            "description": "The exceptions that cover an open VDR exposure, and which of them the VDR report counts as accepted vulnerabilities.",
+            "layout": {
+              "columns": {
+                "col-1": {
+                  "width": "12fr",
+                  "band": 1,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "vdr-exceptions-mode",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-2": {
+                  "width": "12fr",
+                  "band": 2,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "vdr-exceptions-about",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-3": {
+                  "width": "12fr",
+                  "band": 3,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "vdr-exceptions-accepted",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-4": {
+                  "width": "12fr",
+                  "band": 4,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "compliance-exceptions-by-status",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-5": {
+                  "width": "12fr",
+                  "band": 5,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "compliance-exceptions-attention",
+                      "height": "auto"
+                    }
+                  }
+                }
+              }
+            },
+            "nav_weight": 72
+          }
+        }
+      ],
+      "edges": [
+        {
+          "entity": {
+            "entity_id": "01a28ad1-43b4-7201-8953-9aab6b02a854",
+            "entity_type": "edge",
+            "name": "vdr-exceptions-mode USES_SEARCH vdr — view mode, exceptions",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a28ad1-435e-7a9c-9367-a486d646fb41",
+            "to_entity_id": "01a28ad1-42b4-7ad9-9361-834ec50e4688",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28ad1-44aa-7ce4-8d4b-f2fbb9a4988d",
+            "entity_type": "edge",
+            "name": "vdr-exceptions-accepted USES_SEARCH vdr — exceptions counted as accepted",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a28ad1-445c-72d0-a009-04ac0648cc66",
+            "to_entity_id": "01a28ad1-430a-77c6-b7d5-f97f1d22b682",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28ad1-4548-7f5d-9359-1215fad11aef",
+            "entity_type": "edge",
+            "name": "Exceptions In The VDR Report USES_PANEL vdr-exceptions-mode",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a28ad1-44fb-7e44-8455-c1b6b9fb3efd",
+            "to_entity_id": "01a28ad1-435e-7a9c-9367-a486d646fb41",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "vdr-exceptions-mode"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28ad1-4598-707b-a543-5bdb02dc891c",
+            "entity_type": "edge",
+            "name": "Exceptions In The VDR Report USES_PANEL vdr-exceptions-about",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a28ad1-44fb-7e44-8455-c1b6b9fb3efd",
+            "to_entity_id": "01a28ad1-4405-77b9-a164-1063a2a71789",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "vdr-exceptions-about"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28ad1-45e6-7d9b-8005-7a1d69d3910f",
+            "entity_type": "edge",
+            "name": "Exceptions In The VDR Report USES_PANEL vdr-exceptions-accepted",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a28ad1-44fb-7e44-8455-c1b6b9fb3efd",
+            "to_entity_id": "01a28ad1-445c-72d0-a009-04ac0648cc66",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "vdr-exceptions-accepted"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28a38-13ab-73ee-9f31-2dd6be5afbe3",
+            "entity_type": "edge",
+            "name": "Exceptions In The VDR Report USES_PANEL compliance-exceptions-by-status",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a28ad1-44fb-7e44-8455-c1b6b9fb3efd",
+            "to_entity_id": "01a28a28-d0e0-78c1-bbff-e155f014df82",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "compliance-exceptions-by-status"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28a38-13fd-77a6-9e9e-cc9ccc9fa873",
+            "entity_type": "edge",
+            "name": "Exceptions In The VDR Report USES_PANEL compliance-exceptions-attention",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a28ad1-44fb-7e44-8455-c1b6b9fb3efd",
+            "to_entity_id": "01a28a28-d17f-7a1e-af09-41fae8f044d6",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "compliance-exceptions-attention"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
