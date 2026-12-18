@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.6.1](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.6.0...v0.6.1) (2026-12-18)
+
+
+### Features
+
+* a host whose release is unknown says so: distro_version_unknown ([69964fe](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/69964fe0a7be8298fb9192467fcf3cf26a7e8966))
+* a host whose release is unknown says so: distro_version_unknown ([ae82eea](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/ae82eea3243ed2037c0fbefa24b83a68fdb55cf7))
+* report pages that read each kept VDR report as issued ([3e934c9](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/3e934c9fb04b367da8d2e09d5d47f0941ac22bd0))
+* report pages that read each kept VDR report as issued ([67659ee](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/67659ee8c8c93ac6c292df22e4c98d76ed119cae))
+* Severity By Age, Most Open Findings and Exceptions In The VDR Report pages ([#124](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/124)) ([f39285c](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/f39285c6ae26ddfea2ee102a196bcc74ce16fd5f))
+
+
+### Bug Fixes
+
+* hold the manifest's computing_core floor at 0.16.4 too ([1df39af](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/1df39af428011cbbfc3b6a8aab759bf0d288df3a))
+* the report header claims only what it checked ([a9ea524](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/a9ea5246bf2fc58cf5774a9942310e244996c6d3))
+
 ## [0.6.0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.19...v0.6.0) (2026-12-18)
 
 
