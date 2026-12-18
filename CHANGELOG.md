@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.2](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.6.1...v0.6.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* read a kept report without re-running its schema ([00bc8e8](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/00bc8e82ed42576a9e75bcd2c0969611eacb7b2b))
+
 ## [0.6.1](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.6.0...v0.6.1) (2026-12-18)
 
 
