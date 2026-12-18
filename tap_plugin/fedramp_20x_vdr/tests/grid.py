@@ -16,10 +16,11 @@ EXPOSURE = "fedramp_20x_vdr__vdr_exposure"
 EVALUATION = "fedramp_20x_vdr__vdr_evaluation"
 EXPOSES = "EXPOSES_COMPLIANCE_FINDING__fedramp_20x_vdr"
 EVALUATES = "EVALUATES_EXPOSURE__fedramp_20x_vdr"
-CITES_FACTOR = "CITES_FACTOR_EVIDENCE__fedramp_20x_vdr"
 CITES_INPUT = "CITES_INPUT__fedramp_20x_vdr"
 RETIRED_INPUT = "CITES_METHOD_INPUT__fedramp_20x_vdr"
-CITES_FINDING = "CITES_COMPLIANCE_EVIDENCE__compliance_core"
+REACHABILITY = "fedramp_20x_vdr__network_reachability"
+EXPLOITABILITY = "fedramp_20x_vdr__likely_exploitability"
+ANALYZES_EXPOSURE = "ANALYZES_EXPOSURE__fedramp_20x_vdr"
 KEY_FIELDS = ("finding_source", "finding_source_key", "component_ref", "owner_kind", "owner_ref", "container_ref")
 
 
@@ -60,7 +61,7 @@ def exposure(found: Entity, *, status: str = "open", opened_at: str = OPENED_AT,
     return made
 
 
-def evaluation(of: Entity, scheme: str = "max", *, edge: bool = True, **fields: Any) -> Entity:
+def evaluation(of: Entity, scheme: str, *, edge: bool = True, **fields: Any) -> Entity:
     """An evaluation of the exposure under the scheme, keyed by the exposure's key, with its EVALUATES_EXPOSURE edge."""
     from tap_plugin.fedramp_20x_vdr.models import VdrExposure
 
@@ -75,12 +76,26 @@ def evidence(key: str) -> Entity:
     return node(EVIDENCE, {"source": "t", "source_key": key, "name": key, "kind": "screenshot"})
 
 
-def back_with_evidence(evaluated: Entity, found: Entity, factor: str, key: str | None = None) -> Entity:
-    """A person's backing: the evaluation cites evidence for the factor, and the finding cites the same evidence."""
-    proof = evidence(key or f"{evaluated.pk}-{factor}")
-    create_edge(evaluated, proof, CITES_FACTOR, {"factor": factor, "basis": "code_not_reachable"})
-    create_edge(found, proof, CITES_FINDING, {"support_kind": "informational"})
-    return proof
+ANALYZED_AT = "2026-11-01T00:00:00+00:00"
+
+
+def analysis_record(kind: str, of: Entity, value: bool, *, analyzer: str = "a.person", analyzed_at: str = ANALYZED_AT) -> Entity:
+    """A `network_reachability` or `likely_exploitability` record naming the exposure by `ANALYZES_EXPOSURE`."""
+    flag = "reachable" if kind == REACHABILITY else "likely_exploitable"
+    made = node(
+        kind,
+        {"analyzer": analyzer, "analyzer_key": f"{analyzer}-{of.pk}", flag: value, "analysis": {"why": "invented"}, "analyzed_at": analyzed_at},
+    )
+    create_edge(made, of, ANALYZES_EXPOSURE)
+    return made
+
+
+def reachability(of: Entity, reachable: bool, **kw: Any) -> Entity:
+    return analysis_record(REACHABILITY, of, reachable, **kw)
+
+
+def exploitability(of: Entity, likely: bool, **kw: Any) -> Entity:
+    return analysis_record(EXPLOITABILITY, of, likely, **kw)
 
 
 def back_with_input(evaluated: Entity, factor: str | list[str], target: Entity | None = None) -> Entity:

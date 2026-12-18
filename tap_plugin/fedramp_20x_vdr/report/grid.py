@@ -11,10 +11,12 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any
 
+from ..analysis import changed_after, resolve_exploitability, resolve_reachability
 from ..deadlines import acceptance_hours, deadline_hours, evaluation_hours
-from ..evaluations import backed_factors
+from ..evaluations import backed_pain
 from .records import ExceptionFacts, ExposureFacts, Timeframes
 
 EXPOSURE_TYPE = "fedramp_20x_vdr__vdr_exposure"
@@ -23,8 +25,16 @@ EXPOSES = "EXPOSES_COMPLIANCE_FINDING__fedramp_20x_vdr"
 EVALUATES = "EVALUATES_EXPOSURE__fedramp_20x_vdr"
 CONCERNS = "CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core"
 DETECTS = "DETECTS_COMPLIANCE_FINDING__compliance_core"
+SCOPED_TO = "SCOPED_TO_COMPLIANCE_VEX_PRODUCT__compliance_core"
+ASSESSES = "ASSESSES_COMPLIANCE_VULNERABILITY__compliance_core"
+
+#: The fields the report cites from each record it describes, read as of `generated_at` from history.
+FINDING_FIELDS = ("status", "withdrawal_reason", "name", "source", "first_detected_at")
+VULNERABILITY_FIELDS = ("vuln_id", "title", "aliases", "kev", "kev_added", "kev_due_date", "epss_score", "epss_date")
+STATEMENT_FIELDS = ("state", "source", "source_key", "author", "status", "justification", "action_statement", "stated_at")
 
 _KEY = ("finding_source", "finding_source_key", "component_ref", "owner_kind", "owner_ref", "container_ref")
+EXPOSURE_FIELDS = ("status", "opened_at", *_KEY)
 
 
 #: compliance_core's finding status for a detection the scanner stopped observing without a fix (Q52).
@@ -82,7 +92,9 @@ def timeframes(fedramp_class: str, *, db_alias: str) -> Timeframes:
 
 
 def _pairs(edge_type: str, *, sources: Iterable[str] | None = None, targets: Iterable[str] | None = None,
-           db_alias: str) -> list[tuple[str, str]]:  # fmt: skip
+           db_alias: str, as_of: datetime, unchanged: bool = False) -> list[tuple[str, str]]:  # fmt: skip
+    """The edges that existed at ``as_of``: one made after it is left out. With ``unchanged``, so is one written after
+    it, which then reads as absent, the worst case (an edge that decides a factor, as `backed_pain` reads one)."""
     from tap_grid.gryphon import read_scope
 
     rel = read_scope.edge_relation(read_scope.DEFAULT_SCOPE, db_alias=db_alias).filter(edge_type=edge_type)
@@ -90,7 +102,14 @@ def _pairs(edge_type: str, *, sources: Iterable[str] | None = None, targets: Ite
         rel = rel.filter(from_entity_id__in=sorted(set(sources)))
     if targets is not None:
         rel = rel.filter(to_entity_id__in=sorted(set(targets)))
-    return [(str(a), str(b)) for a, b in rel.values_list("from_entity_id", "to_entity_id")]
+    found = [(str(e), str(a), str(b)) for e, a, b in rel.values_list("entity_id", "from_entity_id", "to_entity_id")]
+    ids = [e for e, _a, _b in found]
+    if unchanged:
+        late = changed_after(ids, as_of, db_alias=db_alias)
+    else:
+        made = _created(ids, db_alias=db_alias)
+        late = {e for e in ids if made.get(e, as_of) > as_of}
+    return [(a, b) for e, a, b in found if e not in late]
 
 
 def _nodes(model: type, ids: Iterable[str], *, db_alias: str) -> dict[str, Any]:
@@ -107,6 +126,18 @@ def _created(ids: Iterable[str], *, db_alias: str) -> dict[str, datetime]:
     from tap_grid.models import Entity
 
     return {str(pk): at for pk, at in Entity.objects.using(db_alias).filter(pk__in=sorted(set(ids))).values_list("pk", "created_at")}
+
+
+_UNSET = object()
+
+
+def _at(model: type, versions: list[tuple[datetime, dict[str, Any]]], field: str, current: Any) -> Any:
+    """`field`'s value in the last version given, typed as the model types it (history keeps JSON-ready values),
+    else `current`: what the record said at the instant the versions were cut at, not what it says now."""
+    value = _value_at(versions, field, _UNSET)
+    if value is _UNSET:
+        return current
+    return model._meta.get_field(field).to_python(value)  # type: ignore[attr-defined]
 
 
 def _value_at(versions: list[tuple[datetime, dict[str, Any]]], field: str, current: Any) -> Any:
@@ -172,10 +203,79 @@ def covering_exceptions(finding_ids: Iterable[str], as_of: datetime, *, db_alias
         last = str(got[-1]["entity_id"])
         for finding in sorted(f for f in wanted if f > last):
             got.extend(rows({"entity_id": finding}))
+    covered = [row for row in got if row["covered"] and row.get("exception_id") and str(row["entity_id"]) in wanted]
+    late = _coverage_changed_after(covered, as_of, db_alias=db_alias)
     out: dict[str, set[str]] = defaultdict(set)
-    for row in got:
-        if row["covered"] and row.get("exception_id") and str(row["entity_id"]) in wanted:
+    for row in covered:
+        if (str(row["entity_id"]), str(row.get("instance_id") or "")) not in late:
             out[str(row["entity_id"])].add(str(row["exception_id"]))
+    return out
+
+
+def _coverage_changed_after(rows: list[dict[str, Any]], as_of: datetime, *, db_alias: str) -> set[tuple[str, str]]:
+    """The `(finding, instance)` coverages that rest on a record or edge created or written after ``as_of``.
+
+    The runner judges the times it reads as of ``as_of`` but reads the records live, so a later exception, instance,
+    COVERS, GRANTS, EXEMPTS or scope edge, or a later CONCERNS edge from the finding, could cover a finding in an earlier
+    report. Each such coverage reads as absent, the worst case (`req-fedramp-20x-vdr-mapping-15`).
+    """
+    from django.db.models import Q
+
+    from tap_grid.gryphon import read_scope
+
+    if not rows:
+        return set()
+    instances = {str(r.get("instance_id") or "") for r in rows} - {""}
+    findings = {str(r["entity_id"]) for r in rows}
+    edges = list(
+        read_scope.edge_relation(read_scope.DEFAULT_SCOPE, db_alias=db_alias)
+        .filter(
+            Q(from_entity_id__in=sorted(instances))
+            | Q(to_entity_id__in=sorted(instances))
+            | Q(edge_type=CONCERNS, from_entity_id__in=sorted(findings))
+        )
+        .values_list("entity_id", "from_entity_id", "to_entity_id")
+    )
+    exceptions = {str(r["exception_id"]) for r in rows}
+    late = changed_after([*instances, *exceptions, *(str(e) for e, _a, _b in edges)], as_of, db_alias=db_alias)
+    touched = {str(n) for e, a, b in edges if str(e) in late for n in (a, b)}
+    return {
+        (str(r["entity_id"]), str(r.get("instance_id") or ""))
+        for r in rows
+        if {str(r["entity_id"]), str(r.get("instance_id") or ""), str(r["exception_id"])} & (late | touched)
+    }
+
+
+def _vex_as_of(vex_of: dict[str, tuple[Any, ...]], as_of: datetime, *, db_alias: str) -> dict[str, tuple[Any, ...]]:
+    """Each exposure's VEX statements as they stood at ``as_of``: a statement made after it, or joined to its stream or
+    vulnerability by an edge made after it, is left out, and a statement rewritten since is cited as it read then."""
+    from tap_grid.gryphon import read_scope
+
+    ids = {str(s["statement_id"]) for statements in vex_of.values() for s in statements}
+    if not ids:
+        return vex_of
+    edges = [
+        (str(e), str(s))
+        for e, s in read_scope.edge_relation(read_scope.DEFAULT_SCOPE, db_alias=db_alias)
+        .filter(edge_type__in=[SCOPED_TO, ASSESSES], from_entity_id__in=sorted(ids))
+        .values_list("entity_id", "from_entity_id")
+    ]
+    made = _created([*ids, *(e for e, _s in edges)], db_alias=db_alias)
+    late = {s for s in ids if made.get(s, as_of) > as_of} | {s for e, s in edges if made.get(e, as_of) > as_of}
+    history = grid_histories(ids - late, STATEMENT_FIELDS, as_of=as_of)
+    out: dict[str, tuple[Any, ...]] = {}
+    for exposure, statements in vex_of.items():
+        kept: list[dict[str, Any]] = []
+        for statement in statements:
+            sid = str(statement["statement_id"])
+            versions = history.get(sid, [])
+            if sid in late or _value_at(versions, "state", "current") != "current":
+                continue
+            row = dict(statement)
+            for field in STATEMENT_FIELDS[1:]:
+                row[field] = _value_at(versions, field, statement.get(field))
+            kept.append(row)
+        out[exposure] = tuple(sorted(kept, key=lambda s: (s["source"], s["source_key"], s["statement_id"])))
     return out
 
 
@@ -183,7 +283,8 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
     """Every exposure the grid holds, open and closed, with what its documents need, as of `generated_at`.
 
     An exposure is reported whether or not `scheme` evaluated it (`req-fedramp-20x-vdr-mapping`): with no
-    evaluation, its factors are unknown and omitted. Which records fall in which period is the report core's call.
+    evaluation, its PAIN is unknown and omitted. Its reachability and exploitability are the analysis resolutions,
+    the same under every scheme, and are omitted when no record covers it. Which records fall in which period is the report core's call.
     """
     from tap_plugin.compliance_core.models.compliance_exception import ComplianceException
     from tap_plugin.compliance_core.models.compliance_finding import ComplianceFinding
@@ -206,6 +307,7 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
     from ..exposures import open_exposure_rows
 
     vex_of = {row["exposure_id"]: tuple(row.get("vex") or ()) for row in open_exposure_rows(db_alias)}
+    vex_of = _vex_as_of(vex_of, generated_at, db_alias=db_alias)
     # A source exposure stands for several findings (req-fedramp-20x-vdr-exposure-7); any other, one.
     # An edge added after generated_at (a finding that joined the exposure later) is not in this report's instant.
     findings_of: dict[str, set[str]] = defaultdict(set)
@@ -221,21 +323,46 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
     findings = _nodes(ComplianceFinding, {f for fs in findings_of.values() for f in fs}, db_alias=db_alias)
     created = _created(findings, db_alias=db_alias)
 
+    # Every edge below is cut at generated_at, and every field the report cites is read from history as of it: a
+    # vulnerability enriched, a scanner renamed or a finding rewritten later belongs to a later report (mapping-15).
     vulns_of: dict[str, list[str]] = defaultdict(list)
-    for finding, vuln in _pairs(CONCERNS, sources=findings, db_alias=db_alias):
+    for finding, vuln in _pairs(CONCERNS, sources=findings, db_alias=db_alias, as_of=generated_at):
         vulns_of[finding].append(vuln)
-    vulns = _nodes(ComplianceVulnerability, [v for vs in vulns_of.values() for v in vs], db_alias=db_alias)
+    vuln_rows = _nodes(ComplianceVulnerability, [v for vs in vulns_of.values() for v in vs], db_alias=db_alias)
+    vuln_history = grid_histories(vuln_rows, VULNERABILITY_FIELDS, as_of=generated_at)
+    vulns = {
+        v: SimpleNamespace(
+            **{f: _at(ComplianceVulnerability, vuln_history.get(v, []), f, getattr(row, f)) for f in VULNERABILITY_FIELDS}
+        )
+        for v, row in vuln_rows.items()
+    }
 
     scanner_of: dict[str, list[str]] = defaultdict(list)
-    for scanner, finding in _pairs(DETECTS, targets=findings, db_alias=db_alias):
+    for scanner, finding in _pairs(DETECTS, targets=findings, db_alias=db_alias, as_of=generated_at):
         scanner_of[finding].append(scanner)
-    scanners = _nodes(ComplianceScanner, [s for ss in scanner_of.values() for s in ss], db_alias=db_alias)
+    scanner_rows = _nodes(ComplianceScanner, [s for ss in scanner_of.values() for s in ss], db_alias=db_alias)
+    scanner_history = grid_histories(scanner_rows, ["name"], as_of=generated_at)
+    scanner_name = {s: _at(ComplianceScanner, scanner_history.get(s, []), "name", row.name) for s, row in scanner_rows.items()}
 
     # Coverage is compliance_core's own computation (its finding-exception-coverage runner, its eight conditions), so
     # a finding the stackarmor rows call covered and the report calls covered always agree (atc2, hard-things Q-a).
     covering = covering_exceptions(findings, generated_at, db_alias=db_alias)
     in_force = _nodes(ComplianceException, {e for es in covering.values() for e in es}, db_alias=db_alias)
 
+    # History: one call per subject kind (req-fedramp-20x-vdr-report-action-6).
+    # Every history is cut at generated_at, and the statuses below are read from it: the report is of one instant.
+    exposure_history = grid_histories(exposures, EXPOSURE_FIELDS, as_of=generated_at)
+    finding_history = grid_histories(findings, FINDING_FIELDS, as_of=generated_at)
+    exception_history = grid_histories(in_force, ["status", "expires_at"], as_of=generated_at)
+    # An exposure reopened after generated_at still reads as opened when it was at the instant.
+    opened_of = {
+        xid: _at(VdrExposure, versions, "opened_at", exposures[xid].opened_at)
+        for xid, versions in exposure_history.items()
+        if versions
+    }
+
+    # The scheme's evaluation of each exposure as the method backs PAIN (evaluations.backed_pain): an evaluation or
+    # EVALUATES_EXPOSURE edge created or written after generated_at, or an evaluation dated after it, is absent.
     evaluation_of: dict[str, str] = {}
     evaluations = {
         str(row.entity_id): row
@@ -243,16 +370,21 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
             scheme=scheme
         )
     }
-    for evaluation, exposure in _pairs(EVALUATES, sources=evaluations, targets=exposures, db_alias=db_alias):
+    late_evaluations = changed_after(evaluations, generated_at, db_alias=db_alias)
+    evaluations = {
+        e: row
+        for e, row in evaluations.items()
+        if e not in late_evaluations and (row.evaluated_at is None or row.evaluated_at <= generated_at)
+    }
+    for evaluation, exposure in _pairs(
+        EVALUATES, sources=evaluations, targets=exposures, db_alias=db_alias, as_of=generated_at, unchanged=True
+    ):
         evaluation_of[exposure] = evaluation
-    backed = backed_factors(sorted(exposures), scheme=scheme, db_alias=db_alias)
-
-    # History: one call per subject kind (req-fedramp-20x-vdr-report-action-6).
-    # Every history is cut at generated_at, and the statuses below are read from it: the report is of one instant.
+    pain_of = backed_pain(sorted(exposures), scheme=scheme, db_alias=db_alias, as_of=generated_at, opened_at=opened_of)
+    # As of generated_at, like every history: a record written later belongs to a later report (mapping-15).
+    reach_of = resolve_reachability(sorted(exposures), db_alias=db_alias, as_of=generated_at, opened_at=opened_of)
+    exploit_of = resolve_exploitability(sorted(exposures), db_alias=db_alias, as_of=generated_at, opened_at=opened_of)
     pain_history = grid_histories(evaluation_of.values(), ["pain"], as_of=generated_at)
-    exposure_history = grid_histories(exposures, ["status"], as_of=generated_at)
-    finding_history = grid_histories(findings, ["status", "withdrawal_reason"], as_of=generated_at)
-    exception_history = grid_histories(in_force, ["status", "expires_at"], as_of=generated_at)
 
     out: list[ExposureFacts] = []
     for xid, x in exposures.items():
@@ -260,13 +392,21 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
         if not fids:
             continue  # an exposure with no finding names nothing that can be reported
         fid = fids[0]
-        finding = findings[fid]
-        factors = backed.get(xid, {})
+        finding_at = {
+            f: {field: _at(ComplianceFinding, finding_history.get(f, []), field, getattr(findings[f], field))
+                for field in FINDING_FIELDS}
+            for f in fids
+        }  # fmt: skip
         evaluation = evaluations.get(evaluation_of.get(xid, ""))
-        all_backed = evaluation is not None and all(factors.get(f) is not None for f in factors)
+        pain, reach, exploit = pain_of.get(xid), reach_of[xid], exploit_of[xid]
+        # Q201e: complete once the method backs PAIN and a record covers each flag; completed at the latest of the
+        # three (req-fedramp-20x-vdr-mapping-17).
+        completed_at = None
+        if evaluation is not None and pain is not None and reach.value is not None and exploit.value is not None:
+            completed_at = max(t for t in (evaluation.evaluated_at, reach.analyzed_at, exploit.analyzed_at) if t)
         if not exposure_history.get(xid):
             continue  # recorded only after generated_at: it did not exist at this report's instant
-        status_of = {f: _value_at(finding_history.get(f, []), "status", findings[f].status) for f in fids}
+        status_of = {f: finding_at[f]["status"] for f in fids}
         exposure_closed = _value_at(exposure_history[xid], "status", x.status) == "closed"
         # Open while any of its findings is (a source exposure's binaries share one vulnerability on one runner).
         finding_open = any(status not in ("resolved", WITHDRAWN_STATUS) for status in status_of.values())
@@ -284,9 +424,7 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
             closed = _latest_into(exposure_history[xid], "status", {"closed"}) if exposure_closed else None
             if left_to == WITHDRAWN_STATUS and (closed is None or left_at is None or left_at <= closed):
                 withdrawn_at = left_at or generated_at
-                withdrawal_reason = _value_at(
-                    finding_history.get(last, []), "withdrawal_reason", findings[last].withdrawal_reason
-                )
+                withdrawal_reason = finding_at[last]["withdrawal_reason"]
         closed_at = None
         if not is_open:
             times = [
@@ -311,11 +449,11 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
         )
         linked = [vulns[v] for v in sorted({v for f in fids for v in vulns_of.get(f, [])}) if v in vulns]
         names = [
-            scanners[s].name
+            scanner_name[s]
             for s in sorted({s for f in fids for s in scanner_of.get(f, [])})
-            if s in scanners and scanners[s].name
+            if s in scanner_name and scanner_name[s]
         ]
-        detected = [findings[f].first_detected_at for f in fids if findings[f].first_detected_at is not None]
+        detected = [finding_at[f]["first_detected_at"] for f in fids if finding_at[f]["first_detected_at"] is not None]
         kev = any(bool(v.kev) for v in linked)
         epss = [v for v in linked if v.epss_score is not None]
         pain_versions = tuple(
@@ -323,19 +461,19 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
         )
         out.append(
             ExposureFacts(
-                key={f: str(getattr(x, f) or "") for f in _KEY},
+                key={f: str(_at(VdrExposure, exposure_history[xid], f, getattr(x, f)) or "") for f in _KEY},
                 open=is_open,
                 # The earliest detection of any of its findings: the vulnerability was on the runner from then.
                 detected_at=min(detected, default=None),
                 created_at=min((created[f] for f in fids if f in created), default=generated_at),
-                detection_source=names[0] if names else finding.source,
-                finding_name=finding.name or "",
+                detection_source=names[0] if names else finding_at[fid]["source"],
+                finding_name=finding_at[fid]["name"] or "",
                 vulnerabilities=tuple((v.vuln_id, v.title or "") for v in linked),
                 evaluated=evaluation is not None,
-                likely_exploitable=factors.get("likely_exploitable"),
-                internet_reachable=factors.get("internet_reachable"),
-                pain=factors.get("pain"),
-                evaluated_at=evaluation.evaluated_at if all_backed and evaluation is not None else None,
+                likely_exploitable=exploit.value,
+                internet_reachable=reach.value,
+                pain=pain,
+                evaluated_at=completed_at,
                 pain_versions=pain_versions,
                 closed_at=closed_at,
                 withdrawn_at=withdrawn_at,

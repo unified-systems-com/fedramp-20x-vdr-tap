@@ -2,7 +2,7 @@
 
 Core takes an advisory lock for every natural key a batch writes and holds them all until the batch commits, in a table
 of about ``max_locks_per_transaction x max_connections`` slots, so a run written as one batch fails once the grid is
-big enough (the field report on stackarmor_vdr v0.7.0, which also met it on vdr_max). A run is therefore packed into
+big enough (the field report on stackarmor_vdr v0.7.0). A run is therefore packed into
 batches of at most `CHUNK_ROWS` rows (nodes, edges and edge deletions), in order, each in its own document: GRIFT
 validates a whole document before it writes, so batches sharing one document would still be refused together.
 

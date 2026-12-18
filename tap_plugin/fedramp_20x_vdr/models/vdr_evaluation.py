@@ -1,4 +1,4 @@
-"""VDR evaluation — one method's FedRAMP evaluation of one exposure: likely exploitable, internet-reachable, PAIN."""
+"""VDR evaluation — one method's FedRAMP evaluation of one exposure: its PAIN."""
 
 from typing import Any, ClassVar
 
@@ -10,25 +10,21 @@ from tap_grid.models import BaseModel
 from . import _uuid_text
 
 _NULLABLE_STRING: dict[str, Any] = {"type": ["string", "null"]}
-_NULLABLE_BOOL: dict[str, Any] = {"type": ["boolean", "null"]}
 
 
 class VdrEvaluation(BaseModel):
-    """One method's evaluation of one exposure under FedRAMP's Vulnerability Detection and Response rules.
+    """One method's evaluation of one exposure under FedRAMP's Vulnerability Detection and Response rules: its PAIN.
 
-    The evaluation answers three questions FedRAMP asks of every detected vulnerability: is it a
-    likely exploitable vulnerability (VER-EVA-ELX), is it internet-reachable (VER-EVA-EIR), and
-    what is the potential agency impact (VER-EVA-EPA, rated N0 to N5). It is a node of its own,
-    not fields on the exposure, because it is a judgement made by a party at a time with a
-    rationale and backing, and several methods judge one exposure (one evaluation per scheme).
+    The evaluation answers what FedRAMP asks a method to rate, the potential agency impact (VER-EVA-EPA, N0 to N5). It is
+    a node of its own, not a field on the exposure, because it is a judgement made by a method at a time with a
+    rationale and backing, and several methods judge one exposure (one evaluation per scheme). Likely exploitability
+    (VER-EVA-ELX) and internet reachability (VER-EVA-EIR) are not a method's verdict: they are analysis records
+    (`network_reachability`, `likely_exploitability`), resolved once per exposure and read by every method alike
+    (George, Q199 to Q202).
 
-    Every factor is `null` until observed, and `null` is the worst case: every shipped Search
-    reads an unset factor as likely exploitable, internet-reachable, N5, and counts a set factor
-    only when it is backed: by a person's evidence (`CITES_FACTOR_EVIDENCE`, never for `pain`) or by
-    a registered method, through its inputs (`CITES_INPUT`) or the documented defaults it names in
-    `method_defaults`. The stored fields are raw inputs, never
-    answers. A `pain` is accepted (`req-fedramp-20x-vdr-evaluation-6`) and counts only when a method
-    backs it (`req-fedramp-20x-vdr-method-3`).
+    `pain` is `null` until a method sets it, and `null` or an unbacked value reads as N5 in every shipped Search. It
+    counts only when the registered method backs it, through its inputs (`CITES_INPUT`) or the documented defaults it
+    names in `method_defaults` (`req-fedramp-20x-vdr-method-3`). The stored field is a raw input, never an answer.
 
     Spec: specs/spec-fedramp-20x-vdr-v0.md (req-fedramp-20x-vdr-evaluation).
     """
@@ -55,8 +51,8 @@ class VdrEvaluation(BaseModel):
     EVENT_TIME: ClassVar[Moment] = Moment("evaluated_at", "occurred")
     ENTITY_NAME: ClassVar[str] = "VDR Evaluation"
     ENTITY_DESCRIPTION: ClassVar[str] = (
-        "One method's FedRAMP Vulnerability Detection and Response evaluation of one exposure: likely "
-        "exploitable, internet-reachable and potential agency impact. Unset or unbacked factors read as the worst case."
+        "One method's FedRAMP Vulnerability Detection and Response evaluation of one exposure: its potential agency "
+        "impact (PAIN). Unset or unbacked PAIN reads as N5."
     )
     ENTITY_ICON: ClassVar[str] = "vdr-evaluation"
     DEFAULT_DIMENSIONS: ClassVar[dict[str, str]] = {"fedramp.rule": "vdr"}
@@ -65,10 +61,6 @@ class VdrEvaluation(BaseModel):
         {
             "nodes": [{"type": "fedramp_20x_vdr__vdr_exposure"}],
             "edges": [{"type": "EVALUATES_EXPOSURE__fedramp_20x_vdr"}],
-        },
-        {
-            "nodes": [{"type": "compliance_core__compliance_evidence"}],
-            "edges": [{"type": "CITES_FACTOR_EVIDENCE__fedramp_20x_vdr"}],
         },
         # Open target: what a method computed its factors from (req-fedramp-20x-vdr-method).
         {"edges": [{"type": "CITES_INPUT__fedramp_20x_vdr"}]},
@@ -85,10 +77,7 @@ class VdrEvaluation(BaseModel):
         "owner_ref": {"type": "string", "maxLength": 1024},
         "container_ref": {"type": "string", "maxLength": 1024},
         "scheme": {"type": "string", "minLength": 1, "maxLength": 64},
-        "likely_exploitable": _NULLABLE_BOOL,
-        "internet_reachable": _NULLABLE_BOOL,
-        # Accepted (req-fedramp-20x-vdr-evaluation-6); it counts only when a method backs it
-        # (req-fedramp-20x-vdr-method-3). A person cannot back PAIN until it has a basis list (-evidence-6).
+        # Accepted (req-fedramp-20x-vdr-evaluation-6); it counts only when a method backs it (req-fedramp-20x-vdr-method-3).
         "pain": {"type": ["string", "null"], "enum": ["N0", "N1", "N2", "N3", "N4", "N5", None]},
         "evaluator": {"type": ["string", "null"], "maxLength": 255},
         "evaluated_at": {"type": ["string", "null"], "format": "date-time"},
@@ -105,7 +94,7 @@ class VdrEvaluation(BaseModel):
                     "uniqueItems": True,
                     "items": {"type": "string", "minLength": 1, "maxLength": 128},
                 }
-                for factor in ("likely_exploitable", "internet_reachable", "pain")
+                for factor in ("pain",)
             },
         },
         # The run configuration that produced the values (req-fedramp-20x-vdr-method-8): its entity id and the
@@ -168,19 +157,7 @@ class VdrEvaluation(BaseModel):
         blank=True,
         default="",
         db_index=True,
-        help_text="The algorithm or method that made this evaluation (`max` for VDR-max). Part of the identity.",
-    )
-    likely_exploitable = models.BooleanField(
-        null=True,
-        blank=True,
-        default=None,
-        help_text="VER-EVA-ELX. Null = unobserved, which every Search reads as the worst case (true).",
-    )
-    internet_reachable = models.BooleanField(
-        null=True,
-        blank=True,
-        default=None,
-        help_text="VER-EVA-EIR. Null = unobserved, which every Search reads as the worst case (true).",
+        help_text="The method that made this evaluation (`stackarmor`, `coalfire`). Part of the identity.",
     )
     pain = models.CharField(  # noqa: DJ001  (req-fedramp-20x-vdr-evaluation-2)
         max_length=2,

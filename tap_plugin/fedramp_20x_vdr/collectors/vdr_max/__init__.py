@@ -1,1 +1,0 @@
-"""The VDR-max collector."""

@@ -331,7 +331,7 @@ class TestFactorSources:
         from tap_plugin.fedramp_20x_vdr.tests.grid import back_with_input, evaluation
 
         method_registry.register_method(
-            scheme="algo", evaluator="algo", collector=("tests", "algo"), accepts_evidence=False, documented_defaults=()
+            scheme="algo", evaluator="algo", collector=("tests", "algo"), documented_defaults=()
         )
         e = Estate()
         made = record(REACH, "person:alice", False, e.on_host)
@@ -346,3 +346,88 @@ class TestFactorSources:
         assert got["pain"] == {
             "value": "N2", "basis": "method", "level": None, "record_ids": [], "analyzers": [], "evaluation_id": str(ev.pk),
         }  # fmt: skip
+
+
+class TestAsOf:
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-15")
+    def test_a_record_made_or_analyzed_after_the_instant_is_not_read(self) -> None:
+        """A report generated at T resolves without records written, or analyzed, after T (review of #112)."""
+        from datetime import UTC, datetime, timedelta
+
+        e = Estate()
+        record(REACH, "person:alice", False, e.on_host, key="before", analyzed_at=LATE)
+        just_after_write = datetime.now(UTC)
+        got = resolve_reachability([str(e.on_host.pk)], as_of=just_after_write)[str(e.on_host.pk)]
+        assert got.value is False  # written and analyzed before the instant
+        before_any = datetime(2026, 10, 15, tzinfo=UTC)
+        assert resolve_reachability([str(e.on_host.pk)], as_of=before_any)[str(e.on_host.pk)].value is None
+        later = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+        record(EXPLOIT, "person:bob", False, e.on_host, key="future", analyzed_at=later)
+        assert resolve_exploitability([str(e.on_host.pk)], as_of=just_after_write)[str(e.on_host.pk)].value is None
+        assert resolve_exploitability([str(e.on_host.pk)])[str(e.on_host.pk)].value is False
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-15")
+    def test_a_record_rewritten_after_the_instant_reads_as_not_analyzed(self) -> None:
+        """Even with a backdated analyzed_at, a rewrite after the instant never makes the earlier answer better."""
+        from datetime import UTC, datetime
+
+        from tap_grid.services import patch_node
+
+        e = Estate()
+        made = record(REACH, "person:alice", True, e.on_host, key="r1", analyzed_at=LATE)
+        instant = datetime.now(UTC)
+        assert patch_node(made.pk, {"reachable": False}).success  # analyzed_at still LATE, before the instant
+        assert resolve_reachability([str(e.on_host.pk)], as_of=instant)[str(e.on_host.pk)].value is None
+        assert resolve_reachability([str(e.on_host.pk)])[str(e.on_host.pk)].value is False
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-15")
+    def test_pain_written_after_the_instant_backs_nothing(self, method_registry: Any) -> None:
+        from datetime import UTC, datetime
+
+        from tap_plugin.fedramp_20x_vdr.evaluations import backed_pain
+        from tap_plugin.fedramp_20x_vdr.tests.grid import back_with_input, evaluation
+
+        method_registry.register_method(scheme="algo", evaluator="algo", collector=("tests", "algo"), documented_defaults=())
+        e = Estate()
+        instant = datetime.now(UTC)
+        ev = evaluation(e.on_host, "algo", pain="N2", evaluator="algo", evaluated_at=LATE)
+        back_with_input(ev, "pain")
+        x = str(e.on_host.pk)
+        assert backed_pain([x], scheme="algo", as_of=instant)[x] is None
+        assert backed_pain([x], scheme="algo")[x] == "N2"
+        assert backed_pain([x], scheme="algo", as_of=datetime.now(UTC))[x] == "N2"
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-15")
+    def test_a_target_edge_made_after_the_instant_attaches_nothing(self) -> None:
+        """Review of #112 round 3: a later owner edge cannot attach an older host record to an earlier report."""
+        from datetime import UTC, datetime
+
+        h = host("vm-late")
+        record(REACH, "scanner-x", False, h)
+        x = exposure(finding("f-late"), owner_kind="host", owner_ref="hl")
+        instant = datetime.now(UTC)
+        create_edge(x, h, "OWNED_BY_HOST__fedramp_20x_vdr")
+        assert resolve_reachability([str(x.pk)], as_of=instant)[str(x.pk)].value is None
+        assert resolve_reachability([str(x.pk)])[str(x.pk)].value is False
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-15")
+    def test_an_evaluation_linked_or_dated_after_the_instant_backs_nothing(self, method_registry: Any) -> None:
+        from datetime import UTC, datetime, timedelta
+
+        from tap_plugin.fedramp_20x_vdr.evaluations import backed_pain
+        from tap_plugin.fedramp_20x_vdr.tests.grid import back_with_input, evaluation
+
+        method_registry.register_method(scheme="algo", evaluator="algo", collector=("tests", "algo"), documented_defaults=())
+        e = Estate()
+        unlinked = evaluation(e.on_host, "algo", edge=False, pain="N2", evaluator="algo", evaluated_at=LATE)
+        back_with_input(unlinked, "pain")
+        instant = datetime.now(UTC)
+        create_edge(unlinked, e.on_host, "EVALUATES_EXPOSURE__fedramp_20x_vdr")
+        x = str(e.on_host.pk)
+        assert backed_pain([x], scheme="algo", as_of=instant)[x] is None
+        assert backed_pain([x], scheme="algo")[x] == "N2"
+        future = (datetime.now(UTC) + timedelta(days=2)).isoformat()
+        dated = evaluation(e.in_container, "algo", pain="N3", evaluator="algo", evaluated_at=future)
+        back_with_input(dated, "pain")
+        y = str(e.in_container.pk)
+        assert backed_pain([y], scheme="algo", as_of=datetime.now(UTC))[y] is None

@@ -24,8 +24,9 @@ Spec: specs/spec-fedramp-20x-vdr-v0.md (req-fedramp-20x-vdr-reachability, -explo
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from tap_grid.gryphon import read_scope
@@ -64,12 +65,14 @@ KEV_EPSS_ANALYZER = "kev_epss"
 @dataclass(frozen=True)
 class Resolution:
     """One exposure's resolved answer: ``value`` (``None`` = not analyzed, read as the worst case), the ``level`` that
-    decided it, and the ids and analyzers of the records read at that level (empty when ``value`` is ``None``)."""
+    decided it, the ids and analyzers of the records read at that level (empty when ``value`` is ``None``), and the
+    latest ``analyzed_at`` among them."""
 
     value: bool | None
     level: str | None
     record_ids: tuple[str, ...]
     analyzers: tuple[str, ...]
+    analyzed_at: datetime | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -80,10 +83,12 @@ class Resolution:
         }
 
 
-UNANALYZED = Resolution(None, None, (), ())
+UNANALYZED = Resolution(None, None, (), (), None)
 
 
-def exposure_targets(exposure_ids: Iterable[str], *, db_alias: str = "default") -> dict[str, dict[str, set[str]]]:
+def exposure_targets(
+    exposure_ids: Iterable[str], *, db_alias: str = "default", as_of: datetime | None = None
+) -> dict[str, dict[str, set[str]]]:
     """`{exposure_id: {level: {target id}}}` from the exposure's own edges, for every live exposure asked for.
 
     Level ``exposure`` is the exposure; ``program`` its `OWNED_BY_PROGRAM` target; ``container`` its
@@ -107,19 +112,30 @@ def exposure_targets(exposure_ids: Iterable[str], *, db_alias: str = "default") 
         return out
     edges = read_scope.edge_relation(scope, db_alias=db_alias)
     level_of = {OWNED_BY_PROGRAM: "program", RUNS_IN_CONTAINER: "container", OWNED_BY_HOST: "host"}
-    for x, target, edge_type in edges.filter(edge_type__in=list(level_of), from_entity_id__in=sorted(out)).values_list(
-        "from_entity_id", "to_entity_id", "edge_type"
-    ):
-        out[str(x)][level_of[edge_type]].add(str(target))
+    owned = list(
+        edges.filter(edge_type__in=list(level_of), from_entity_id__in=sorted(out)).values_list(
+            "entity_id", "from_entity_id", "to_entity_id", "edge_type"
+        )
+    )
+    # As of an instant, an edge made after it does not exist yet, so it cannot attach an older record (-mapping-15).
+    late = changed_after([str(e) for e, *_ in owned], as_of, db_alias=db_alias) if as_of else set()
+    for edge_id, x, target, edge_type in owned:
+        if str(edge_id) not in late:
+            out[str(x)][level_of[edge_type]].add(str(target))
     # A program owner with no container: its host is the host that runs the program (reach-17).
     bare = {x: t["program"] for x, t in out.items() if t["program"] and not t["container"]}
     programs = sorted({p for ps in bare.values() for p in ps})
     if programs:
         runners: dict[str, set[str]] = defaultdict(set)
-        for runner, program in edges.filter(edge_type=RUNS_PROGRAM, to_entity_id__in=programs).values_list(
-            "from_entity_id", "to_entity_id"
-        ):
-            runners[str(program)].add(str(runner))
+        running = list(
+            edges.filter(edge_type=RUNS_PROGRAM, to_entity_id__in=programs).values_list(
+                "entity_id", "from_entity_id", "to_entity_id"
+            )
+        )
+        late = changed_after([str(e) for e, *_ in running], as_of, db_alias=db_alias) if as_of else set()
+        for edge_id, runner, program in running:
+            if str(edge_id) not in late:
+                runners[str(program)].add(str(runner))
         candidates = sorted({r for rs in runners.values() for r in rs})
         hosts = (
             {
@@ -137,35 +153,70 @@ def exposure_targets(exposure_ids: Iterable[str], *, db_alias: str = "default") 
     return out
 
 
+def changed_after(ids: Iterable[str], as_of: datetime, *, db_alias: str) -> set[str]:
+    """The ids among ``ids`` whose entity was created, or last written, after ``as_of``.
+
+    A reader that must answer as of an instant leaves these out: what such a row said at the instant is not on the
+    row any more, so it reads as absent, the worst case, never as its later value.
+    """
+    from django.db.models import Q
+
+    from tap_grid.models import Entity
+
+    wanted = sorted(set(ids))
+    if not wanted:
+        return set()
+    return {
+        str(pk)
+        for pk in Entity.objects.using(db_alias)
+        .filter(Q(created_at__gt=as_of) | Q(updated_at__gt=as_of), pk__in=wanted)
+        .values_list("pk", flat=True)
+    }
+
+
 def _records(
-    model: type, targets: dict[str, dict[str, set[str]]], *, db_alias: str
+    model: type, targets: dict[str, dict[str, set[str]]], *, db_alias: str, as_of: datetime | None = None
 ) -> tuple[dict[str, Any], dict[str, list[tuple[str, str]]]]:
     """`(rows, named)`: the live records with exactly one live target edge that names one of the targets, by id, and
-    `{target id: [(record id, level)]}`."""
+    `{target id: [(record id, level)]}`. With ``as_of``, a record or edge created or written after it, and a record
+    whose ``analyzed_at`` is after it, is left out: a later write never makes an earlier answer better (`-mapping-15`)."""
     scope = read_scope.DEFAULT_SCOPE
     all_targets = sorted({t for levels in targets.values() for ts in levels.values() for t in ts})
     if not all_targets:
         return {}, {}
     edges = read_scope.edge_relation(scope, db_alias=db_alias)
     pointing: dict[str, list[tuple[str, str]]] = defaultdict(list)  # record id -> [(target, level)]
-    for record, target, edge_type in edges.filter(
-        edge_type__in=list(TARGET_EDGES), to_entity_id__in=all_targets
-    ).values_list("from_entity_id", "to_entity_id", "edge_type"):
-        pointing[str(record)].append((str(target), LEVEL_OF_EDGE[edge_type]))
+    found_edges = list(
+        edges.filter(edge_type__in=list(TARGET_EDGES), to_entity_id__in=all_targets).values_list(
+            "entity_id", "from_entity_id", "to_entity_id", "edge_type"
+        )
+    )
+    later = changed_after([str(e) for e, *_ in found_edges], as_of, db_alias=db_alias) if as_of else set()
+    for edge_id, record, target, edge_type in found_edges:
+        if str(edge_id) not in later:
+            pointing[str(record)].append((str(target), LEVEL_OF_EDGE[edge_type]))
     if not pointing:
         return {}, {}
     rows = {
         str(row.entity_id): row
         for row in read_scope.node_relation(scope, model, db_alias=db_alias).filter(entity_id__in=sorted(pointing))
     }
+    if as_of is not None:
+        made_later = changed_after(rows, as_of, db_alias=db_alias)
+        rows = {r: row for r, row in rows.items() if r not in made_later and row.analyzed_at <= as_of}
     if not rows:
         return {}, {}
     # One target per record (Q201d): count every live target edge of the candidates, wherever it points.
     count: dict[str, int] = defaultdict(int)
-    for record in edges.filter(edge_type__in=list(TARGET_EDGES), from_entity_id__in=sorted(rows)).values_list(
-        "from_entity_id", flat=True
-    ):
-        count[str(record)] += 1
+    all_edges = list(
+        edges.filter(edge_type__in=list(TARGET_EDGES), from_entity_id__in=sorted(rows)).values_list(
+            "entity_id", "from_entity_id"
+        )
+    )
+    later = changed_after([str(e) for e, _r in all_edges], as_of, db_alias=db_alias) if as_of else set()
+    for edge_id, record in all_edges:
+        if str(edge_id) not in later:
+            count[str(record)] += 1
     named: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for record_id in sorted(rows):
         if count[record_id] != 1:
@@ -176,22 +227,30 @@ def _records(
 
 
 def _resolve(
-    model: type, flag: str, exposure_ids: Iterable[str], *, db_alias: str, fallback: str | None
+    model: type,
+    flag: str,
+    exposure_ids: Iterable[str],
+    *,
+    db_alias: str,
+    fallback: str | None,
+    as_of: datetime | None = None,
+    opened_at: Mapping[str, datetime | None] | None = None,
 ) -> dict[str, Resolution]:
     wanted = sorted({str(x) for x in exposure_ids})
     out: dict[str, Resolution] = dict.fromkeys(wanted, UNANALYZED)
     if not wanted:
         return out
-    targets = exposure_targets(wanted, db_alias=db_alias)
-    rows, named = _records(model, targets, db_alias=db_alias)
+    targets = exposure_targets(wanted, db_alias=db_alias, as_of=as_of)
+    rows, named = _records(model, targets, db_alias=db_alias, as_of=as_of)
     if not rows:
         return out
-    opened_at = {
-        str(pk): when
-        for pk, when in read_scope.node_relation(read_scope.DEFAULT_SCOPE, VdrExposure, db_alias=db_alias)
-        .filter(entity_id__in=sorted(targets))
-        .values_list("entity_id", "opened_at")
-    }
+    if opened_at is None:
+        opened_at = {
+            str(pk): when
+            for pk, when in read_scope.node_relation(read_scope.DEFAULT_SCOPE, VdrExposure, db_alias=db_alias)
+            .filter(entity_id__in=sorted(targets))
+            .values_list("entity_id", "opened_at")
+        }
     for exposure_id, levels in targets.items():
         found: list[tuple[str, str]] = []  # (level, record id)
         for level in LEVELS:
@@ -216,26 +275,53 @@ def _resolve(
             level=deciding,
             record_ids=tuple(at),
             analyzers=tuple(sorted({rows[r].analyzer for r in at})),
+            analyzed_at=max(rows[r].analyzed_at for r in at),
         )
     return out
 
 
-def resolve_reachability(exposure_ids: Iterable[str], *, db_alias: str = "default") -> dict[str, Resolution]:
+def resolve_reachability(
+    exposure_ids: Iterable[str],
+    *,
+    db_alias: str = "default",
+    as_of: datetime | None = None,
+    opened_at: Mapping[str, datetime | None] | None = None,
+) -> dict[str, Resolution]:
     """`{exposure_id: Resolution}` of `network_reachability` for every exposure asked for (`req-fedramp-20x-vdr-reachability`).
+
+    ``as_of`` reads as of that instant: what was created or analyzed after it is left out, so a later record never
+    changes an earlier report (`req-fedramp-20x-vdr-mapping-15`). A record re-sent after it is left out too, which
+    reads as not analyzed, the worst case. ``opened_at`` gives each exposure's ``opened_at`` as the caller read it (the
+    report: as of its instant); without it the live value is read.
 
     req-fedramp-20x-vdr-reachability-3
     """
-    return _resolve(NetworkReachability, "reachable", exposure_ids, db_alias=db_alias, fallback=None)
+    return _resolve(
+        NetworkReachability, "reachable", exposure_ids, db_alias=db_alias, fallback=None, as_of=as_of, opened_at=opened_at
+    )
 
 
-def resolve_exploitability(exposure_ids: Iterable[str], *, db_alias: str = "default") -> dict[str, Resolution]:
+def resolve_exploitability(
+    exposure_ids: Iterable[str],
+    *,
+    db_alias: str = "default",
+    as_of: datetime | None = None,
+    opened_at: Mapping[str, datetime | None] | None = None,
+) -> dict[str, Resolution]:
     """`{exposure_id: Resolution}` of `likely_exploitability`, with `kev_epss` records read only when no other
-    analyzer's record covers the exposure at any level (`req-fedramp-20x-vdr-exploitability`, Q202b).
+    analyzer's record covers the exposure at any level (`req-fedramp-20x-vdr-exploitability`, Q202b). ``as_of`` and
+    ``opened_at`` as for `resolve_reachability`.
 
     req-fedramp-20x-vdr-exploitability-2
     """
     return _resolve(
-        LikelyExploitability, "likely_exploitable", exposure_ids, db_alias=db_alias, fallback=KEV_EPSS_ANALYZER
+        LikelyExploitability,
+        "likely_exploitable",
+        exposure_ids,
+        db_alias=db_alias,
+        fallback=KEV_EPSS_ANALYZER,
+        as_of=as_of,
+        opened_at=opened_at,
     )
 
 
@@ -247,13 +333,13 @@ def factor_sources(exposure_ids: Iterable[str], *, scheme: str, db_alias: str = 
     record covers the exposure); ``pain`` from the scheme's method backing (basis ``method``, or ``None``), with the
     scheme's evaluation of the exposure as ``evaluation_id`` (``None`` when it has none).
     """
-    from .evaluations import EVALUATES_EDGE, backed_factors
+    from .evaluations import EVALUATES_EDGE, backed_pain
     from .models.vdr_evaluation import VdrEvaluation
 
     wanted = sorted({str(x) for x in exposure_ids})
     reach = resolve_reachability(wanted, db_alias=db_alias)
     exploit = resolve_exploitability(wanted, db_alias=db_alias)
-    backed = backed_factors(wanted, scheme=scheme, db_alias=db_alias)
+    backed = backed_pain(wanted, scheme=scheme, db_alias=db_alias)
     scope = read_scope.DEFAULT_SCOPE
     evaluation_of: dict[str, str] = {}
     pairs = list(
@@ -282,7 +368,7 @@ def factor_sources(exposure_ids: Iterable[str], *, scheme: str, db_alias: str = 
             }
             for factor, resolution in flags.items()
         }
-        pain = backed.get(x, {}).get("pain")
+        pain = backed.get(x)
         row["pain"] = {
             "value": pain,
             "basis": "method" if pain is not None else None,

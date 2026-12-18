@@ -1,4 +1,4 @@
-"""The timeframe seed and the evidence-basis list (`req-fedramp-20x-vdr-timeframe`, `-evidence`).
+"""The timeframe seed (`req-fedramp-20x-vdr-timeframe`).
 
 The seed is FedRAMP's own tables, read as raw HTML on 2026-10-16, so these tests check the file
 against itself and against the model: 53 rows, hours converted exactly from the quoted cell, no
@@ -13,7 +13,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-import jsonschema
 import pytest
 import tap_plugin.fedramp_20x_vdr.models as vdr  # noqa: F401 - trigger model registration
 from tap_plugin.fedramp_20x_vdr.tests.conftest import dimension_view
@@ -135,25 +134,3 @@ class TestSeedImport:
         assert row.hours == 12
         assert row.entity.name == "VDR-TFR-PVR d N5 lev_irv"
         assert dimension_view(row.entity).get("fedramp.rule") == "vdr"
-
-
-class TestEvidenceBasisList:
-    def _data(self) -> dict[str, Any]:
-        return json.loads((PACKAGE / "data" / "evidence_basis.json").read_text(encoding="utf-8"))
-
-    def test_the_list_validates_against_its_schema(self) -> None:
-        """req-fedramp-20x-vdr-evidence-4."""
-        schema = json.loads((PACKAGE / "data" / "evidence_basis.schema.json").read_text(encoding="utf-8"))
-        jsonschema.validate(self._data(), schema, format_checker=jsonschema.FormatChecker())
-
-    def test_keys_are_unique(self) -> None:
-        keys = [b["key"] for b in self._data()["bases"]]
-        assert len(keys) == len(set(keys)) == 9
-
-    def test_the_edge_enum_is_the_list(self) -> None:
-        """The enum on the edge definition is the enforced copy; it must equal the data file's keys."""
-        edge = json.loads(
-            (PACKAGE / "edges" / "CITES_FACTOR_EVIDENCE__fedramp_20x_vdr.edge.json").read_text(encoding="utf-8")
-        )
-        enum = edge["property_schema"]["properties"]["basis"]["enum"]
-        assert enum == [b["key"] for b in self._data()["bases"]]

@@ -22,7 +22,7 @@ pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "sear
 
 @pytest.mark.spec("req-fedramp-20x-vdr-evaluation")
 def test_a_database_with_an_evaluation_is_refused_with_the_reload_instruction() -> None:
-    evaluation(exposure(finding("a")))
+    evaluation(exposure(finding("a")), "algo")
     with pytest.raises(migration.OldShapeEvaluationsPresent, match=r"Reload the grid") as refused:
         migration.refuse_old_shape_evaluations(apps, None)
     assert "1 vdr_evaluation row" in str(refused.value) and "grid.delete" in str(refused.value)

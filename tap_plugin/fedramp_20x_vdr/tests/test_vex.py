@@ -244,7 +244,8 @@ class TestReport:
             ("under_investigation", {}),
         ):
             e.statement(stream, status, **extra)
-        (cited,) = exposure_facts("algo", now, db_alias="default")
+        # Read at an instant after the statements: one made after a report's generated_at is not in it (mapping-15).
+        (cited,) = exposure_facts("algo", datetime.now(UTC), db_alias="default")
         assert {s["status"] for s in cited.vex} == {"not_affected", "fixed", "affected", "under_investigation"}
         assert disposition(cited, now, tf) == before
         assert cited.open and kept[str(finding.pk)]

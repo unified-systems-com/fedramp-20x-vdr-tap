@@ -1,15 +1,16 @@
 # fedramp-20x-vdr-tap
 
-A TAP plugin (`fedramp_20x_vdr`) that evaluates each vulnerability finding under FedRAMP 20x Vulnerability Detection and Response, seeds FedRAMP's timeframe tables as data, and computes the deadlines they imply. It starts from the worst case for every factor and lowers a factor only when evidence is attached.
+A TAP plugin (`fedramp_20x_vdr`) that holds the normalized FedRAMP 20x Vulnerability Detection and Response results of every evaluation method, what analyzers have concluded about each exposure's internet reachability and likely exploitability, FedRAMP's timeframe tables as data, and the deadlines they imply. Anything nothing has evaluated or analyzed reads as the worst case.
 
 Read first: [`specs/spec-fedramp-20x-vdr-v0.md`](specs/spec-fedramp-20x-vdr-v0.md).
 
 ## What this plugin owns
 
-- `vdr_evaluation`: one per finding, with `likely_exploitable`, `internet_reachable` and `pain`, all `null` until observed. Null reads as the worst case in every Search.
+- `vdr_exposure`: one vulnerability on one component (or one source package's binaries), in one container or on one host, under one owner. The unit every method evaluates.
+- `vdr_evaluation`: one method's PAIN for one exposure, one per scheme. Unset or unbacked PAIN reads as N5.
+- `network_reachability` and `likely_exploitability`: one analyzer's conclusion (a person, a tool, or the `kev_epss_exploitability` action) about an exposure, program, container or host. One rule resolves them per exposure; no record reads as reachable and likely exploitable.
 - `vdr_timeframe`: 53 seeded rows, one per cell of FedRAMP's timeframe tables (VDR-TFR-PVR, VER-TFR-EVU, VER-TFR-MAV), each quoting the page cell it was read from.
-- `EVALUATES_COMPLIANCE_FINDING` and `CITES_FACTOR_EVIDENCE`, the two edges that tie an evaluation to a finding and to the evidence that lowers a factor.
-- `data/evidence_basis.json`, the closed list of bases an evidence edge may give.
+- The `vdr_exposures` collector, the `kev_epss_exploitability` and `vdr_report` actions, and the deadline, incident and summary Searches.
 
 ## What lives elsewhere
 
@@ -20,7 +21,7 @@ Read first: [`specs/spec-fedramp-20x-vdr-v0.md`](specs/spec-fedramp-20x-vdr-v0.m
 
 ## What is built, and what is not
 
-Built: the two models, two edges, the timeframe seed and the evidence-basis list. Not built yet: the VDR-max collector, and the deadline and incident Searches. The spec marks each requirement's status.
+The spec marks each requirement's status.
 
 ## Stand it up
 
