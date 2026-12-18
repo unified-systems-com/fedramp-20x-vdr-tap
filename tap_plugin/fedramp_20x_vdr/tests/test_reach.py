@@ -357,7 +357,7 @@ class TestScope:
         # The reach reads compliance_core's found-on edge, first shipped in 0.9.4 (req-fedramp-20x-vdr-reach-16); the
         # report reads the finding status `withdrawn` and `withdrawal_reason`, first shipped in 0.9.6 (-mapping-16); the
         # source exposure reads the VEX statement's `binary_packages`, first shipped in 0.9.9 (-exposure-8).
-        assert 'slug = "compliance_core", min_version = "0.9.9"' in manifest
+        assert 'slug = "compliance_core", min_version = "0.9.10"' in manifest
         assert '"compliance-core-tap>=0.9.9' in (package.parents[1] / "pyproject.toml").read_text()
 
     @pytest.mark.spec("req-fedramp-20x-vdr-reach-12")

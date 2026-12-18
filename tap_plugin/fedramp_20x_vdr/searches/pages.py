@@ -1,4 +1,4 @@
-"""The rows behind the Severity By Age and Most Open Findings pages, as `module` Search runners
+"""The rows behind the Severity By Age, Most Open Findings and Exceptions In The VDR Report pages, as `module` Search runners
 (`req-fedramp-20x-vdr-page-severity-age`, `-page-open-findings`, `-page-view-mode`, `-page-exception-acceptance`).
 
 All four read what the other Searches of this plugin read (`clocks._open_exposures`, `backed_factors`,
@@ -36,8 +36,9 @@ N1 have no deadline. An exposure with no detection time has no age and is counte
 ``component_type``, ``component``, ``n0`` to ``n5``, ``total``, ``not_rated``) or ``table`` (one row per component and owner kind,
 with ``owner_kind`` added). An exposure that names several components counts once under each.
 
-``vdr-view-mode`` inputs: ``page`` (one of the two page addresses), ``scheme``, ``fedramp_class``, ``deviations``. One
-row whose ``html`` states the scheme, the class and the deviations mode in force and links to every other choice; the
+``vdr-view-mode`` inputs: ``page`` (one of the three page addresses), ``scheme``, ``fedramp_class``, ``deviations``. One
+row whose ``html`` states the selectors that page reads (all three on the two chart pages, the scheme alone on the
+exceptions page), links to every other choice, and links to the other VDR pages with the choices carried over; the
 html panel cleans it. The schemes offered are those with at least one evaluation on the grid.
 
 ``vdr-exception-acceptance`` inputs: ``exception_id`` (optional), ``scheme``, ``now``, ``max_results``. One row per
@@ -72,7 +73,14 @@ from .clocks import DEFAULT_MAX_RESULTS, MAX_RESULTS, WORST_PAIN, _envelope, _no
 
 SEVERITY_PAGE = "/vdr/severity-by-age"
 FINDINGS_PAGE = "/vdr/most-open-findings"
-PAGES = (SEVERITY_PAGE, FINDINGS_PAGE)
+EXCEPTIONS_PAGE = "/vdr/exceptions"
+#: Each page, its name in a link, and the selectors it reads: the exceptions page needs no class and hides nothing.
+PAGE_SELECTORS: dict[str, tuple[str, tuple[str, ...]]] = {
+    SEVERITY_PAGE: ("Severity by age", ("scheme", "fedramp_class", "deviations")),
+    FINDINGS_PAGE: ("Most open findings", ("scheme", "fedramp_class", "deviations")),
+    EXCEPTIONS_PAGE: ("Exceptions in the VDR report", ("scheme",)),
+}
+PAGES = tuple(PAGE_SELECTORS)
 DEVIATIONS = ("show", "hide")
 AGE_VIEWS = ("chart", "summary")
 COMPONENT_VIEWS = ("chart", "table")
@@ -321,32 +329,42 @@ def vdr_view_mode(search: Search, inputs: dict[str, Any], *, db_alias: str, laye
     if page not in PAGES:
         raise ValueError(f"page must be one of {', '.join(PAGES)}")
     scheme, fedramp_class, deviations = _selectors(inputs)
+    chosen = {"scheme": scheme, "fedramp_class": fedramp_class, "deviations": deviations}
+    reads = PAGE_SELECTORS[page][1]
 
-    def link(**change: str) -> str:
-        params = {"scheme": scheme, "fedramp_class": fedramp_class, "deviations": deviations, **change}
-        return f"{page}?{urlencode({k: v for k, v in params.items() if v})}"
+    def link(to: str = page, **change: str) -> str:
+        """The address of a page with one choice changed and the rest kept; a page is given only what it reads."""
+        params = {key: value for key, value in {**chosen, **change}.items() if value and key in PAGE_SELECTORS[to][1]}
+        return f"{to}?{urlencode(params)}" if params else to
 
     schemes = _schemes(db_alias=db_alias)
     offered = sorted(set(schemes) | ({scheme} if scheme else set()))
     scheme_choices = " ".join(_choice(s, link(scheme=s), s == scheme) for s in offered)
-    class_choices = " ".join(_choice(c.upper(), link(fedramp_class=c), c == fedramp_class) for c in CLASSES)
     parts = []
     if not schemes:
         parts.append('<p class="tap-html-callout-warning">No evaluation is on this grid yet, so there is no scheme to choose. A method plugin writes them.</p>')
     elif scheme is not None and scheme not in schemes:
         parts.append(f'<p class="tap-html-callout-warning">No evaluation on this grid has the scheme {escape(scheme)}.</p>')
-    missing = [name for name, value in (("a scheme", scheme), ("a FedRAMP class", fedramp_class)) if value is None]
+    needed = {"scheme": "a scheme", "fedramp_class": "a FedRAMP class"}
+    missing = [needed[key] for key in reads if key in needed and chosen[key] is None]
     if missing:
-        parts.append(f'<p class="tap-html-callout-note">Choose {" and ".join(missing)} to see this page. Neither has a default: a rating belongs to one scheme and a deadline to one class.</p>')
+        why = "a rating belongs to one scheme and a deadline to one class" if len(needed.keys() & set(reads)) == 2 else "an exposure is counted under one scheme's evaluations"
+        none = "Neither has a default" if len(missing) == 2 else "It has no default"
+        parts.append(f'<p class="tap-html-callout-note">Choose {" and ".join(missing)} to see this page. {none}: {why}.</p>')
     parts.append(f"<p>Scheme: {scheme_choices or '<span class=\"tap-html-muted\">none on this grid</span>'}</p>")
-    parts.append(f"<p>FedRAMP class: {class_choices}</p>")
-    if deviations == "show":
-        mode = "Showing every open exposure, including those covered by an exception."
-        other = _choice("Hide exposures covered by an exception", link(deviations="hide"), False)
-    else:
-        mode = "Hiding exposures covered by an active, unexpired exception whose last check held."
-        other = _choice("Show every open exposure", link(deviations="show"), False)
-    parts.append(f"<p>Deviations: <strong>{escape(mode)}</strong> {other}</p>")
+    if "fedramp_class" in reads:
+        class_choices = " ".join(_choice(c.upper(), link(fedramp_class=c), c == fedramp_class) for c in CLASSES)
+        parts.append(f"<p>FedRAMP class: {class_choices}</p>")
+    if "deviations" in reads:
+        if deviations == "show":
+            mode = "Showing every open exposure, including those covered by an exception."
+            other = _choice("Hide exposures covered by an exception", link(deviations="hide"), False)
+        else:
+            mode = "Hiding exposures covered by an active, unexpired exception whose last check held."
+            other = _choice("Show every open exposure", link(deviations="show"), False)
+        parts.append(f"<p>Deviations: <strong>{escape(mode)}</strong> {other}</p>")
+    others = " · ".join(_choice(label, link(to), False) for to, (label, _reads) in PAGE_SELECTORS.items() if to != page)
+    parts.append(f'<p class="tap-html-muted">Other VDR pages: {others}</p>')
     row = {"page": page, "scheme": scheme, "fedramp_class": fedramp_class, "deviations": deviations, "schemes": schemes, "html": "".join(parts)}
     return _envelope([row], 1)
 

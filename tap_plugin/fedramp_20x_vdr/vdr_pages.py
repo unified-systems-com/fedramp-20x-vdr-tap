@@ -1,14 +1,19 @@
-"""The producer of `grift/vdr-pages.grift.json`: the Severity By Age and Most Open Findings pages.
+"""The producer of two bundles: `grift/vdr-pages.grift.json` (the Severity By Age and Most Open Findings pages) and
+`grift/vdr-exceptions-page.grift.json` (the Exceptions In The VDR Report page).
 
 Spec: specs/spec-fedramp-20x-vdr-v0.md (`req-fedramp-20x-vdr-page-severity-age`, `-page-open-findings`,
-`-page-view-mode`).
+`-page-view-mode`, `-page-exception-acceptance`).
+
+They are two bundles because the exceptions page mounts two panels that compliance_core's own `exception_pages`
+bundle seeds (owner ruling 2026-12-18: this plugin depends on compliance_core, so its pages may use compliance_core's
+panels, never the reverse). A grid seeded without that bundle can still take the two chart pages.
 
 The bundle is data built here, as `report_pages.py` builds the report pages, so the pages, their panels, their
-Searches and the edges that join them cannot drift apart. Every entity id comes from `grift/vdr-pages.ids.json`, keyed
+Searches and the edges that join them cannot drift apart. Every entity id comes from the bundle's `.ids.json` file, keyed
 by a stable name; a key with no id there is an error, never a fresh id (mint one with `scripts/uuid7` and add it). A
 test regenerates the bundle and compares it with the committed file.
 
-    python -m tap_plugin.fedramp_20x_vdr.vdr_pages          # rewrite the bundle from this module
+    vdr_pages.render("pages"), vdr_pages.render("exceptions")    # the two files' contents, from this module
 """
 
 from __future__ import annotations
@@ -20,12 +25,30 @@ from typing import Any
 
 from .deadlines import CLASS_INPUTS
 from .evaluations import PAIN_ORDER
-from .searches.pages import DEVIATIONS, FINDINGS_PAGE, SEVERITY_PAGE
+from .searches.pages import DEVIATIONS, EXCEPTIONS_PAGE, FINDINGS_PAGE, SEVERITY_PAGE
 
-BUNDLE = "grift/vdr-pages.grift.json"
-IDS = "grift/vdr-pages.ids.json"
 VERSION = "v0.1.0"
-BATCH_NAME = f"fedramp_20x_vdr exposure pages {VERSION}"
+#: The two bundles: file stem, batch name, what the batch says it is.
+BUNDLES: dict[str, dict[str, str]] = {
+    "pages": {
+        "stem": "vdr-pages",
+        "name": f"fedramp_20x_vdr exposure pages {VERSION}",
+        "description": f"The Severity By Age page at {SEVERITY_PAGE} and the Most Open Findings page at {FINDINGS_PAGE}: two pages, eight panels and the six Searches that feed them, read through the runners in searches/pages.py. Produced by vdr_pages.py.",
+    },
+    "exceptions": {
+        "stem": "vdr-exceptions-page",
+        "name": f"fedramp_20x_vdr exceptions page {VERSION}",
+        "description": f"The Exceptions In The VDR Report page at {EXCEPTIONS_PAGE}: one page, three panels of its own and two Searches, plus two count panels that compliance_core's exception_pages bundle seeds, mounted by their ids. Produced by vdr_pages.py.",
+    },
+}
+#: compliance_core's own panels this plugin mounts on its exceptions page, by slug: the ids its `exception_pages`
+#: bundle seeds from v0.9.10. A test checks each against the installed compliance_core.
+COMPLIANCE_PANELS = {
+    "compliance-exceptions-by-status": "01a28a28-d0e0-78c1-bbff-e155f014df82",
+    "compliance-exceptions-attention": "01a28a28-d17f-7a1e-af09-41fae8f044d6",
+}
+EXCEPTION_HREF = "/compliance/exception?exception_id={data.exception_id}"
+EXCEPTION_URL = "/compliance/exception?exception_id={exception_id}"
 RUNNER = "tap_plugin.fedramp_20x_vdr.searches.pages"
 
 STAT_CARDS = "tap_web/panels/stat_card_panel.html"
@@ -53,8 +76,8 @@ _SELECTORS: dict[str, Any] = {
 }
 
 
-def _search(name: str, description: str, runner: str, **fixed: Any) -> dict[str, Any]:
-    properties = {**_SELECTORS, **{key: {"type": "string", "default": value, "description": f"Fixed for this Search: {value}."} for key, value in fixed.items()}}
+def _search(name: str, description: str, runner: str, selectors: tuple[str, ...] | None = None, **fixed: Any) -> dict[str, Any]:
+    properties = {**{k: v for k, v in _SELECTORS.items() if selectors is None or k in selectors}, **{key: {"type": "string", "default": value, "description": f"Fixed for this Search: {value}."} for key, value in fixed.items()}}
     return {
         "name": name,
         "description": description,
@@ -72,6 +95,11 @@ SEARCHES: dict[str, dict[str, Any]] = {
     "search.ages.summary": _search("vdr — exposure ages, counted", "Open exposures counted: plotted, past their deadline, not rated, with no detection time, and covered by an exception.", "vdr-exposure-ages", view="summary"),
     "search.components.chart": _search("vdr — open exposures by component", "Components by their open exposures, counted by PAIN level.", "vdr-open-by-component", view="chart"),
     "search.components.table": _search("vdr — open exposures by component and owner kind", "Components by their open exposures, one row per owner kind, counted by PAIN level.", "vdr-open-by-component", view="table"),
+}
+
+EXCEPTION_SEARCHES: dict[str, dict[str, Any]] = {
+    "search.mode.exceptions": _search("vdr — view mode, exceptions", "The scheme in force on the Exceptions In The VDR Report page, with a link to every other scheme and to the other VDR pages.", "vdr-view-mode", ("scheme",), page=EXCEPTIONS_PAGE),
+    "search.exceptions.accepted": _search("vdr — exceptions counted as accepted", "Each exception that covers an open exposure whole: whether the report counts its kind as an accepted vulnerability, and how many exposures it covers.", "vdr-exception-acceptance", ("scheme",)),
 }
 
 _MODE_HTML = {"field": "html", "features": ["text", "links"], "classes": ["tap-html-badge", "tap-html-muted", "tap-html-callout-note", "tap-html-callout-warning"], "hide_header": True}
@@ -211,6 +239,65 @@ def panels() -> dict[str, dict[str, Any]]:
     }
 
 
+def exception_panels() -> dict[str, dict[str, Any]]:
+    """The exceptions page's own panels. compliance_core's two are mounted by id and are not nodes of this bundle."""
+    return {
+        "panel.exceptions.mode": {
+            "search": "search.mode.exceptions",
+            "name": "View",
+            "slug": "vdr-exceptions-mode",
+            "description": "The scheme whose evaluations decide which exposures are open, chosen by a link, and links to the other VDR pages.",
+            "view": HTML,
+            "config": _MODE_HTML,
+        },
+        "panel.exceptions.about": {
+            "search": None,
+            "name": "How To Read This Page",
+            "slug": "vdr-exceptions-about",
+            "description": "What counted as accepted means on the Exceptions In The VDR Report page.",
+            "view": TEXT,
+            "config": {
+                "hide_header": True,
+                "text": "An exception is a recorded decision not to fix a finding. The VDR report counts an open exposure as an accepted vulnerability when an exception of kind accepted-risk or operational-requirement covers every finding still open in it. An exception of another kind (a false positive, not affected, mitigated) changes how the report describes the exposure and does not make it accepted.\nThe table lists every exception that covers at least one open exposure whole today, under the chosen scheme: its kind, whether the report counts that kind as accepted, and how many open exposures it covers. An exception's name opens its own page in the exception register.\nThe two rows of cards are the exception register's own, for every exception on the grid and not only those in the table: how many are in each status, and how many need a look.\nEverything is read from the grid when the page loads.",
+            },
+        },
+        "panel.exceptions.accepted": {
+            "search": "search.exceptions.accepted",
+            "name": "Exceptions That Cover An Open Exposure",
+            "slug": "vdr-exceptions-accepted",
+            "description": "Each exception that covers an open exposure whole, whether the report counts it as an accepted vulnerability, and how many exposures it covers.",
+            "view": TABLE,
+            "config": {
+                "striped": True,
+                "quick_filter": True,
+                "default_page_size": 50,
+                "initial_sort": [{"field": "exposures_covered", "dir": "desc"}],
+                "row_url_template": EXCEPTION_URL,
+                "columns": [
+                    {"field": "name", "title": "Exception", "widthGrow": 3, "formatter": "link", "formatter_params": {"href_template": EXCEPTION_HREF, "external": False}},
+                    {"field": "kind", "title": "Kind", "width": 210, "empty_text": "not stated"},
+                    {"field": "counted", "title": "Counted as accepted", "width": 190, "formatter": "toneBadge", "formatter_params": {"tones": {"no": "muted"}}},
+                    {"field": "exposures_covered", "title": "Open exposures covered", "align": "right", "width": 200, "empty_text": "choose a scheme"},
+                ],
+            },
+        },
+    }
+
+
+def exception_pages() -> list[dict[str, Any]]:
+    """The exceptions page. A panel key that is one of compliance_core's slugs is mounted by that panel's id."""
+    return [
+        {
+            "key": "page.exceptions",
+            "name": "Exceptions In The VDR Report",
+            "slug": EXCEPTIONS_PAGE,
+            "description": "The exceptions that cover an open VDR exposure, and which of them the VDR report counts as accepted vulnerabilities.",
+            "nav_weight": 72,
+            "panels": ["panel.exceptions.mode", "panel.exceptions.about", "panel.exceptions.accepted", "compliance-exceptions-by-status", "compliance-exceptions-attention"],
+        }
+    ]
+
+
 def pages() -> list[dict[str, Any]]:
     """The two pages: each a list of full-width bands, top to bottom, naming the panel in each."""
     return [
@@ -233,55 +320,67 @@ def pages() -> list[dict[str, Any]]:
     ]
 
 
-def keys() -> list[str]:
+def _parts(bundle: str) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """A bundle's Searches, its own panels and its pages."""
+    if bundle == "pages":
+        return SEARCHES, panels(), pages()
+    if bundle == "exceptions":
+        return EXCEPTION_SEARCHES, exception_panels(), exception_pages()
+    raise KeyError(f"no bundle {bundle!r}; expected one of {', '.join(BUNDLES)}")
+
+
+def keys(bundle: str = "pages") -> list[str]:
     """Every stable key the bundle needs an id for, in bundle order."""
-    out = ["batch", *SEARCHES]
-    for key, panel in panels().items():
+    searches, own_panels, page_list = _parts(bundle)
+    out = ["batch", *searches]
+    for key, panel in own_panels.items():
         out += [key, *([f"{key}/USES_SEARCH"] if panel["search"] else [])]
-    for page in pages():
+    for page in page_list:
         out += [page["key"], *(f"{page['key']}/{panel}" for panel in page["panels"])]
     return out
 
 
-def _ids() -> dict[str, str]:
-    return json.loads(resources.files("tap_plugin.fedramp_20x_vdr").joinpath(IDS).read_text())
+def _ids(bundle: str) -> dict[str, str]:
+    return json.loads(resources.files("tap_plugin.fedramp_20x_vdr").joinpath(f"grift/{BUNDLES[bundle]['stem']}.ids.json").read_text())
 
 
-def build() -> dict[str, Any]:
-    ids = _ids()
-    missing = [key for key in keys() if key not in ids]
+def build(bundle: str = "pages") -> dict[str, Any]:
+    searches, all_panels, page_list = _parts(bundle)
+    about = BUNDLES[bundle]
+    ids = _ids(bundle)
+    missing = [key for key in keys(bundle) if key not in ids]
     if missing:
-        raise KeyError(f"no id in {IDS} for {', '.join(missing)}; mint one with scripts/uuid7 and add it")
+        raise KeyError(f"no id in grift/{about['stem']}.ids.json for {', '.join(missing)}; mint one with scripts/uuid7 and add it")
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []
-    for key, search in SEARCHES.items():
+    for key, search in searches.items():
         nodes.append({"entity": {"entity_id": ids[key], "entity_type": "search", "name": search["name"], "dimensions": {}}, "node": search})
-    all_panels = panels()
     for key, panel in all_panels.items():
         node = {k: panel[k] for k in ("name", "slug", "description", "view")} | {"editor_view": "", "config": panel["config"]}
         nodes.append({"entity": {"entity_id": ids[key], "entity_type": "panel", "name": panel["name"], "dimensions": WEB}, "node": node})
         if panel["search"]:
             edges.append(
                 {
-                    "entity": {"entity_id": ids[f"{key}/USES_SEARCH"], "entity_type": "edge", "name": f"{panel['slug']} USES_SEARCH {SEARCHES[panel['search']]['name']}", "dimensions": {}},
+                    "entity": {"entity_id": ids[f"{key}/USES_SEARCH"], "entity_type": "edge", "name": f"{panel['slug']} USES_SEARCH {searches[panel['search']]['name']}", "dimensions": {}},
                     "edge": {"from_entity_id": ids[key], "to_entity_id": ids[panel["search"]], "edge_type": "USES_SEARCH", "properties": {}},
                 }
             )
-    for page in pages():
+    for page in page_list:
+        # A panel of this bundle is named by its key; one of compliance_core's by its slug, and mounted by its id.
+        mounted = [(panel, all_panels[panel]["slug"], ids[panel]) if panel in all_panels else (panel, panel, COMPLIANCE_PANELS[panel]) for panel in page["panels"]]
         columns = {
-            f"col-{n}": {"width": "12fr", "band": n, "rows": {"row-1": {"panel-id": all_panels[panel]["slug"], "height": "auto"}}}
-            for n, panel in enumerate(page["panels"], 1)
+            f"col-{n}": {"width": "12fr", "band": n, "rows": {"row-1": {"panel-id": slug, "height": "auto"}}}
+            for n, (_panel, slug, _id) in enumerate(mounted, 1)
         }
         node = {k: page[k] for k in ("name", "slug", "description")} | {"layout": {"columns": columns}, "nav_weight": page["nav_weight"]}
         nodes.append({"entity": {"entity_id": ids[page["key"]], "entity_type": "page", "name": page["name"], "dimensions": WEB}, "node": node})
-        for panel in page["panels"]:
-            slug = all_panels[panel]["slug"]
+        for panel, slug, panel_id in mounted:
             edges.append(
                 {
                     "entity": {"entity_id": ids[f"{page['key']}/{panel}"], "entity_type": "edge", "name": f"{page['name']} USES_PANEL {slug}", "dimensions": {}},
                     "edge": {
                         "from_entity_id": ids[page["key"]],
-                        "to_entity_id": ids[panel],
+                        "to_entity_id": panel_id,
                         "edge_type": "USES_PANEL",
                         "properties": {"hotlink": {"model": "page", "spec": "page-panels", "value": slug}},
                     },
@@ -296,12 +395,8 @@ def build() -> dict[str, Any]:
         "_reserved": {},
         "batches": [
             {
-                "batch_entity": {"entity_id": ids["batch"], "entity_type": "batch", "name": BATCH_NAME, "dimensions": {}},
-                "batch_node": {
-                    "source": "tap_plugin.fedramp_20x_vdr.grift.vdr-pages",
-                    "name": BATCH_NAME,
-                    "description": f"The Severity By Age page at {SEVERITY_PAGE} and the Most Open Findings page at {FINDINGS_PAGE}: two pages, eight panels and the six Searches that feed them, read through the runners in searches/pages.py. Produced by vdr_pages.py.",
-                },
+                "batch_entity": {"entity_id": ids["batch"], "entity_type": "batch", "name": about["name"], "dimensions": {}},
+                "batch_node": {"source": f"tap_plugin.fedramp_20x_vdr.grift.{about['stem']}", "name": about["name"], "description": about["description"]},
                 "nodes": nodes,
                 "edges": edges,
             }
@@ -309,9 +404,10 @@ def build() -> dict[str, Any]:
     }
 
 
-def render() -> str:
-    return json.dumps(build(), indent=2, ensure_ascii=False) + "\n"
+def render(bundle: str = "pages") -> str:
+    return json.dumps(build(bundle), indent=2, ensure_ascii=False) + "\n"
 
 
 if __name__ == "__main__":  # pragma: no cover - the developer's regenerate step
-    Path(__file__).with_name("grift").joinpath(Path(BUNDLE).name).write_text(render())
+    for _bundle, _about in BUNDLES.items():
+        Path(__file__).with_name("grift").joinpath(f"{_about['stem']}.grift.json").write_text(render(_bundle))

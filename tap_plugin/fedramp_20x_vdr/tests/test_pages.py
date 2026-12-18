@@ -40,6 +40,7 @@ from tap_grid.services import create_edge
 
 PACKAGE = Path(pages.__file__).parents[1]
 BUNDLE = PACKAGE / "grift" / "vdr-pages.grift.json"
+EXCEPTIONS_BUNDLE = PACKAGE / "grift" / "vdr-exceptions-page.grift.json"
 KEY = "tap_plugin.fedramp_20x_vdr.searches.pages"
 #: An hour from now: the report's exception test ignores coverage written after the instant it reads at, and these
 #: tests write theirs as they run.
@@ -156,10 +157,15 @@ class _Links(HTMLParser):
         self.hrefs += [value for name, value in attrs if tag == "a" and name == "href" and value]
 
 
-def links(html: str) -> list[dict[str, str]]:
+def every_link(html: str) -> list[dict[str, str]]:
     parser = _Links()
     parser.feed(html)
     return [{"path": urlsplit(h).path, **{k: v[0] for k, v in parse_qs(urlsplit(h).query).items()}} for h in parser.hrefs]
+
+
+def links(html: str, page: str = pages.SEVERITY_PAGE) -> list[dict[str, str]]:
+    """The links that stay on the page: its choices. The links to the other VDR pages are `every_link` minus these."""
+    return [link for link in every_link(html) if link["path"] == page]
 
 
 class TestSelectors:
@@ -207,7 +213,7 @@ class TestSelectors:
         assert (row["scheme"], row["fedramp_class"], row["deviations"], row["schemes"]) == (None, None, "show", ["algo", "other"])
         assert "Choose a scheme and a FedRAMP class" in row["html"] and "Neither has a default" in row["html"]
         offered = links(row["html"])
-        assert all(link["path"] == pages.SEVERITY_PAGE for link in offered)
+        assert {link["path"] for link in every_link(row["html"])} == set(pages.PAGES)
         assert [link["scheme"] for link in offered if "scheme" in link and "fedramp_class" not in link and link["deviations"] == "show"] == ["algo", "other"]
         assert sorted(link["fedramp_class"] for link in offered if "fedramp_class" in link and link["deviations"] == "show") == ["a", "b", "c", "d"]
 
@@ -226,6 +232,26 @@ class TestSelectors:
         assert not [link for link in offered if link.get("scheme") == "algo" and link.get("fedramp_class") == "c" and link["deviations"] == "hide"]
         assert '<strong class="tap-html-badge">algo</strong>' in row["html"] and '<strong class="tap-html-badge">C</strong>' in row["html"]
 
+    @pytest.mark.spec("req-fedramp-20x-vdr-page-view-mode-5")
+    def test_each_page_links_to_the_other_two_and_carries_only_what_the_target_reads(self) -> None:
+        make("a")
+        row = mode(scheme="algo", fedramp_class="c", deviations="hide")
+        away = [link for link in every_link(row["html"]) if link["path"] != pages.SEVERITY_PAGE]
+        assert {"path": pages.FINDINGS_PAGE, "scheme": "algo", "fedramp_class": "c", "deviations": "hide"} in away
+        assert {"path": pages.EXCEPTIONS_PAGE, "scheme": "algo"} in away and len(away) == 2
+        (bare,) = pages.vdr_view_mode(Search(), {"page": pages.FINDINGS_PAGE}, db_alias="default")["rows"]
+        assert {"path": pages.EXCEPTIONS_PAGE} in every_link(bare["html"])
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-page-view-mode-5")
+    def test_the_exceptions_page_asks_for_a_scheme_only(self) -> None:
+        make("a")
+        (row,) = pages.vdr_view_mode(Search(), {"page": pages.EXCEPTIONS_PAGE}, db_alias="default")["rows"]
+        assert "Choose a scheme to see this page. It has no default" in row["html"]
+        assert "FedRAMP class" not in row["html"] and "Deviations" not in row["html"]
+        assert links(row["html"], pages.EXCEPTIONS_PAGE) == [{"path": pages.EXCEPTIONS_PAGE, "scheme": "algo"}]
+        (chosen,) = pages.vdr_view_mode(Search(), {"page": pages.EXCEPTIONS_PAGE, "scheme": "algo"}, db_alias="default")["rows"]
+        assert "Choose" not in chosen["html"] and links(chosen["html"], pages.EXCEPTIONS_PAGE) == []
+
     @pytest.mark.spec("req-fedramp-20x-vdr-page-view-mode-3")
     def test_the_default_mode_shows_and_always_says_so(self) -> None:
         row = mode(scheme="algo", fedramp_class="d")
@@ -237,7 +263,7 @@ class TestSelectors:
         make("a")
         row = mode(scheme='<img src=x onerror="1">')
         assert "<img" not in row["html"] and "&lt;img" in row["html"]
-        assert all(link["path"] == pages.SEVERITY_PAGE for link in links(row["html"]))
+        assert {link["path"] for link in every_link(row["html"])} <= set(pages.PAGES)
         with pytest.raises(ValueError, match="page must be one of"):
             pages.vdr_view_mode(Search(), {"page": "//evil.example/x"}, db_alias="default")
         with pytest.raises(ValueError, match="page must be one of"):
@@ -436,7 +462,7 @@ class TestBundle:
         panels = {p["entity"]["entity_id"]: p["node"] for p in self._nodes("panel")}
         edges = self._edges()
         own = [p for p in self._nodes("page") if p["node"]["slug"] in pages.PAGES]
-        assert sorted(p["node"]["slug"] for p in own) == sorted(pages.PAGES)
+        assert sorted(p["node"]["slug"] for p in own) == sorted([pages.SEVERITY_PAGE, pages.FINDINGS_PAGE])
         for page in own:
             columns = page["node"]["layout"]["columns"]
             first = min(columns.values(), key=lambda c: c["band"])
@@ -479,12 +505,13 @@ class TestBundle:
         assert table["config"]["columns"][0]["formatter_params"]["href_template"] == "/object/{data.component_type}/component--{data.component_id}/"
 
     @pytest.mark.spec("req-fedramp-20x-vdr-page-severity-age-6")
-    def test_the_committed_bundle_is_what_the_producer_renders_and_every_key_has_an_id(self) -> None:
+    @pytest.mark.parametrize(("bundle", "path"), [("pages", BUNDLE), ("exceptions", EXCEPTIONS_BUNDLE)])
+    def test_the_committed_bundle_is_what_the_producer_renders_and_every_key_has_an_id(self, bundle: str, path: Path) -> None:
         from tap_plugin.fedramp_20x_vdr import vdr_pages
 
-        assert BUNDLE.read_text(encoding="utf-8") == vdr_pages.render()
-        ids = json.loads((PACKAGE / "grift" / "vdr-pages.ids.json").read_text(encoding="utf-8"))
-        assert sorted(ids) == sorted(vdr_pages.keys()) and len(set(ids.values())) == len(ids)
+        assert path.read_text(encoding="utf-8") == vdr_pages.render(bundle)
+        ids = json.loads(path.with_name(path.name.replace(".grift.json", ".ids.json")).read_text(encoding="utf-8"))
+        assert sorted(ids) == sorted(vdr_pages.keys(bundle)) and len(set(ids.values())) == len(ids)
 
     @pytest.mark.spec("req-fedramp-20x-vdr-page-severity-age-6")
     def test_the_bundle_imports_twice_and_every_field_a_panel_names_is_one_its_search_returns(self) -> None:
@@ -511,3 +538,64 @@ class TestBundle:
             for series in config.get("option", {}).get("series", []):
                 wanted |= {v for v in series.get("encode", {}).values() if isinstance(v, str)}
             assert wanted <= returned, (search.name, sorted(wanted - returned))
+
+
+class TestExceptionsPage:
+    """The third page, in a bundle of its own: it mounts two panels compliance_core's bundle seeds."""
+
+    def _doc(self) -> dict[str, Any]:
+        return json.loads(EXCEPTIONS_BUNDLE.read_text(encoding="utf-8"))
+
+    def _compliance(self) -> dict[str, Any]:
+        from importlib import resources
+
+        return json.loads(resources.files("tap_plugin.compliance_core").joinpath("grift/exception-pages.grift.json").read_text(encoding="utf-8"))
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-page-exception-acceptance-3")
+    def test_the_page_mounts_its_three_panels_and_two_of_compliance_cores_by_their_released_ids(self) -> None:
+        from tap_plugin.fedramp_20x_vdr import vdr_pages
+
+        (batch,) = self._doc()["batches"]
+        (page,) = [n for n in batch["nodes"] if n["entity"]["entity_type"] == "page"]
+        assert page["node"]["slug"] == pages.EXCEPTIONS_PAGE
+        own = {n["entity"]["entity_id"]: n["node"]["slug"] for n in batch["nodes"] if n["entity"]["entity_type"] == "panel"}
+        theirs = {
+            n["entity"]["entity_id"]: n["node"]["slug"]
+            for b in self._compliance()["batches"]
+            for n in b["nodes"]
+            if n["entity"]["entity_type"] == "panel"
+        }
+        mounted = [e["edge"] for e in batch["edges"] if e["edge"]["edge_type"] == "USES_PANEL"]
+        slots = [row["panel-id"] for col in sorted(page["node"]["layout"]["columns"].values(), key=lambda c: c["band"]) for row in col["rows"].values()]
+        assert slots == ["vdr-exceptions-mode", "vdr-exceptions-about", "vdr-exceptions-accepted", "compliance-exceptions-by-status", "compliance-exceptions-attention"]
+        assert sorted(e["properties"]["hotlink"]["value"] for e in mounted) == sorted(slots)
+        for edge in mounted:
+            slug = edge["properties"]["hotlink"]["value"]
+            # Each slot holds the panel of that slug: this bundle's own, or the one compliance_core ships under that id.
+            assert {**own, **theirs}[edge["to_entity_id"]] == slug
+        assert {theirs[i] for i in vdr_pages.COMPLIANCE_PANELS.values()} == set(vdr_pages.COMPLIANCE_PANELS)
+        assert not set(own) & set(theirs)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-page-exception-acceptance-3")
+    def test_the_table_links_each_exception_to_compliance_cores_profile(self) -> None:
+        (table,) = [n["node"] for b in self._doc()["batches"] for n in b["nodes"] if n["node"].get("slug") == "vdr-exceptions-accepted"]
+        assert [c["field"] for c in table["config"]["columns"]] == ["name", "kind", "counted", "exposures_covered"]
+        assert table["config"]["columns"][0]["formatter_params"]["href_template"] == "/compliance/exception?exception_id={data.exception_id}"
+        profile = [n["node"]["slug"] for b in self._compliance()["batches"] for n in b["nodes"] if n["entity"]["entity_type"] == "page"]
+        assert "/compliance/exception" in profile
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-page-exception-acceptance-3")
+    def test_it_imports_after_compliance_cores_bundle_and_its_searches_run(self) -> None:
+        found, _ = make("a")
+        cover(found, "GRC-1")
+        assert grift_import(self._compliance()).success
+        for _ in range(2):
+            result = grift_import(self._doc())
+            assert result.success, result.errors
+        (batch,) = self._doc()["batches"]
+        searches = {n["node"]["definition"]["runner_key"].split(":")[1]: n["entity"]["entity_id"] for n in batch["nodes"] if n["entity"]["entity_type"] == "search"}
+        rows = execute_search(Search.objects.get(entity_id=searches["vdr-exception-acceptance"]), {"scheme": SCHEME})["rows"]
+        assert [(r["name"], r["counted"], r["exposures_covered"]) for r in rows] == [("GRC-1", "yes", 1)]
+        assert execute_search(Search.objects.get(entity_id=searches["vdr-exception-acceptance"]), {})["rows"] == []
+        (mode_row,) = execute_search(Search.objects.get(entity_id=searches["vdr-view-mode"]), {})["rows"]
+        assert mode_row["page"] == pages.EXCEPTIONS_PAGE and "Choose a scheme" in mode_row["html"]
