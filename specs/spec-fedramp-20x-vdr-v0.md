@@ -35,7 +35,7 @@ FedRAMP's rules ask a provider to evaluate each detected vulnerability and then 
 
 **Null is the worst case.** An unset factor is treated as the worst case, and that is actionable: it appears as work to do. A flag leaves the worst case, in the **effective** sense that every Search uses, only through an analysis record, and PAIN only through a method's backed result. The stored fields are raw inputs, not answers: a PAIN without its method's backing can be stored (an edge cannot be checked when its node is written), and it is read as null by every shipped Search, so a page or Search that reads `vdr_evaluation` or the analysis records' booleans directly instead of through the shipped Searches and resolutions is non-conformant (`req-fedramp-20x-vdr-effective-7`). The worst-case value is computed where it is read and is never written into the factor, so a reader cannot mistake "no one has looked" for "someone concluded N5". This is the grid's three-state rule (`req-grid-node-observation`): null is unobserved, an empty value is observed-empty, and a concrete value is an observation.
 
-**What the plugin deliberately does not do.** It does not judge anything about a vulnerability's published facts (CVSS, EPSS, KEV, SSVC live on `compliance_vulnerability` in compliance_core). It is not a scanner and mints no findings. Its only pages are the kept VDR reports (`req-fedramp-20x-vdr-page-reports`, `req-fedramp-20x-vdr-page-report`).
+**What the plugin deliberately does not do.** It does not judge anything about a vulnerability's published facts (CVSS, EPSS, KEV, SSVC live on `compliance_vulnerability` in compliance_core). It is not a scanner and mints no findings. Its only pages are the kept VDR reports, read as issued (`req-fedramp-20x-vdr-page-reports`, `req-fedramp-20x-vdr-page-report-vdt`, `-avi`, `-mrh`, `-record`).
 
 **Provenance markers.**
 - *Observed:* the FedRAMP pages `reference/vulnerability-detection-and-response`, `reference/vulnerability-evaluation-and-reporting` and `definitions` at `https://www.fedramp.gov/2026/`, read as raw HTML on 2026-10-16 (fetched with curl, tags stripped), including the four timeframe tables and the N0 to N5 definitions (changelog 2026-10-05). The `compliance_core` v0.7.1 spec and models, read on 2026-10-16.
@@ -84,8 +84,14 @@ FedRAMP's rules ask a provider to evaluate each detected vulnerability and then 
 | req-fedramp-20x-vdr-mapping | [Document Field Mapping](#document-field-mapping) | In Development | Every document field from grid facts, one record per exposure; disposition, accepted, overdue, PAIN reductions from history. Absorbs Accepted Vulnerability Record. |
 | req-fedramp-20x-vdr-period | [Period Chain](#period-chain) | Implemented | Periods chain per FedRAMP ID, scheme and kind across configurations, guarded by a versioned chain node; empty periods reported. |
 | req-fedramp-20x-vdr-class-explicit | [Explicit Class](#explicit-class) | Proposed | No default class anywhere: the action's configuration names it and the shipped Searches require it; timeframe rows re-read before shipping. |
-| req-fedramp-20x-vdr-page-reports | [Reports Page](#reports-page) | Proposed | The kept reports, newest first, with report and download links. |
-| req-fedramp-20x-vdr-page-report | [Report Page](#report-page) | Proposed | One kept report: heading, the document as plain monospace JSON, download. |
+| req-fedramp-20x-vdr-page-reports | [Reports Page](#reports-page) | Implemented | The kept reports, newest first, each linking to its page for its kind; the period-chain issues below them. |
+| req-fedramp-20x-vdr-report-read | [Reading A Kept Report](#reading-a-kept-report) | Implemented | A report page reads the kept file as issued, through the file store, and refuses one it cannot read as issued (unknown kind or schema, no file or two, a digest that disagrees, not JSON, a schema failure). Re-validated on every read; no cache (George, 2026-12-18). |
+| req-fedramp-20x-vdr-page-report-vdt | [Report Pages](#report-pages) | Implemented | One Vulnerability Detail Report as issued: header, summary cards, four charts, every record. |
+| req-fedramp-20x-vdr-page-report-avi | [Accepted Vulnerability Info Page](#accepted-vulnerability-info-page) | Implemented | One Accepted Vulnerability Info report as issued: header, cards, two charts, every record with its rationale. |
+| req-fedramp-20x-vdr-page-report-mrh | [Historical Activity Page](#historical-activity-page) | Implemented | One Historical VER Activity snapshot as issued: header, cards, three charts, the active and the accepted records. |
+| req-fedramp-20x-vdr-page-report-record | [Record Page](#record-page) | Implemented | One record of a kept report in full, with its PAIN reductions and a link back to its report. |
+| req-fedramp-20x-vdr-page-report | [Report Page](#report-page) | Retired | The monospace JSON page (Q121) is replaced by the three summarizing pages and the record page; the download is the kept bytes (George, 2026-12-18). |
+| req-fedramp-20x-vdr-report-upload | [Reading A Kept Report](#reading-a-kept-report) | Backlog | Summarizing a report file that TAP did not keep (an agency's or assessor's copy), uploaded or fetched. Not in v1 (George, 2026-12-18): the documents name no schema of their own, so the uploader would declare the kind. |
 | req-fedramp-20x-vdr-nongoals | [v0 Non-Goals](#v0-non-goals) | Proposed | What v0 does not build. |
 | req-fedramp-20x-vdr-grouping | [Grouping](#v0-non-goals) | Backlog | Logical groupings of affected resources (VER-EVA-GRV). |
 | req-fedramp-20x-vdr-false-positive | [False Positive](#v0-non-goals) | Backlog | Disposition of findings evaluated as false positives (VER-EVA-EFP). |
@@ -1171,39 +1177,165 @@ The class decides every deadline, so nothing assumes it (ruled by George 2026-11
 ----
 RID: `req-fedramp-20x-vdr-page-reports`
 
-Status: `Proposed`
+Status: `Implemented`
 
-One page listing the kept reports, newest first, so an operator can see what was issued and download it.
+One page listing the kept reports, newest first, so an operator can see what was issued and open it.
 
 #### Implementation
 
-Built with the `add-page` skill on core's table panel. The rows come from a `vdr-reports` Search over `vdr_report` nodes. Each row shows the FedRAMP ID, scheme, kind, period, record count and generation time, with a link to its report page and a download link to the file through core's file route. An optional `$fedramp_id` input filters the list. Seen by anyone who can read the grid; issuing a report is done from the action's run controls, not here.
+`/fedramp-20x-vdr/reports`, discoverable, in `grift/vdr-reports-page.grift.json` (bundle key `vdr_reports_page`). The bundle is produced by `report_pages.py` from one table of pages, with every entity id read from `grift/vdr-reports-page.ids.json` by a stable key; a key with no id is an error, never a fresh id.
+
+- **Kept Reports** (table panel) on a Gryphon Search over `vdr_report` alone (no traversal, so `ORDER BY` holds): generated, kind (FedRAMP's code), FedRAMP ID, scheme, period start, records. A row opens `/fedramp-20x-vdr/reports/<kind>?report_id=<id>`. The quick filter filters the page shown.
+- **Period Chain Issues** (table panel) on the existing `vdr-report-chain` runner (`req-fedramp-20x-vdr-period-6`): every gap, overlap and fork, or a sentence that every chain joins.
+
+The download link is on each report's page, not on the list, so the list needs no join to the file.
+
+#### Design
+
+Job: an ISSO or assessor opens the list to see what has been issued, and whether the periods join, then opens one report. A board: one primary list, newest first, the chain check under it.
 
 #### Acceptance Criteria
 
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
-| req-fedramp-20x-vdr-page-reports-1 | Lists Kept Reports | Proposed | After two runs, the page lists six reports, newest first, each with working report and download links. | |
-| req-fedramp-20x-vdr-page-reports-2 | Download Is The Kept Bytes | Proposed | A downloaded file's SHA-256 equals the `sha256` on its `FILE_CONTENTS` edge. | |
+| req-fedramp-20x-vdr-page-reports-1 | Lists Kept Reports | Implemented | After two runs, the list holds six reports, newest first, each linking to its kind's page. | `tests/test_report_pages.py` |
+| req-fedramp-20x-vdr-page-reports-2 | Chain Issues Shown | Implemented | The chain table reads `vdr-report-chain` and is empty on a clean chain. | |
+| req-fedramp-20x-vdr-page-reports-3 | One Producer, Unique Ids | Implemented | The committed bundle equals what `report_pages.py` builds; every id is a UUIDv7 from the registry; every slot has one `USES_PANEL` edge and every panel one `USES_SEARCH` edge; no page or panel slug and no entity id repeats across any of the plugin's bundles. | Shared with the method pages. |
+
+### Reading A Kept Report
+----
+RID: `req-fedramp-20x-vdr-report-read`
+
+Status: `Implemented`
+
+The report pages show what was issued, so they read the kept file, never the grid as it stands now, and refuse what they cannot read as issued rather than guess.
+
+#### Implementation
+
+`report/summary.py` `load(report_id, kind=)`:
+
+1. The live `vdr_report` with that id. With `kind` (fixed per page), a report of another kind is refused, naming its own kind.
+2. The node's `kind` must be one of `KINDS`, and its `(schema_id, schema_version)` the identity of one of that kind's files in `report.schemas.READ_FILES`. Every schema file a kind has ever been written against stays vendored and listed there, newest last, so a report kept under an older schema stays readable (George, 2026-12-18).
+3. Exactly one `FILE_CONTENTS` edge into the report; its `sha256` equals the `tap_file`'s; the file's media type is `application/json`.
+4. The bytes of the version the `tap_file` records, through `tap_files.services.open_file` with the node's digest and size, as the download route reads them. The viewer needs `files.read` (held by `tap_viewer`); each read leaves the gateway's `FILE_OPERATION` record.
+5. `json.loads`, then the pinned schema (`schemas.validate_file`) on every read. A refusal names the pointer and the keyword, never a value.
+
+Each refusal is a `ReportUnreadable` with a stable reason. The runners in `searches/report_view.py` raise it, so the panel shows the reason as a stated error; the header runner alone answers bad input with a row (no report chosen, no such report, another kind, cannot be shown as issued) and links back to the list.
+
+**Large reports.** A runner returns every row and the table panel pages them with a true total. There is no cap and no cache: every panel request re-reads, re-validates and re-parses the file (George, 2026-12-18: no cache in v1, measure, then ask). Measured 2026-12-18 in a session stack (`ci` boot record, CPython 3.14, a shared 12-CPU host with another stack near 345% CPU), on documents the action's own builder made:
+
+| Exposures | Kind | Records | Bytes | `open_file` + read | `json.loads` | Schema validation | Cards and rows |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | vdt | 916 | 557,751 | 3 ms | 3 ms | 117 ms | 3 ms |
+| 1,000 | mrh | 1,000 | 617,119 | 4 ms | 3 ms | 128 ms | 4 ms |
+| 5,000 | vdt | 4,561 | 2,777,426 | 4 ms | 13 ms | 592 ms | 17 ms |
+| 5,000 | mrh | 5,000 | 3,087,323 | 6 ms | 15 ms | 656 ms | 21 ms |
+| 20,000 | vdt | 18,212 | 11,091,800 | 15 ms | 62 ms | 2,635 ms | 69 ms |
+| 20,000 | mrh | 20,000 | 12,352,977 | 11 ms | 90 ms | 2,607 ms | 73 ms |
+
+Validation is about 95% of a read, roughly 130 ms per thousand records, and a report page makes six reads (cards, the charts, the tables); the header reads no bytes. Whether to cache the validated parse by the file's digest (the file never changes) is the owner's next question, with these numbers.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-report-read-1 | Refuses What It Cannot Read As Issued | Implemented | A digest that disagrees with the `FILE_CONTENTS` edge, bytes the store no longer holds, bytes that are not a JSON object, and a document failing its schema are each refused with a reason that quotes no value. The header reads no bytes, so its state claims only what it checked (the schema is known, the one file's digest matches its record) and never that the document was read or validated. | `tests/test_report_pages.py`, `tests/test_report_summary.py` |
+| req-fedramp-20x-vdr-report-read-2 | Known Schemas Only | Implemented | A report whose recorded schema identity is none of its kind's files is refused, naming the identity; every file in `READ_FILES` is vendored and pinned. | |
+| req-fedramp-20x-vdr-report-read-3 | Bad Input Is A State | Implemented | No report id, an unknown id, and a report of another kind each give a header row saying so with a link back (and to the right page for another kind); the content panels refuse the other kind naming it. | |
+| req-fedramp-20x-vdr-report-read-4 | Not Stated Is Not False | Implemented | A field the document leaves out is `None` (shown "not stated") in every row and is counted apart from a stated `false`; every chart lists every category, at zero too. | |
+
+### Report Pages
+----
+RID: `req-fedramp-20x-vdr-page-report-vdt`
+
+Status: `Implemented`
+
+One profile page per kind at `/fedramp-20x-vdr/reports/<kind>?report_id=<id>` (this section holds what the three share, and the VDT page), and one record page at `/fedramp-20x-vdr/reports/record?report_id=<id>&tracking_id=<providerTrackingId>`, none of them discoverable: each is opened from the list or from a report.
+
+#### Implementation
+
+Core panels only (stat cards, table, chart); no plugin panel type, template or stylesheet. Each slot's `USES_PANEL` edge fixes `kind` (and `by` for a chart, `side` for an mrh table). The runners, all in `searches/report_view.py` and registered in the manifest:
+
+| Runner | Rows | Used by |
+| --- | --- | --- |
+| `vdr-report-header` | one: the node's facts, the state, download, previous, next and list links | header card, links table |
+| `vdr-report-cards` | one per card | summary cards |
+| `vdr-report-breakdown` | `{label, series, n}` for `rating`, `disposition`, `exposure` or `detected_month` | charts |
+| `vdr-report-records` | one per record, in document order | records tables |
+| `vdr-report-record-header`, `vdr-report-record`, `vdr-report-reductions` | the record's report, its fields, its PAIN reductions | record page |
+
+The header is a module Search because previous and next need ordering over the chain, which Gryphon does not have on a joined pattern (tap#298). Previous and next are the reports of the same FedRAMP ID, scheme and kind just before and after this one by period.
+
+Per kind:
+
+- **VER-RPT-VDT.** Cards: records, still open, overdue, not evaluated, not rated, remediated or fully mitigated. Charts: current rating (N0 to N5, not rated), final disposition (Active and FedRAMP's four), internet reachability by likely exploitability (each with not stated), detections by calendar month. Table: tracking ID (to the record page), description, rating, overdue, disposition, detected.
+- **VER-RPT-AVI.** Cards: accepted records, still open, overdue, not evaluated, not rated. Charts: rating, disposition. Table: tracking ID, description, rating, acceptance rationale, disposition, detected.
+- **VER-TFR-MRH.** Cards: active, accepted, still open, overdue, not rated, remediated or fully mitigated. Charts, stacked by active and accepted: rating, disposition, detections by month. Two tables: active records, accepted records.
+- **Record.** The record and its report (linked back); every FedRAMP field in the schema's order, not stated where absent; its PAIN reductions.
+
+#### Design
+
+- Jobs. VDT: an ISSO or assessor opens one issued VDT to see how many non-accepted vulnerabilities had activity in its period, how severe and how overdue, then opens a record. AVI: which accepted vulnerabilities had activity, how severe, and why each was accepted. MRH: the whole history since reporting began, as of one moment: how many active and accepted, how they resolved, when they arrived. Record: one record exactly as issued.
+- Profiles: header (FedRAMP ID as title, the kind as the kind line, the record count as the figure, the state line, then scheme, class, period, generated, reporting start, schema and version, run, configuration), links beside it, cards, charts in pairs, the records last and widest.
+- Vocabulary, shared with the method pages: "not stated" for a field the report leaves out; ratings N0 to N5 and "not rated"; FedRAMP's own disposition text, and "Active" where there is none. Tones: bad is overdue, good is remediated or fully mitigated, warn is not evaluated or not rated, muted is not stated or context; a rating is never toned. The one loud element is the overdue card.
+- Every count is of the kept document's records and the panel descriptions say so. Provider texts (descriptions, rationales) are shown as escaped text, `[removed: <pattern>]` marking a screen cut (`req-fedramp-20x-vdr-mapping-11`).
+- Checklist on a screenshot: not run. `scripts/drive-browser drive` timed out on every page of the session stack, the public login page included, and the server logged no request from the browser; the pages were checked by fetching each page and every panel fragment instead (2026-12-18).
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-page-report-vdt-1 | Each Kind Reads Its File | Implemented | For each kind, the header names the report and its next report, the tables hold exactly `record_count` rows, each linking to the record page, and each chart's counts sum to `record_count`; every slot fixes its kind and no card or column tones a rating. | Parametrized over the three kinds. |
+
+### Accepted Vulnerability Info Page
+----
+RID: `req-fedramp-20x-vdr-page-report-avi`
+
+Status: `Implemented`
+
+`/fedramp-20x-vdr/reports/avi`: the VER-RPT-AVI page described under [Report Pages](#report-pages).
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-page-report-avi-1 | Reads Its File | Implemented | As `-page-report-vdt-1`, for an AVI report; every table row carries its acceptance rationale. | |
+
+### Historical Activity Page
+----
+RID: `req-fedramp-20x-vdr-page-report-mrh`
+
+Status: `Implemented`
+
+`/fedramp-20x-vdr/reports/mrh`: the VER-TFR-MRH page described under [Report Pages](#report-pages).
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-page-report-mrh-1 | Reads Its File | Implemented | As `-page-report-vdt-1`, for an MRH snapshot: the active and the accepted tables together hold `record_count` rows, and the charts carry both sides. | |
+
+### Record Page
+----
+RID: `req-fedramp-20x-vdr-page-report-record`
+
+Status: `Implemented`
+
+`/fedramp-20x-vdr/reports/record`: one record of a kept report, described under [Report Pages](#report-pages).
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-page-report-record-1 | One Record In Full | Implemented | The record page names the record and links back to its report, shows every FedRAMP field with absent ones marked, carries provider markup as text, and lists its reductions. | |
 
 ### Report Page
 ----
 RID: `req-fedramp-20x-vdr-page-report`
 
-Status: `Proposed`
+Status: `Retired`
 
-One page per kept report: its heading, the document itself, and a download.
-
-#### Implementation
-
-Built with the `add-page` skill on core's HTML panel, which takes a Search's output. A `vdr-report-markup` `module` Search renders one report's stored bytes as escaped plain monospace JSON (ruled 2026-11-24, Q121). It reads the bytes through the file store, and it moves to core's json panel when tap#1364 ships. The heading shows the FedRAMP ID, kind, scheme, class, period, schema id and version, and the run that made it. The page states that two texts in the document are the provider's own, screened but not judged: a finding's `name` where it has no vulnerability, and an exception's description (`req-fedramp-20x-vdr-mapping-11`).
-
-#### Acceptance Criteria
-
-| ACID | Title | Status | Description | Notes |
-| --- | --- | :---: | --- | --- |
-| req-fedramp-20x-vdr-page-report-1 | Shows The Kept Document | Proposed | The page renders the stored bytes, parsed and re-printed, equal to the file's JSON. | |
-| req-fedramp-20x-vdr-page-report-2 | Escaped | Proposed | A record whose text holds markup shows it as text, never as markup. | |
+Replaced 2026-12-18 by the three summarizing pages and the record page (George: "249 yes to all"). It showed one report's bytes as escaped monospace JSON on the HTML panel (Q121, waiting on tap#1364); the report page's download is the kept bytes.
 
 ### v0 Non-Goals
 ----
@@ -1213,7 +1345,7 @@ Status: `Proposed`
 
 The plugin does not, in v0:
 
-- ship pages, panels or a layout beyond the two report pages; the Searches are the surface other pages read;
+- ship pages, panels or a layout beyond the report pages (the list, one page per kind and the record page); the Searches are the surface other pages read;
 - mint findings, vulnerabilities, scanners or scan runs, or store a detection time (compliance_core owns them; Issue# 43 - compliance-core-tap);
 - store a date: the deadline Searches compute dates on read in the runner, and no node holds one;
 - evaluate a finding that has no vulnerability edge, or a resolved one;

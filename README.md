@@ -11,13 +11,14 @@ Read first: [`specs/spec-fedramp-20x-vdr-v0.md`](specs/spec-fedramp-20x-vdr-v0.m
 - `network_reachability` and `likely_exploitability`: one analyzer's conclusion (a person, a tool, or the `kev_epss_exploitability` action) about an exposure, program, container or host. One rule resolves them per exposure; no record reads as reachable and likely exploitable.
 - `vdr_timeframe`: 53 seeded rows, one per cell of FedRAMP's timeframe tables (VDR-TFR-PVR, VER-TFR-EVU, VER-TFR-MAV), each quoting the page cell it was read from.
 - The `vdr_exposures` collector, the `kev_epss_exploitability` and `vdr_report` actions, and the deadline, incident and summary Searches.
+- The kept-report pages at `/fedramp-20x-vdr/reports`: every report the `vdr_report` action kept, and one page per kind (VER-RPT-VDT, VER-RPT-AVI, VER-TFR-MRH) that reads the kept file as issued and summarizes it, plus one record in full.
 
 ## What lives elsewhere
 
 - Findings, vulnerabilities, evidence, scanners and scan runs: [`compliance-core-tap`](https://github.com/unified-systems-com/compliance-core-tap). This plugin depends on it.
 - The detection time (`first_detected_at`): compliance_core, tracked in Issue# 43 - compliance-core-tap.
 - Date arithmetic in queries: Gryphon, tracked in Issue# 1064 - tap.
-- Pages and panels: none in v0.
+- Other pages and panels: the playground's.
 
 ## What is built, and what is not
 
