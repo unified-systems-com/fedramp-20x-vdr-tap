@@ -2,9 +2,13 @@
 
 The report pages show what was issued, so they read the kept file, not the grid as it stands now. `load` reads the
 `vdr_report` node, its one `tap_file` and the bytes through the file store's gateway, and refuses rather than guesses:
-a kind the plugin does not have, a schema identity it never wrote, no file or two, a digest that disagrees, a media
-type that is not JSON, bytes that do not parse, or a document that fails its pinned FedRAMP schema. Each refusal is a
+a kind the plugin does not have, a schema identity it never wrote, no file or two, a digest or size that disagrees, a
+media type that is not JSON, bytes that do not parse, or a document without its kind's record arrays. Each refusal is a
 `ReportUnreadable` whose message names the reason and never quotes a value from the document.
+
+The bytes are not re-validated against the schema on read (George, Q255 a, amending Q249b): the action validated these
+exact bytes before keeping them (`report.schemas.checked`), and the store hands back only bytes whose digest and size
+match the `tap_file` node, whose digest matches the `FILE_CONTENTS` edge the run wrote.
 
 Everything after `load` is a pure function of the parsed document. A field the document leaves out is "not stated"
 (`None` in a row), never `false` or `0`: FedRAMP's schemas omit `currentRating`, `isInternetReachable` and the like
@@ -16,11 +20,12 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
 from ..models.vdr_report import KINDS
-from .schemas import READ_FILES, schema_file_identity, validate_file
+from .schemas import READ_FILES, schema_file_identity
 
 FILE_CONTENTS = "FILE_CONTENTS"
 MEDIA_TYPE = "application/json"
@@ -52,7 +57,7 @@ class ReportUnreadable(Exception):
 
 @dataclass(frozen=True)
 class Loaded:
-    """One kept report, read and validated: its node, its file's id, and the parsed document."""
+    """One kept report, read and checked: its node, its file's id, and the parsed document."""
 
     report: Any
     file_id: str
@@ -154,32 +159,59 @@ def read_bytes(file_row: Any) -> bytes:
         opened.close()
 
 
-def parse(kind: str, schema_name: str, body: bytes) -> dict[str, Any]:
-    """The parsed document, valid against `schema_name`, or a refusal naming where it fails."""
+#: The record arrays each kind's document carries at its top level (the FedRAMP schemas require them).
+RECORD_ARRAYS: dict[str, tuple[str, ...]] = {
+    "vdt": ("vulnerabilities",),
+    "avi": ("acceptedVulnerabilities",),
+    "mrh": ("activeVulnerabilities", "acceptedVulnerabilities"),
+}
+
+
+def parse(kind: str, body: bytes) -> dict[str, Any]:
+    """The parsed document, or a refusal: bytes that are not a JSON object, or lack the kind's record arrays.
+
+    Not re-validated against the schema (Q255 a): `load` calls this only on bytes the store verified against the digest
+    and size recorded when the run, which validated them, kept them. The shape check is what the projections read.
+    """
     try:
         document = json.loads(body)
     except UnicodeDecodeError, ValueError:
         raise ReportUnreadable("not_json", "The report's file does not parse as JSON.") from None
     if not isinstance(document, dict):
         raise ReportUnreadable("not_json", "The report's file is not a JSON object.")
-    errors = validate_file(schema_name, document)
-    if errors:
-        more = f" and {len(errors) - 1} more" if len(errors) > 1 else ""
-        raise ReportUnreadable("schema", f"The document fails its FedRAMP schema at {errors[0]}{more}.")
+    missing = [name for name in RECORD_ARRAYS[kind] if not isinstance(document.get(name), list)]
+    if missing:
+        raise ReportUnreadable("shape", f"The document has no {' or '.join(missing)} array.")
     return document
 
 
+@contextmanager
+def shaped() -> Iterator[None]:
+    """Turn a record that is not shaped as its schema says into a stated refusal, never a raw error.
+
+    The read trusts the write gate (Q255 a), and the report action is the only writer of a report's file. A file that
+    reaches a page by any other path and holds a malformed record is refused here, by name, when it is projected.
+    """
+    try:
+        yield
+    except KeyError, TypeError, AttributeError, IndexError:
+        raise ReportUnreadable(
+            "shape",
+            "A record in the document is not shaped as its FedRAMP schema says; it was not written by the report action.",
+        ) from None
+
+
 def load(report_id: str, *, db_alias: str, kind: str | None = None) -> Loaded:
-    """Read, check and validate one kept report (`req-fedramp-20x-vdr-report-read`).
+    """Read and check one kept report (`req-fedramp-20x-vdr-report-read`).
 
     With `kind`, a report of another kind is refused with the name of its own kind, so a page can link to the right one.
     """
     report = report_node(report_id, db_alias=db_alias)
     if kind is not None and str(report.kind) != kind:
         raise ReportUnreadable("other_kind", f"This report is a {KIND_CODES.get(str(report.kind), 'different kind')}.")
-    schema_name = check_identity(report)
+    check_identity(report)
     file_row, _sha = file_of(report, db_alias=db_alias)
-    document = parse(str(report.kind), schema_name, read_bytes(file_row))
+    document = parse(str(report.kind), read_bytes(file_row))
     return Loaded(report=report, file_id=str(file_row.entity_id), document=document)
 
 

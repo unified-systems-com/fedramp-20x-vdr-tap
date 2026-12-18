@@ -10,7 +10,8 @@ reason as a stated error, never an empty table. The header alone answers bad inp
 what it is looking at and links back to the index.
 
 A runner returns every row; the table panel pages them with a true total (`req-web-stdpanel-table-rows-3`). Each request
-re-reads and re-parses the file: there is no cache (owner ruling 2026-12-18, measured costs in the spec).
+re-reads the file, checks its digest and size, and re-parses it; the schema is not re-run (Q255 a) and there is no cache
+(owner rulings 2026-12-18, measured costs in the spec).
 """
 
 from __future__ import annotations
@@ -132,8 +133,8 @@ def header_row(report_id: str | None, kind: str, *, db_alias: str) -> dict[str, 
         # one file's digest matches its record. Reading and validating the bytes is each panel's, which says so if it
         # cannot (review round 1 on PR #120).
         state = (
-            "Kept file found and its recorded schema is one this plugin reads. Each panel below reads the file and "
-            "checks it against that schema, and says so if it cannot."
+            "Kept file found and its recorded schema is one this plugin reads. Each panel below reads the file, checks "
+            "its digest and size against the record, and says so if it cannot."
         )
         file_id = str(file_row.entity_id)
     except summary.ReportUnreadable as exc:
@@ -212,7 +213,8 @@ def vdr_report_cards(search: Search, inputs: dict[str, Any], *, db_alias: str, l
     """`vdr-report-cards`: one row per summary card, counted from the document."""
     _unknown(inputs, REPORT_INPUTS)
     loaded = summary.load(inputs["report_id"], db_alias=db_alias, kind=inputs["kind"])
-    return _envelope(card_rows(loaded.kind, loaded.document))
+    with summary.shaped():
+        return _envelope(card_rows(loaded.kind, loaded.document))
 
 
 def vdr_report_breakdown(
@@ -221,7 +223,8 @@ def vdr_report_breakdown(
     """`vdr-report-breakdown`: chart rows `{label, series, n}` for one axis of the document."""
     _unknown(inputs, BREAKDOWN_INPUTS)
     loaded = summary.load(inputs["report_id"], db_alias=db_alias, kind=inputs["kind"])
-    return _envelope(summary.breakdown(loaded.kind, loaded.document, inputs["by"]))
+    with summary.shaped():
+        return _envelope(summary.breakdown(loaded.kind, loaded.document, inputs["by"]))
 
 
 def record_rows(report_id: str, kind: str, document: dict[str, Any], side: str | None) -> list[dict[str, Any]]:
@@ -243,7 +246,8 @@ def vdr_report_records(search: Search, inputs: dict[str, Any], *, db_alias: str,
     if kind == "mrh" and side is None:
         raise ValueError("a Historical VER Activity table names its side: active or accepted")
     loaded = summary.load(inputs["report_id"], db_alias=db_alias, kind=kind)
-    return _envelope(record_rows(inputs["report_id"], loaded.kind, loaded.document, side))
+    with summary.shaped():
+        return _envelope(record_rows(inputs["report_id"], loaded.kind, loaded.document, side))
 
 
 # -- one record ------------------------------------------------------------------------------------------------------
@@ -251,7 +255,8 @@ def vdr_report_records(search: Search, inputs: dict[str, Any], *, db_alias: str,
 
 def _one(inputs: dict[str, Any], *, db_alias: str) -> tuple[summary.Loaded, summary.Record]:
     loaded = summary.load(inputs["report_id"], db_alias=db_alias)
-    found = summary.find(loaded.kind, loaded.document, inputs["tracking_id"])
+    with summary.shaped():
+        found = summary.find(loaded.kind, loaded.document, inputs["tracking_id"])
     if not found:
         raise ValueError("The report has no record with this provider tracking ID.")
     if len(found) > 1:
@@ -263,7 +268,8 @@ def vdr_report_record(search: Search, inputs: dict[str, Any], *, db_alias: str, 
     """`vdr-report-record`: one record in full, one `{field, value}` row per FedRAMP field."""
     _unknown(inputs, RECORD_INPUTS)
     _loaded, rec = _one(inputs, db_alias=db_alias)
-    return _envelope(summary.facts(rec))
+    with summary.shaped():
+        return _envelope(summary.facts(rec))
 
 
 def vdr_report_record_header(
@@ -293,4 +299,5 @@ def vdr_report_reductions(
     """`vdr-report-reductions`: the record's PAIN reduction events, oldest first."""
     _unknown(inputs, RECORD_INPUTS)
     _loaded, rec = _one(inputs, db_alias=db_alias)
-    return _envelope(summary.reductions(rec))
+    with summary.shaped():
+        return _envelope(summary.reductions(rec))
