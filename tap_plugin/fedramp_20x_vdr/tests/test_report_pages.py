@@ -211,7 +211,7 @@ def test_each_kind_reads_its_kept_file_as_issued(kept: dict[str, Any], kind: str
     rid = str(report.entity_id)
     [header] = _rows("report header", report_id=rid, kind=kind)
     assert header["title"] == SETTINGS["fedramp_id"] and header["record_count"] == report.record_count
-    assert header["state"].startswith("As issued") and header["download_url"].startswith("/files/")
+    assert header["state"].startswith("Kept file found") and header["download_url"].startswith("/files/")
     assert header["previous_url"] is None and header["next_url"] == report_view_url(kind, kept["second"][kind])
     cards = {row["card"]: row["n"] for row in _rows("report cards", report_id=rid, kind=kind)}
     first_card = next(iter(cards))
@@ -263,6 +263,26 @@ def test_a_schema_the_plugin_never_wrote_is_refused(kept: dict[str, Any]) -> Non
     [header] = _rows("report header", report_id=str(report.entity_id), kind="vdt")
     assert header["state"].startswith("Cannot be shown as issued") and "9.9.9" in header["state"]
     with pytest.raises(SearchExecutionError, match="does not read"):
+        _rows("report cards", report_id=str(report.entity_id), kind="vdt")
+
+
+@pytestmark_db
+@pytest.mark.spec("req-fedramp-20x-vdr-report-read-1")
+def test_missing_bytes_are_refused_and_the_header_never_vouches_for_them(kept: dict[str, Any], settings: Any) -> None:
+    """The header reads no bytes, so it never says the document was read or validated (review round 1, PR #120)."""
+    import shutil
+
+    from tap_files.store.local import LocalBackend
+    from tap_grid.exceptions import SearchExecutionError
+
+    report = kept["first"]["vdt"]
+    shutil.rmtree(Path(settings.TAP_FILES_ROOT))
+    Path(settings.TAP_FILES_ROOT).mkdir()
+    LocalBackend(Path(settings.TAP_FILES_ROOT)).initialise()  # an empty store: the object is gone, the store is not
+    [header] = _rows("report header", report_id=str(report.entity_id), kind="vdt")
+    assert header["state"].startswith("Kept file found") and "As issued" not in header["state"]
+    assert "Each panel below reads the file" in header["state"]  # the reading is the panels', and they refuse
+    with pytest.raises(SearchExecutionError, match="holds no bytes"):
         _rows("report cards", report_id=str(report.entity_id), kind="vdt")
 
 

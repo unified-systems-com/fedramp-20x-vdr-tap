@@ -128,7 +128,13 @@ def header_row(report_id: str | None, kind: str, *, db_alias: str) -> dict[str, 
             }
         summary.check_identity(report)
         file_row, _sha = summary.file_of(report, db_alias=db_alias)
-        state = "As issued: the file is read and checked against its schema on every view."
+        # The header reads no bytes, so it claims only what it checked: the schema is one the plugin reads and the
+        # one file's digest matches its record. Reading and validating the bytes is each panel's, which says so if it
+        # cannot (review round 1 on PR #120).
+        state = (
+            "Kept file found and its recorded schema is one this plugin reads. Each panel below reads the file and "
+            "checks it against that schema, and says so if it cannot."
+        )
         file_id = str(file_row.entity_id)
     except summary.ReportUnreadable as exc:
         if exc.reason in ("bad_id", "not_found"):
