@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.19](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.18...v0.5.19) (2026-12-18)
+
+
+### Bug Fixes
+
+* the report reads every record as of generated_at, evaluation links included ([bf105ab](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/bf105ab60eefe774f97b05c709578c7d8617f7dd))
+
 ## [0.5.18](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.17...v0.5.18) (2026-12-18)
 
 
