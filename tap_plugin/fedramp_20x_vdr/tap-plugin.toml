@@ -1,5 +1,5 @@
 manifest_version = "0"
-plugin_version = "0.5.18" # x-release-please-version
+plugin_version = "0.5.19" # x-release-please-version
 requires_tap = ">=0.8.0"  # fleet floor (tap#1760); first floored at 0.6.4 for the core run report (Q108/Q113): emit/run(ctx) and ctx.report
 slug = "fedramp_20x_vdr"
 name = "TAP FedRAMP 20x VDR"
@@ -68,4 +68,4 @@ vdr-analysis-check = "tap_plugin.fedramp_20x_vdr.analysis.vdr_analysis_check"
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in — depends_on closure + self, offline, credential-free. The consumer flips self to editable."
-sha256 = "9f87ec4915a6569c42bdd5151aa6f4764eed2e56df9fbec78c23c1faaf6cdd99"
+sha256 = "1d938fc01f0de0e8c7d9dd8b33286d763c16ccff1e35b887d00dbdd6440366e6"
