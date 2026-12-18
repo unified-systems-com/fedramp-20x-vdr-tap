@@ -14,11 +14,12 @@ dynamic = ["version"]
 # (req-fedramp-20x-vdr-vex). compliance_core 0.9.1 was its
 # run-report release (tap >=0.6.4), which this plugin's run-report cut-over needs; computing_core 0.13.0 was its first release that keys
 # program by (runs_on, program_name, path, entry), which the exposures rely on to reference a program owner.
-# Floor 0.16.1: computing_core keys a package by (ecosystem, distro, name, version) since 0.15.0 (Q95/Q96) and a source package
+# Floor 0.16.4: the first that exports OPERATING_SYSTEM_VERSION_UNKNOWN, which the VEX join reads for distro_version_unknown
+# (George, Q245 c). Before it, 0.16.1: computing_core keys a package by (ecosystem, distro, name, version) since 0.15.0 (Q95/Q96) and a source package
 # the same way since 0.16.0; the exposure's component reference is built from the package's declared NATURAL_KEY, so it carries
 # distro on 0.15+ and is never mixed with a 3-part key. 0.16.1 is the release field deployment runs. Ceiling <0.17: before 1.0
 # only a `feat!` bumps computing_core's minor, so 0.16.x carries no breaking change.
-dependencies = ["compliance-core-tap>=0.9.9,<0.10", "computing-core-tap>=0.16.1,<0.17"]
+dependencies = ["compliance-core-tap>=0.9.9,<0.10", "computing-core-tap>=0.16.4,<0.17"]
 
 [project.entry-points."tap.plugins"]
 fedramp_20x_vdr = "tap_plugin.fedramp_20x_vdr.apps:FedrampVdrConfig"

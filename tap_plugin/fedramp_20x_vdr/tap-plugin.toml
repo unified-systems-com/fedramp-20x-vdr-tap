@@ -68,4 +68,4 @@ vdr-analysis-check = "tap_plugin.fedramp_20x_vdr.analysis.vdr_analysis_check"
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in — depends_on closure + self, offline, credential-free. The consumer flips self to editable."
-sha256 = "684a6f613b59a737e7a9b879094bea4190b6cb30e41742e8a60a7ada9f4b96ca"
+sha256 = "9b5b9674e09102b63fcddd09ce49c9381d3c57aa25e25676e467259d17bb069a"
