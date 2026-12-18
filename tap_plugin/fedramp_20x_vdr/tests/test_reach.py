@@ -351,9 +351,9 @@ class TestScope:
         package = Path(reach.__file__).parents[1]
         manifest = (package / "tap-plugin.toml").read_text()
         assert 'slug = "computing_core"' in manifest and "v0.10.2" in manifest and "v0.13.0" in manifest
-        # 0.15.0 keys package, and 0.16.0 source_package, by distro; 0.16.1 is the release field deployment runs.
-        assert 'min_version = "0.16.1"' in manifest
-        assert '"computing-core-tap>=0.16.1,<0.17"' in (package.parents[1] / "pyproject.toml").read_text()
+        # 0.15.0 keys package, and 0.16.0 source_package, by distro; 0.16.4 exports the operating system version unknown.
+        assert 'min_version = "0.16.4"' in manifest
+        assert '"computing-core-tap>=0.16.4,<0.17"' in (package.parents[1] / "pyproject.toml").read_text()
         # The reach reads compliance_core's found-on edge, first shipped in 0.9.4 (req-fedramp-20x-vdr-reach-16); the
         # report reads the finding status `withdrawn` and `withdrawal_reason`, first shipped in 0.9.6 (-mapping-16); the
         # source exposure reads the VEX statement's `binary_packages`, first shipped in 0.9.9 (-exposure-8).

@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qs
 
+from tap_plugin.computing_core.operating_system_identity import OPERATING_SYSTEM_VERSION_UNKNOWN
+
 from tap_grid.gryphon import read_scope
 
 COMP = "computing_core__"
@@ -55,11 +57,14 @@ NOT_A_PACKAGE = "not_a_package"
 NO_HOST = "no_host"
 NO_OPERATING_SYSTEM = "no_operating_system"
 DISTRO_NOT_MAPPED = "distro_not_mapped"
+#: The host's live operating systems are all computing_core's version unknown: the writer knew the distribution and was
+#: not told the release, so no stream can be chosen (George, Q245 c). Read before DISTRO_TOKENS.
+DISTRO_VERSION_UNKNOWN = "distro_version_unknown"
 #: The host's live operating systems do not all map to one token: two tokens, or a mapped one beside an unmapped one.
 DISTRO_AMBIGUOUS = "distro_ambiguous"
 #: The package draws DERIVES_FROM_SOURCE_PACKAGE to more than one source name, so its stream cannot be chosen.
 SOURCE_AMBIGUOUS = "source_ambiguous"
-UNJOINED_REASONS = (NOT_A_PACKAGE, NO_HOST, NO_OPERATING_SYSTEM, DISTRO_NOT_MAPPED, DISTRO_AMBIGUOUS, SOURCE_AMBIGUOUS)
+UNJOINED_REASONS = (NOT_A_PACKAGE, NO_HOST, NO_OPERATING_SYSTEM, DISTRO_VERSION_UNKNOWN, DISTRO_NOT_MAPPED, DISTRO_AMBIGUOUS, SOURCE_AMBIGUOUS)
 
 #: How a row's source package was known (`req-fedramp-20x-vdr-exposure-8`). An open vocabulary: these are the values written.
 ROUTE_DERIVES = "derives_from_source"  # the package's one DERIVES_FROM_SOURCE_PACKAGE source name
@@ -133,6 +138,9 @@ def _distros(hosts: list[str], *, db_alias: str) -> dict[str, str | tuple[str, .
         live = [release[o] for o in oses.get(host, ()) if o in release]
         if not live:
             out[host] = (NO_OPERATING_SYSTEM,)
+            continue
+        if all(version_id == OPERATING_SYSTEM_VERSION_UNKNOWN for _, version_id in live):
+            out[host] = (DISTRO_VERSION_UNKNOWN,)
             continue
         tokens = {DISTRO_TOKENS[r] for r in live if r in DISTRO_TOKENS}
         if not tokens:

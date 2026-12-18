@@ -15,6 +15,7 @@ import pytest
 import tap_plugin.compliance_core.models as compliance  # noqa: F401 - trigger model registration
 import tap_plugin.computing_core.models as computing  # noqa: F401 - trigger model registration
 import tap_plugin.fedramp_20x_vdr.models as vdr  # noqa: F401 - trigger model registration
+from tap_plugin.computing_core.operating_system_identity import OPERATING_SYSTEM_VERSION_UNKNOWN
 from tap_plugin.fedramp_20x_vdr.searches import vex
 from tap_plugin.fedramp_20x_vdr.searches.reach import reach_rows
 
@@ -125,7 +126,18 @@ class TestJoin:
         create_edge(two_sources, extra, "DERIVES_FROM_SOURCE_PACKAGE__computing_core")
         split = e.finding(two_sources)
         assert _row(split)["vex_unjoined_reason"] == "source_ambiguous" and _row(split)["vex"] == []
-        assert set(vex.UNJOINED_REASONS) >= {"not_a_package", "no_host", "no_operating_system", "distro_not_mapped", "distro_ambiguous", "source_ambiguous"}
+        assert set(vex.UNJOINED_REASONS) >= {"not_a_package", "no_host", "no_operating_system", "distro_version_unknown",
+                                             "distro_not_mapped", "distro_ambiguous", "source_ambiguous"}
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-vex-4")
+    def test_a_host_whose_release_is_unknown_says_so(self) -> None:
+        """George, Q245 c: computing_core's version unknown is its own reason, not no_operating_system or not mapped."""
+        e = Estate()
+        unknown = e.finding(e.package(e.host(("amzn", OPERATING_SYSTEM_VERSION_UNKNOWN)), "curl"))
+        beside = e.finding(e.package(e.host(("amzn", OPERATING_SYSTEM_VERSION_UNKNOWN), ("amzn", "2023")), "curl"))
+        e.statement(e.stream("amzn2023", "curl"), "not_affected")
+        assert _row(unknown)["vex_unjoined_reason"] == "distro_version_unknown" and _row(unknown)["vex"] == []
+        assert _row(beside)["vex_unjoined_reason"] == "distro_ambiguous"  # fail closed beside a known release
 
     @pytest.mark.spec("req-fedramp-20x-vdr-vex-8")
     def test_the_distro_table_is_the_only_mapping(self) -> None:
