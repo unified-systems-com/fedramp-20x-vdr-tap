@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.19...v0.6.0) (2026-12-18)
+
+
+### Miscellaneous Chores
+
+* release 0.6.0 ([f621750](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/f621750d4a9a53926ad028e5f7a34d70afabc830))
+
 ## [0.5.19](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.5.18...v0.5.19) (2026-12-18)
 
 
