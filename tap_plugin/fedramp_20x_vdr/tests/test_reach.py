@@ -358,7 +358,7 @@ class TestScope:
         # report reads the finding status `withdrawn` and `withdrawal_reason`, first shipped in 0.9.6 (-mapping-16); the
         # source exposure reads the VEX statement's `binary_packages`, first shipped in 0.9.9 (-exposure-8).
         assert 'slug = "compliance_core", min_version = "0.9.10"' in manifest
-        assert '"compliance-core-tap>=0.9.9' in (package.parents[1] / "pyproject.toml").read_text()
+        assert '"compliance-core-tap>=0.9.10' in (package.parents[1] / "pyproject.toml").read_text()
 
     @pytest.mark.spec("req-fedramp-20x-vdr-reach-12")
     @pytest.mark.parametrize(
