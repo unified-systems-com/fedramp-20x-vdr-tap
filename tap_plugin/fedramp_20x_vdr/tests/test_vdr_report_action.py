@@ -756,3 +756,89 @@ class TestEvaluationCompletedAt:
         exploitability(x, False)
         facts = self._facts(x)
         assert (facts.evaluated, facts.pain, facts.internet_reachable, facts.likely_exploitable) == (False, None, False, False)
+
+
+@pytest.mark.spec("req-fedramp-20x-vdr-mapping-15")
+def test_nothing_written_after_generated_at_changes_that_instants_facts() -> None:
+    """Review of #112, round 4: every kind of record the report reads, written after generated_at or rewritten in a
+    field the report cites, leaves the report of that instant exactly as it was. A rewrite of a record that decides a
+    factor (an evaluation, an analysis record, an exception) reads as absent instead, the worst case: not asked here."""
+    from datetime import UTC, datetime
+
+    from tap_plugin.computing_core.references import runner_ref
+    from tap_plugin.fedramp_20x_vdr.report.grid import exposure_facts
+    from tap_plugin.fedramp_20x_vdr.report.records import tracking_id
+    from tap_plugin.fedramp_20x_vdr.tests.grid import EXPLOITABILITY, REACHABILITY
+    from tap_plugin.fedramp_20x_vdr.tests.test_vex import Estate, _kept_exposures
+
+    from tap_grid.services import patch_node
+
+    def facts(at: datetime) -> list[Any]:
+        return sorted(exposure_facts("algo", at, db_alias="default"), key=lambda f: tracking_id(f.key))
+
+    def patch(entity: Any, fields: dict[str, Any]) -> None:
+        result = patch_node(entity.pk, fields)
+        assert result.success, result
+
+    def analysed(kind: str, target: Entity, edge: str, value: bool) -> Entity:
+        flag = "reachable" if kind == REACHABILITY else "likely_exploitable"
+        made = node(kind, {"analyzer": "a.person", "analyzer_key": f"late-{target.pk}", flag: value,
+                           "analysis": {"why": "invented"}, "analyzed_at": "2026-11-01T00:00:00+00:00"})  # fmt: skip
+        create_edge(made, target, edge)
+        return made
+
+    # Before the instant: a VEX-cited exposure, a rated one with a scanner, an unrated one, and a host running a
+    # program, each already carrying an analysis record.
+    estate = Estate()
+    estate.finding(estate.package(estate.host(("amzn", "2023")), "curl"))
+    stream = estate.stream("amzn2023", "curl")
+    statement = estate.statement(stream, "not_affected", justification="vulnerable_code_not_present")
+    _kept_exposures(estate)
+    rated, x_rated = _rated("k1", "CVE-2099-0001", "N3")
+    [concerns] = Edge.objects.filter(from_entity_id=rated.pk, edge_type="CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core")
+    vuln = Entity.objects.get(pk=concerns.to_entity_id)
+    scanner = node("compliance_core__compliance_scanner", {"source": "t", "scanner_key": "scan-1", "name": "Scanner"})
+    create_edge(scanner, rated, "DETECTS_COMPLIANCE_FINDING__compliance_core")
+    unrated = finding("k2", first_detected_at="2026-11-01T00:00:00+00:00")
+    _vuln(unrated, "CVE-2099-0002")
+    x_unrated = exposure(unrated)
+    host = node("computing_core__host", {"stable_id": "vm-late", "kind": "server"}, dimensions={"tap.computing.host_type": "assert"})
+    runs_on = runner_ref("computing_core__host", {"dimension:tap.computing.host_type": "assert", "stable_id": "runner-late"})
+    program = node("computing_core__program", {"program_name": "late", "runs_on": runs_on, "path": "/usr/bin/late", "entry": ""})
+    analysed(REACHABILITY, host, "ANALYZES_HOST__fedramp_20x_vdr", False)
+    analysed(EXPLOITABILITY, program, "ANALYZES_PROGRAM__fedramp_20x_vdr", False)
+
+    instant = datetime.now(UTC)
+    before = facts(instant)
+    by_finding = {f.key["finding_source_key"]: f for f in before}
+    assert (by_finding["k1"].evaluated, by_finding["k1"].pain) == (True, "N3")
+    assert (by_finding["k2"].evaluated, by_finding["k2"].pain, by_finding["k2"].internet_reachable) == (False, None, None)
+    assert by_finding["k2"].exceptions == ()
+    assert len([f for f in before if f.vex]) == 1
+
+    # After the instant, every kind of record the report reads.
+    # Evaluations and PAIN: an evaluation dated before the instant, its EVALUATES edge and its method input.
+    back_with_input(evaluation(x_unrated, "algo", pain="N1", **EVALUATED), "pain")
+    # Analysis records and their edges: exposure-level records, and owner and RUNS_PROGRAM edges that attach the
+    # host's and the program's older records.
+    reachability(x_unrated, False)
+    exploitability(x_unrated, False)
+    create_edge(x_unrated, program, "OWNED_BY_PROGRAM__fedramp_20x_vdr")
+    create_edge(host, program, "RUNS_PROGRAM__computing_core")
+    # A vulnerability, a scanner, a finding and an exception joined to the reported records.
+    _vuln(rated, "CVE-2099-0009")
+    late_scanner = node("compliance_core__compliance_scanner", {"source": "t", "scanner_key": "scan-2", "name": "Later"})
+    create_edge(late_scanner, unrated, "DETECTS_COMPLIANCE_FINDING__compliance_core")
+    joined = finding("k1-binary", first_detected_at="2026-01-01T00:00:00+00:00")
+    create_edge(x_rated, joined, "EXPOSES_COMPLIANCE_FINDING__fedramp_20x_vdr")
+    _except(unrated, "false-positive")
+    estate.statement(stream, "fixed", action_statement="ALAS2023-2026-0002")
+    # Rewrites of the cited fields of existing records.
+    patch(vuln, {"title": "rewritten", "kev": True, "kev_added": "2026-12-01", "kev_due_date": "2026-12-22",
+                 "epss_score": 0.97, "epss_date": "2026-12-01", "aliases": ["GHSA-late"]})  # fmt: skip
+    patch(rated, {"name": "renamed", "first_detected_at": "2026-02-02T00:00:00+00:00"})
+    patch(scanner, {"name": "Renamed"})
+    patch(statement, {"justification": "component_not_present", "author": "someone else"})
+    patch(x_rated, {"opened_at": "2026-12-01T00:00:00+00:00"})
+
+    assert facts(instant) == before

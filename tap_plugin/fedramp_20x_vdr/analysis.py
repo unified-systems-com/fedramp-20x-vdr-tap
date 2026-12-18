@@ -24,7 +24,7 @@ Spec: specs/spec-fedramp-20x-vdr-v0.md (req-fedramp-20x-vdr-reachability, -explo
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -234,6 +234,7 @@ def _resolve(
     db_alias: str,
     fallback: str | None,
     as_of: datetime | None = None,
+    opened_at: Mapping[str, datetime | None] | None = None,
 ) -> dict[str, Resolution]:
     wanted = sorted({str(x) for x in exposure_ids})
     out: dict[str, Resolution] = dict.fromkeys(wanted, UNANALYZED)
@@ -243,12 +244,13 @@ def _resolve(
     rows, named = _records(model, targets, db_alias=db_alias, as_of=as_of)
     if not rows:
         return out
-    opened_at = {
-        str(pk): when
-        for pk, when in read_scope.node_relation(read_scope.DEFAULT_SCOPE, VdrExposure, db_alias=db_alias)
-        .filter(entity_id__in=sorted(targets))
-        .values_list("entity_id", "opened_at")
-    }
+    if opened_at is None:
+        opened_at = {
+            str(pk): when
+            for pk, when in read_scope.node_relation(read_scope.DEFAULT_SCOPE, VdrExposure, db_alias=db_alias)
+            .filter(entity_id__in=sorted(targets))
+            .values_list("entity_id", "opened_at")
+        }
     for exposure_id, levels in targets.items():
         found: list[tuple[str, str]] = []  # (level, record id)
         for level in LEVELS:
@@ -279,25 +281,36 @@ def _resolve(
 
 
 def resolve_reachability(
-    exposure_ids: Iterable[str], *, db_alias: str = "default", as_of: datetime | None = None
+    exposure_ids: Iterable[str],
+    *,
+    db_alias: str = "default",
+    as_of: datetime | None = None,
+    opened_at: Mapping[str, datetime | None] | None = None,
 ) -> dict[str, Resolution]:
     """`{exposure_id: Resolution}` of `network_reachability` for every exposure asked for (`req-fedramp-20x-vdr-reachability`).
 
     ``as_of`` reads as of that instant: what was created or analyzed after it is left out, so a later record never
     changes an earlier report (`req-fedramp-20x-vdr-mapping-15`). A record re-sent after it is left out too, which
-    reads as not analyzed, the worst case.
+    reads as not analyzed, the worst case. ``opened_at`` gives each exposure's ``opened_at`` as the caller read it (the
+    report: as of its instant); without it the live value is read.
 
     req-fedramp-20x-vdr-reachability-3
     """
-    return _resolve(NetworkReachability, "reachable", exposure_ids, db_alias=db_alias, fallback=None, as_of=as_of)
+    return _resolve(
+        NetworkReachability, "reachable", exposure_ids, db_alias=db_alias, fallback=None, as_of=as_of, opened_at=opened_at
+    )
 
 
 def resolve_exploitability(
-    exposure_ids: Iterable[str], *, db_alias: str = "default", as_of: datetime | None = None
+    exposure_ids: Iterable[str],
+    *,
+    db_alias: str = "default",
+    as_of: datetime | None = None,
+    opened_at: Mapping[str, datetime | None] | None = None,
 ) -> dict[str, Resolution]:
     """`{exposure_id: Resolution}` of `likely_exploitability`, with `kev_epss` records read only when no other
-    analyzer's record covers the exposure at any level (`req-fedramp-20x-vdr-exploitability`, Q202b). ``as_of`` as
-    for `resolve_reachability`.
+    analyzer's record covers the exposure at any level (`req-fedramp-20x-vdr-exploitability`, Q202b). ``as_of`` and
+    ``opened_at`` as for `resolve_reachability`.
 
     req-fedramp-20x-vdr-exploitability-2
     """
@@ -308,6 +321,7 @@ def resolve_exploitability(
         db_alias=db_alias,
         fallback=KEV_EPSS_ANALYZER,
         as_of=as_of,
+        opened_at=opened_at,
     )
 
 

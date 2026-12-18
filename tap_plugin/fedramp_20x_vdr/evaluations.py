@@ -23,7 +23,7 @@ with the caller's `db_alias`.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -60,12 +60,19 @@ def require_scheme(scheme: object) -> str:
 
 
 def backed_pain(
-    exposure_ids: Iterable[str], *, scheme: str, db_alias: str = "default", as_of: datetime | None = None
+    exposure_ids: Iterable[str],
+    *,
+    scheme: str,
+    db_alias: str = "default",
+    as_of: datetime | None = None,
+    opened_at: Mapping[str, datetime | None] | None = None,
 ) -> dict[str, str | None]:
     """`{exposure_id: level | None}`: the scheme's method-backed PAIN for every requested exposure.
 
     With ``as_of``, an evaluation or input edge created or written after it backs nothing, so a report built as of an
     instant never takes a PAIN written later (`req-fedramp-20x-vdr-mapping-15`); such an exposure reads as N5.
+    ``opened_at`` gives each exposure's ``opened_at`` as the caller read it (the report: from history, as of its
+    instant); without it the live value is read.
     """
     require_scheme(scheme)
     wanted = sorted({str(x) for x in exposure_ids})
@@ -102,12 +109,13 @@ def backed_pain(
         rows = {e: row for e, row in rows.items() if e not in later}
     if not rows:
         return out
-    opened_at = {
-        str(entity_id): when
-        for entity_id, when in read_scope.node_relation(scope, VdrExposure, db_alias=db_alias)
-        .filter(entity_id__in=sorted({evaluated[e] for e in rows}))
-        .values_list("entity_id", "opened_at")
-    }
+    if opened_at is None:
+        opened_at = {
+            str(entity_id): when
+            for entity_id, when in read_scope.node_relation(scope, VdrExposure, db_alias=db_alias)
+            .filter(entity_id__in=sorted({evaluated[e] for e in rows}))
+            .values_list("entity_id", "opened_at")
+        }
     method_input: set[str] = set()  # evaluations with a method-input edge listing pain
     inputs = list(
         edges.filter(edge_type=METHOD_INPUT_EDGE, from_entity_id__in=sorted(rows)).values_list(
