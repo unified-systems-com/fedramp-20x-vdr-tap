@@ -35,6 +35,11 @@ ACTIVE = "active"
 #: exposure closed any other way. Never remediated (Q52 option a). A withdrawn record is left out of every document, so
 #: the reports show the environment as it is now (Q55b option F3); the run summary counts them by reason.
 WITHDRAWN = "withdrawn"
+#: The exposure closed because another exposure replaced it while its finding was still open: its key changed, or its
+#: container stopped while another runs the same image (`req-fedramp-20x-vdr-supersession`). Nothing was remediated, and
+#: none of FedRAMP's four final dispositions is true of it. A superseded record is left out of every document, as a
+#: withdrawn one is; the finding is reported under the exposures that replaced it (George, Q263a, 2026-12-18).
+SUPERSEDED = "superseded"
 
 _FINAL_DISPOSITION = {
     FALSE_POSITIVE: "False Positive",
@@ -78,7 +83,9 @@ class ExposureFacts:
     `pain` is the scheme's method-backed level, and `likely_exploitable` and `internet_reachable` the analysis
     resolutions, each None when unknown.
     `evaluated_at` is set only when the evaluation is complete. `closed_at` is the latest transition into closed or
-    resolved, from history. `withdrawn_at` is set when the finding's withdrawal, not a remediation, ended the exposure:
+    resolved, from history. `superseded_at` is set when the exposure reads closed and was replaced, not remediated; a
+    record for it is never written. The `predecessor_` fields and `replaces` describe the exposures this one replaced,
+    through a chain of any length (`req-fedramp-20x-vdr-supersession`). `withdrawn_at` is set when the finding's withdrawal, not a remediation, ended the exposure:
     the finding is `withdrawn` at the report instant and went so no later than the exposure closed. `pain_versions` is
     the evaluation's PAIN history, oldest first.
     """
@@ -111,6 +118,16 @@ class ExposureFacts:
     epss_date: date | None = None
     #: The current vendor VEX statements on the exposure's package stream (`req-fedramp-20x-vdr-vex`), cited only.
     vex: tuple[Mapping[str, Any], ...] = ()
+    #: When the exposure closed superseded, else None. Set, it is the first row of the disposition table.
+    superseded_at: datetime | None = None
+    #: The `providerTrackingId`s of the exposures that replaced it, when `superseded_at` is set (the run summary).
+    superseded_by: tuple[str, ...] = ()
+    #: The `providerTrackingId`s of every exposure this one replaced, sorted; cited in its supplementary text (Q264a).
+    replaces: tuple[str, ...] = ()
+    #: The earliest time an exposure this one replaced had its evaluation complete, else None (Q264b).
+    predecessor_evaluated_at: datetime | None = None
+    #: The PAIN history of each replaced exposure's evaluation, one sequence each; only their reductions are used (Q264d).
+    predecessor_pain_versions: tuple[tuple[tuple[datetime, str | None], ...], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -131,12 +148,29 @@ class Disposition:
     by_rule: bool = False
 
 
+def evaluation_completed_at(facts: ExposureFacts) -> datetime | None:
+    """`evaluationCompletedAt`: when the exposure's evaluation was first complete, counting the exposures it replaced.
+
+    None until its own evaluation is complete: a rating, LEV or IRV is never taken from a replaced exposure (Q264c), so
+    it reads as unevaluated until a method evaluates it. Once it is, the time is the earliest of its own and its
+    predecessors', so a change of identity never moves the clocks later (Q264b).
+    """
+    if facts.evaluated_at is None:
+        return None
+    if facts.predecessor_evaluated_at is None:
+        return facts.evaluated_at
+    return min(facts.evaluated_at, facts.predecessor_evaluated_at)
+
+
 def _anchor(facts: ExposureFacts) -> datetime:
-    return facts.evaluated_at or facts.detected_at or facts.created_at
+    return evaluation_completed_at(facts) or facts.detected_at or facts.created_at
 
 
 def disposition(facts: ExposureFacts, generated_at: datetime, tf: Timeframes) -> Disposition:
     """The first matching row of the disposition table (`req-fedramp-20x-vdr-mapping`)."""
+    if facts.superseded_at is not None:
+        # First, before any exception: it is no record at all, and its finding is reported under its successors.
+        return Disposition(SUPERSEDED, since=facts.superseded_at)
     excs = facts.exceptions
     for e in sorted(excs, key=lambda x: x.in_force_since, reverse=True):
         if e.kind == "false-positive" or (e.kind == "not-affected" and e.justification != _INLINE):
@@ -229,6 +263,10 @@ def _supplementary(facts: ExposureFacts, scheme: str) -> str:
         parts.append("Internet reachability not analyzed")
     if facts.detected_at is None:
         parts.append("The source gave no detection time")
+    if facts.replaces:
+        parts.append(
+            "Replaces " + ", ".join(facts.replaces) + " (the same finding under a changed identity; nothing was remediated)"
+        )
     for statement in facts.vex:  # req-fedramp-20x-vdr-vex-7: every current statement, whatever its status (Q40)
         parts.append(vendor_statement(statement))
     return "; ".join(parts)
@@ -273,8 +311,9 @@ def detail(
     }
     if facts.pain is not None:
         record["potentialAgencyImpact"] = clean("potentialAgencyImpact", f"{facts.pain} under scheme {scheme}")
-    if facts.evaluated_at is not None:
-        record["evaluationCompletedAt"] = instant(facts.evaluated_at)
+    completed = evaluation_completed_at(facts)
+    if completed is not None:
+        record["evaluationCompletedAt"] = instant(completed)
     if facts.internet_reachable is not None:
         record["isInternetReachable"] = facts.internet_reachable
     if facts.likely_exploitable is not None:
@@ -282,6 +321,12 @@ def detail(
     if facts.pain is not None and disp.value != FALSE_POSITIVE:
         record["currentRating"] = int(facts.pain[1:])
     events = reductions(facts.pain_versions)
+    # Q264d: the reductions of the exposures it replaced happened to this vulnerability, so they are kept, in time order.
+    # Each sequence is reduced by itself: a lower first rating here than a predecessor's last is not a reduction event,
+    # because no rating carries over (Q264c).
+    inherited = [e for versions in facts.predecessor_pain_versions for e in (reductions(versions) or [])]
+    if inherited:
+        events = sorted([*inherited, *(events or [])], key=lambda e: e["reducedAt"])
     if events is not None:
         record["painReductionEvents"] = events
     if disp.value not in (FALSE_POSITIVE, REMEDIATED):
@@ -323,6 +368,8 @@ class Documents:
     removals: list[Removal] = field(default_factory=list)
     #: `{providerTrackingId: withdrawal_reason}` of each withdrawn record left out of all three documents (Q55b F3).
     withdrawn: dict[str, str | None] = field(default_factory=dict)
+    #: `{providerTrackingId: its successors' ids}` of each superseded record left out of all three documents (Q263a).
+    superseded: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def by_kind(self) -> dict[str, dict[str, Any]]:
         return {"vdt": self.vdt, "avi": self.avi, "mrh": self.mrh}
@@ -346,8 +393,12 @@ def build_documents(
     warnings: list[str] = []
     removals: list[Removal] = []
     withdrawn: dict[str, str | None] = {}
+    superseded: dict[str, tuple[str, ...]] = {}
     for facts in sorted(exposures, key=lambda f: tracking_id(f.key)):
         disp = disposition(facts, generated_at, tf)
+        if disp.value == SUPERSEDED:
+            superseded[tracking_id(facts.key)] = facts.superseded_by
+            continue
         if disp.value == WITHDRAWN:
             withdrawn[tracking_id(facts.key)] = facts.withdrawal_reason
             continue
@@ -389,5 +440,6 @@ def build_documents(
         },
         warnings=warnings,
         withdrawn=dict(sorted(withdrawn.items())),
+        superseded=dict(sorted(superseded.items())),
         removals=removals,
     )

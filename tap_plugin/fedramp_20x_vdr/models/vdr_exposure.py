@@ -74,8 +74,17 @@ class VdrExposure(BaseModel):
             "nodes": [{"type": "computing_core__host"}],
             "edges": [{"type": "OWNED_BY_HOST__fedramp_20x_vdr"}],
         },
+        # req-fedramp-20x-vdr-supersession: a reference to each exposure that replaced this one. Not containment.
+        {
+            "nodes": [{"type": "fedramp_20x_vdr__vdr_exposure"}],
+            "edges": [{"type": "SUPERSEDED_BY_EXPOSURE__fedramp_20x_vdr"}],
+        },
     ]
     INBOUND_EDGES: ClassVar[list[dict[str, Any]]] = [
+        {
+            "nodes": [{"type": "fedramp_20x_vdr__vdr_exposure"}],
+            "edges": [{"type": "SUPERSEDED_BY_EXPOSURE__fedramp_20x_vdr"}],
+        },
         {
             "nodes": [{"type": "fedramp_20x_vdr__vdr_evaluation"}],
             "edges": [{"type": "EVALUATES_EXPOSURE__fedramp_20x_vdr"}],
@@ -150,7 +159,7 @@ class VdrExposure(BaseModel):
         blank=True,
         default="open",
         db_index=True,
-        help_text="`open` while the reach holds the row, `closed` after it stops. Closed reads as remediated.",
+        help_text="`open` while the reach holds the row, `closed` after it stops. Closed reads as remediated.",  # unless superseded (req-fedramp-20x-vdr-supersession); the text is left so the model needs no migration
     )
 
     opened_at = models.DateTimeField(

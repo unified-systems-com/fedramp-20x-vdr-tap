@@ -243,6 +243,15 @@ class VdrReportAction(ActionBase):
             summary += f"; {len(docs.withdrawn)} withdrawn record(s) left out (" + ", ".join(
                 f"{reason} {n}" for reason, n in sorted(by_reason.items())
             ) + ")"
+        if docs.superseded:
+            # Q263a: left out as a withdrawn record is, and counted. Q264e: no period is re-issued; the run says how many
+            # of them the last kept historical document still called Remediated, which is none from the next run on.
+            summary += f"; {len(docs.superseded)} superseded record(s) left out (replaced, not remediated)"
+            earlier = None if limit is not None else _last_reported_remediated(s, db_alias=db_alias)
+            if earlier is not None:
+                again = len(earlier & set(docs.superseded))
+                if again:
+                    summary += f", {again} of them reported Remediated in the last kept historical document"
         return by_kind, summary, periods, list(docs.warnings), list(docs.removals)
 
     # -- the run ------------------------------------------------------------------------------------------------------
@@ -345,6 +354,37 @@ class VdrReportAction(ActionBase):
 
         ctx.report.scope_done(scope, "complete")
         ctx.report.set_summary(f"vdr_report {s['fedramp_id']}: {summary}.")
+
+
+def _last_reported_remediated(s: dict[str, Any], *, db_alias: str) -> set[str] | None:
+    """The `providerTrackingId`s the offering's latest kept `mrh` document calls Remediated, for the scheme.
+
+    None when there is no kept `mrh`, or it cannot be read as issued (`req-fedramp-20x-vdr-report-read`): the run then
+    says nothing about earlier reports, and never guesses.
+    """
+    from tap_grid.gryphon import read_scope
+
+    from ...models.vdr_report import Fedramp20xVdrReport
+    from ...report import summary as kept
+
+    last = (
+        read_scope.node_relation(read_scope.DEFAULT_SCOPE, Fedramp20xVdrReport, db_alias=db_alias)
+        .filter(kind="mrh", fedramp_id=s["fedramp_id"], scheme=s["scheme"])
+        .order_by("-generated_at")
+        .values_list("entity_id", flat=True)
+        .first()
+    )
+    if last is None:
+        return None
+    try:
+        document = kept.load(str(last), db_alias=db_alias, kind="mrh").document
+    except kept.ReportUnreadable:
+        return None
+    return {
+        str(detail["providerTrackingId"])
+        for detail in document.get("activeVulnerabilities", [])
+        if detail.get("finalDisposition") == "Remediated"
+    }
 
 
 def _edge(src: str, dst: str, edge_type: str, properties: dict[str, Any]) -> dict[str, Any]:

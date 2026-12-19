@@ -24,6 +24,13 @@ rows, none of them is this exposure, and a second reach read scoped to each find
 source exposure (another binary of its source) gets its ``EXPOSES_COMPLIANCE_FINDING`` edge, and the binary its
 ``AFFECTS_COMPONENT`` edge, on the next run; an edge already held is not sent again.
 
+**A close that replaces is marked, not left to read as a fix** (``req-fedramp-20x-vdr-supersession``). When an exposure
+closes while one of its own findings is still in the open linked set, the exposures the reach has for that finding
+replace it: the close carries a ``SUPERSEDED_BY_EXPOSURE`` edge to each, in the same batch, so no reader ever sees the
+close without it. An exposure that is open again loses its edges. An exposure closed before the edge existed is judged
+from history by the reader (``supersession.judge_from_history``): the collector's actor may not read history
+(``grid.read_history``), so it writes no mark for those.
+
 A finding in the set with no reach row, or a second read that disagrees with the first, means the reads disagree: the run
 records ``INCONSISTENT_READ``, fails and submits nothing. A read that raises fails the run likewise. A finding that the
 set misses but the direct read finds open and linked closes nothing.
@@ -62,6 +69,7 @@ from ...exposures import (
 )
 from ...models.vdr_exposure import VdrExposure
 from ...searches.reach import CONCERNS_EDGE, reach_rows
+from ...supersession import SUPERSEDED_EDGE, read_supersession
 
 if TYPE_CHECKING:
     from tap_cares.run_context import CollectionContext
@@ -166,17 +174,23 @@ class VdrExposuresCollector(CollectorBase):
             self._confirm(ctx, finding_id, reach_keys_of, confirmed)
             close.append(key)
         top_up, moved = self._top_up(desired, held, set(new))
+        # req-fedramp-20x-vdr-supersession: which closes replace, and which marks are stale.
+        superseding = self._superseding(close, held, linked, reach_keys_of)
+        stale = self._stale_marks(held, set(reopen), set(close))
 
         self._warn(ctx, implied)
         open_count = len(desired)
-        if not new and not reopen and not close and not top_up and not moved:
+        if not new and not reopen and not close and not top_up and not moved and not stale:
             summary = f"No changes: {open_count} open exposure(s) for {len(linked)} open linked finding(s)."
             report.set_summary(summary)
             report.info(_SITE_NOTHING_TO_DO, "NOTHING_TO_DO", summary)
             return
 
-        docs = self._documents(desired, held, new, reopen, close, top_up, opened_at=datetime.now(UTC).isoformat())
+        docs = self._documents(
+            desired, held, new, reopen, close, top_up, opened_at=datetime.now(UTC).isoformat(), superseding=superseding
+        )
         docs += self._move_documents(moved)
+        docs += self._stale_documents(stale)
         for document in docs:
             # In order, closes last: a refused batch raises and stops the run, so a failure leaves an exposure open
             # (the worst case) rather than closed (reported remediated). What committed stays; the next run sends the rest.
@@ -186,10 +200,16 @@ class VdrExposuresCollector(CollectorBase):
             f"{len(top_up)} edge(s) to held exposures and removed {len(moved)} that moved to another, in {len(docs)} batch(es); {open_count} open exposure(s) for "
             f"{len(linked)} open linked finding(s)."
         )
+        if superseding or stale:
+            summary += (
+                f" Superseded, not remediated: {len(superseding)} of the closed; {len(stale)} mark(s) removed from "
+                "exposures that are open."
+            )
         report.set_summary(summary)
         for label, value in (
-            ("new", len(new)), ("closed", len(close)), ("reopened", len(reopen)), ("edges_added", len(top_up)), ("edges_moved", len(moved)), ("open", open_count)
-        ):
+            ("new", len(new)), ("closed", len(close)), ("reopened", len(reopen)), ("edges_added", len(top_up)), ("edges_moved", len(moved)), ("open", open_count),
+            ("superseded", len(superseding)), ("superseded_marks_removed", len(stale)),
+        ):  # fmt: skip
             report.count(label, value)
         report.info(
             _SITE_BATCH_SUBMITTED,
@@ -202,6 +222,8 @@ class VdrExposuresCollector(CollectorBase):
                 "edges_added": len(top_up),
                 "edges_moved": len(moved),
                 "open": open_count,
+                "superseded": len(superseding),
+                "superseded_marks_removed": len(stale),
                 "batches": len(docs),
             },
         )
@@ -351,6 +373,88 @@ class VdrExposuresCollector(CollectorBase):
         )
         return added, moved
 
+    def _superseding(
+        self,
+        close: list[Key],
+        held: dict[Key, Any],
+        linked: dict[str, tuple[str, str]],
+        reach_keys_of: dict[str, set[Key]],
+    ) -> dict[Key, list[Key]]:
+        """``{closing key: the keys that replace it}``, for each close that replaces (``-supersession-1``).
+
+        A closing exposure's own findings are the ones it has an ``EXPOSES_COMPLIANCE_FINDING`` edge to. For each that is
+        still in the open linked set, the reach's exposures for it replace this one: they are open once this run's
+        openings have committed, which is before any close is sent. A close whose own findings all left the set has
+        none, and reads as remediated (or withdrawn) as before.
+        """
+        if not close:
+            return {}
+        ids = {str(held[key].entity_id): key for key in close}
+        own: dict[Key, set[str]] = {}
+        for exposure, finding in (
+            read_scope.edge_relation(read_scope.DEFAULT_SCOPE, db_alias=self.db_alias)
+            .filter(edge_type=EXPOSES_EDGE, from_entity_id__in=sorted(ids))
+            .values_list("from_entity_id", "to_entity_id")
+        ):
+            own.setdefault(ids[str(exposure)], set()).add(str(finding))
+        out: dict[Key, list[Key]] = {}
+        for key in close:
+            successors = {k for f in own.get(key, ()) if f in linked for k in reach_keys_of.get(f, ())} - {key}
+            if successors:
+                out[key] = sorted(successors)
+        return out
+
+    def _stale_marks(self, held: dict[Key, Any], reopen: set[Key], close: set[Key]) -> list[tuple[str, str]]:
+        """``(from, to)`` of every ``SUPERSEDED_BY_EXPOSURE`` edge from an exposure that is open after this run (open and
+        not closing, or reopening). An open exposure is not superseded, and its next close is judged afresh
+        (``-supersession-4``)."""
+        marks = read_supersession(db_alias=self.db_alias).successors
+        if not marks:
+            return []
+        open_after = {str(x.entity_id) for k, x in held.items() if (x.status == "open" and k not in close) or k in reopen}
+        return sorted((old, new) for old, successors in marks.items() if old in open_after for new in successors)
+
+    def _stale_documents(self, stale: list[tuple[str, str]]) -> list[dict[str, Any]]:
+        """The marks removed from open exposures, after every other write, in batches of at most ``CHUNK_ROWS``."""
+        from tap_grid.grift.upgrade import build_header
+
+        from ...chunking import CHUNK_ROWS
+
+        docs: list[dict[str, Any]] = []
+        for start in range(0, len(stale), CHUNK_ROWS):
+            part = stale[start : start + CHUNK_ROWS]
+            title = f"FedRAMP 20x VDR exposures ({len(part)} superseded mark(s) removed)"
+            batch = {
+                "batch_entity": {"entity_id": str(uuid.uuid4()), "entity_type": "batch", "name": title, "dimensions": {}},
+                "batch_node": {
+                    "source": BATCH_SOURCE,
+                    "name": title,
+                    "description": "SUPERSEDED_BY_EXPOSURE edges of exposures that are open again, removed: an open "
+                    "exposure is not superseded.",
+                    "description_json": {"format": "tap.fedramp_20x_vdr.exposures-v0", "data": {"superseded_marks_removed": len(part)}},
+                },
+                "nodes": [],
+                "edges": [],
+                "deletes": {
+                    "on_missing": "warn",
+                    "on_tombstoned": "ignore",
+                    "nodes": [],
+                    "edges": [
+                        {
+                            "edge_type": SUPERSEDED_EDGE,
+                            "from": {"entity_id": old},
+                            "to": {"entity_id": new},
+                            "reason": "the exposure is open again, so it is not superseded",
+                        }
+                        for old, new in part
+                    ],
+                },
+            }
+            document: dict[str, Any] = {"_reserved": {}, "batches": [batch]}
+            document["metadata"] = build_header(document)
+            docs.append(document)
+        return docs
+
     def _move_documents(self, moved: list[tuple[str, str, str]]) -> list[dict[str, Any]]:
         """The moved edges' deletes, after every other write, in batches of at most ``CHUNK_ROWS`` (the chunked-write bound)."""
         from ...chunking import CHUNK_ROWS
@@ -465,6 +569,15 @@ class VdrExposuresCollector(CollectorBase):
             "edge": {**source, "to_entity_id": to_id, "edge_type": edge_type, "properties": {}},
         }
 
+    @staticmethod
+    def _superseded_edge(ref: str, from_ref: str, successor: Key) -> dict[str, Any]:
+        """A closing exposure's ``SUPERSEDED_BY_EXPOSURE`` edge to the exposure ``successor`` keys, named by natural key."""
+        to_key = {"entity_type": EXPOSURE_TYPE, "key": dict(zip(EXPOSURE_KEY_FIELDS, successor, strict=True))}
+        return {
+            "entity": {"ref": ref, "entity_type": "edge", "name": SUPERSEDED_EDGE, "dimensions": dict(DIMENSIONS)},
+            "edge": {"from_ref": from_ref, "to_key": to_key, "edge_type": SUPERSEDED_EDGE, "properties": {}},
+        }
+
     def _documents(
         self,
         desired: dict[Key, ExposureRow],
@@ -475,13 +588,16 @@ class VdrExposuresCollector(CollectorBase):
         top_up: list[tuple[str, str, str]],
         *,
         opened_at: str,
+        superseding: dict[Key, list[Key]] | None = None,
     ) -> list[dict[str, Any]]:
         """The run's writes as bounded batches, one document each: new exposures, then reopened, then closed, with no batch
         holding both a close and an opening, so a close is written only after every opening has committed.
 
         A new exposure and a reopened one carry ``opened_at`` the run time; a closed one keeps its own. A new exposure and
-        its edges are one group, so they always land together.
+        its edges are one group, so they always land together. So are a close and its ``SUPERSEDED_BY_EXPOSURE`` edges
+        (``superseding``): each names its successor by natural key, which resolves because every opening has committed.
         """
+        superseding = superseding or {}
         opening: list[Group] = []  # new and reopened exposures
         closing: list[Group] = []  # closed exposures: their own batches, after every opening one has committed
         for index, key in enumerate(new):
@@ -510,7 +626,11 @@ class VdrExposuresCollector(CollectorBase):
                 fields = dict(zip(EXPOSURE_KEY_FIELDS, key, strict=True))
                 when = opened_at if status == "open" else row.opened_at.isoformat()
                 section = opening if status == "open" else closing
-                section.append(([self._node(f"{prefix}-{index}", fields, status, row.name or row.finding_source_key, when)], []))
+                marks = [
+                    self._superseded_edge(f"superseded-{index}-{n}", f"{prefix}-{index}", successor)
+                    for n, successor in enumerate(superseding.get(key, ()) if status == "closed" else ())
+                ]
+                section.append(([self._node(f"{prefix}-{index}", fields, status, row.name or row.finding_source_key, when)], marks))
         # An edge a held exposure lacks names it by id; each is a group alone, with the openings.
         for index, (exposure_id, edge_type, target) in enumerate(top_up):
             opening.append(([], [self._edge(f"top-up-{index}", "", edge_type, target, from_id=exposure_id)]))
