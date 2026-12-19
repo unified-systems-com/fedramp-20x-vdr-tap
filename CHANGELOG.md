@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.6.3](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.6.2...v0.6.3) (2026-12-19)
+
+
+### Bug Fixes
+
+* **collector:** stale supersession marks are removed before any close (review round 2) ([af456b4](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/af456b4adf8d55f8a8d5784303a3c7d4e458eacb))
+* **report:** a re-keyed exposure is superseded, never reported Remediated ([4a7ae5b](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/4a7ae5b27d5048b4849fe89035eba42123afbedd))
+* **report:** a re-keyed exposure is superseded, never reported Remediated ([c95a756](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/c95a7560463ce6731336d4fd09324c0c5eac4093))
+* **report:** supersession marks are read as of the report instant, and never outlive a reopen (review round 1) ([97fd799](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/97fd7999c306fed5a4e37ff1e1cbf2b7948a1845))
+
 ## [0.6.2](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.6.1...v0.6.2) (2026-12-18)
 
 
