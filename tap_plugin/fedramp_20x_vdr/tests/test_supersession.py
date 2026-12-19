@@ -39,7 +39,9 @@ T0 = datetime(2026, 12, 3, tzinfo=UTC)
 
 
 def _tf() -> r.Timeframes:
-    return r.Timeframes(fedramp_class="b", evaluation_hours=7 * 24, acceptance_hours=192 * 24, deadline_hours=lambda p, c: 720)
+    return r.Timeframes(
+        fedramp_class="b", evaluation_hours=7 * 24, acceptance_hours=192 * 24, deadline_hours=lambda p, c: 720
+    )
 
 
 def _docs(facts: list[r.ExposureFacts], start: datetime, end: datetime) -> r.Documents:
@@ -90,7 +92,11 @@ def _two_binaries_of_one_source(e: Estate, stable_id: str = "web-a") -> tuple[En
     host = _host_without_os(stable_id)
     devel = e.package("widget-devel", host, sources=("widget",))
     tools = e.package("widget-tools", host, sources=("widget",))
-    return host, e.finding(devel, host, f"{stable_id}-devel", detected=DETECTED), e.finding(tools, host, f"{stable_id}-tools", detected=DETECTED)
+    return (
+        host,
+        e.finding(devel, host, f"{stable_id}-devel", detected=DETECTED),
+        e.finding(tools, host, f"{stable_id}-tools", detected=DETECTED),
+    )
 
 
 def _resolve(finding: Entity) -> None:
@@ -99,7 +105,9 @@ def _resolve(finding: Entity) -> None:
 
 @pytest.fixture
 def algo(method_registry: Any) -> Any:
-    method_registry.register_method(scheme="algo", evaluator="algo", collector=("tests", "algo"), documented_defaults=())
+    method_registry.register_method(
+        scheme="algo", evaluator="algo", collector=("tests", "algo"), documented_defaults=()
+    )
     return method_registry
 
 
@@ -119,7 +127,9 @@ class TestEachKeyPart:
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-1")
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-5")
     @pytest.mark.spec("req-fedramp-20x-vdr-mapping-18")
-    def test_the_component_changes_when_the_hosts_operating_system_arrives(self, isolate_collector_registry: Any) -> None:  # noqa: F811
+    def test_the_component_changes_when_the_hosts_operating_system_arrives(
+        self, isolate_collector_registry: Any
+    ) -> None:  # noqa: F811
         """The field case: two per-binary exposures become one source exposure, and nothing is patched."""
         start = datetime.now(UTC) - timedelta(seconds=1)
         e = Estate()
@@ -140,7 +150,9 @@ class TestEachKeyPart:
         assert _marks() == {str(x.entity_id): {str(new.entity_id)} for x in old}
         assert {k: _counts(job)[k] for k in ("new", "closed", "superseded")} == {"new": 1, "closed": 2, "superseded": 2}
         assert "Superseded, not remediated: 2 of the closed" in summary_of(job)
-        assert superseded_exposures(db_alias="default") == {str(x.entity_id): frozenset({str(new.entity_id)}) for x in old}
+        assert superseded_exposures(db_alias="default") == {
+            str(x.entity_id): frozenset({str(new.entity_id)}) for x in old
+        }
 
         # The report: one open record, nothing remediated, the two old ones in no document.
         facts, docs = _report(start)
@@ -179,7 +191,9 @@ class TestEachKeyPart:
         assert len(docs.vdt["vulnerabilities"]) == 1 and _remediated(docs.mrh["activeVulnerabilities"]) == []
 
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-1")
-    def test_the_owner_changes_when_a_program_is_found_to_run_the_package(self, isolate_collector_registry: Any) -> None:  # noqa: F811
+    def test_the_owner_changes_when_a_program_is_found_to_run_the_package(
+        self, isolate_collector_registry: Any
+    ) -> None:  # noqa: F811
         from tap_plugin.fedramp_20x_vdr.tests.test_vdr_exposures import host_ref
 
         start = datetime.now(UTC) - timedelta(seconds=1)
@@ -197,7 +211,10 @@ class TestEachKeyPart:
         _edge(container, "RUNS_PROGRAM", program)
         _run(collector)
         (new,) = _open()
-        assert new.owner_kind == "program" and (new.component_ref, new.container_ref) == (old.component_ref, old.container_ref)
+        assert new.owner_kind == "program" and (new.component_ref, new.container_ref) == (
+            old.component_ref,
+            old.container_ref,
+        )
         assert _marks() == {str(old.entity_id): {str(new.entity_id)}}
         _facts, docs = _report(start)
         assert [row["providerTrackingId"] for row in docs.vdt["vulnerabilities"]] == [_tid(new)]
@@ -216,7 +233,9 @@ class TestEachKeyPart:
         collector = _collector()
         _run(collector)
         assert len(_open()) == 2
-        assert delete_edge_by_entity(Edge.objects.get(edge_type="RUNS_IMAGE__computing_core", from_entity_id=b.pk).entity_id).success
+        assert delete_edge_by_entity(
+            Edge.objects.get(edge_type="RUNS_IMAGE__computing_core", from_entity_id=b.pk).entity_id
+        ).success
         _run(collector)
         (kept,) = _open()
         (stopped,) = VdrExposure.objects.filter(status="closed")
@@ -228,7 +247,9 @@ class TestEachKeyPart:
 
 class TestRemediationIsStillRemediation:
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-2")
-    def test_a_resolved_finding_closes_its_exposure_unmarked_and_reports_remediated(self, isolate_collector_registry: Any) -> None:  # noqa: F811
+    def test_a_resolved_finding_closes_its_exposure_unmarked_and_reports_remediated(
+        self, isolate_collector_registry: Any
+    ) -> None:  # noqa: F811
         start = datetime.now(UTC) - timedelta(seconds=1)
         w = World()
         package = w.package("openssl")
@@ -270,7 +291,9 @@ class TestRemediationIsStillRemediation:
 
 class TestReopening:
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-4")
-    def test_an_exposure_that_reopens_loses_its_mark_and_its_next_close_is_judged_afresh(self, isolate_collector_registry: Any) -> None:  # noqa: F811
+    def test_an_exposure_that_reopens_loses_its_mark_and_its_next_close_is_judged_afresh(
+        self, isolate_collector_registry: Any
+    ) -> None:  # noqa: F811
         start = datetime.now(UTC) - timedelta(seconds=1)
         e = Estate()
         _host, _widget, _tools, f_widget, f_tools = e.scenario("web-c")
@@ -294,7 +317,9 @@ class TestReopening:
         _resolve(f_tools)
         _run(collector)
         _facts, docs = _report(start)
-        assert {row["providerTrackingId"] for row in _remediated(docs.vdt["vulnerabilities"])} == {_tid(x) for x in binaries}
+        assert {row["providerTrackingId"] for row in _remediated(docs.vdt["vulnerabilities"])} == {
+            _tid(x) for x in binaries
+        }
         assert set(docs.superseded) == {_tid(source)}
 
 
@@ -303,7 +328,9 @@ class TestClosedBeforeTheEdgeExisted:
     it from history, the same way, every time; the kept reports correct themselves on the next run."""
 
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-3")
-    def test_history_says_what_was_replaced_and_the_report_corrects_itself(self, isolate_collector_registry: Any) -> None:  # noqa: F811
+    def test_history_says_what_was_replaced_and_the_report_corrects_itself(
+        self, isolate_collector_registry: Any
+    ) -> None:  # noqa: F811
         start = datetime.now(UTC) - timedelta(seconds=1)
         collector = _collector()
         e = Estate()
@@ -337,7 +364,9 @@ class TestTheClockCarries:
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-6")
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-7")
     def test_the_successor_keeps_the_predecessors_evaluation_date_once_it_is_evaluated(
-        self, isolate_collector_registry: Any, algo: Any  # noqa: F811
+        self,
+        isolate_collector_registry: Any,
+        algo: Any,  # noqa: F811
     ) -> None:
         start = datetime.now(UTC) - timedelta(seconds=1)
         e = Estate()
@@ -357,7 +386,12 @@ class TestTheClockCarries:
         # Before a method evaluates the successor: unevaluated, with no rating, LEV or IRV taken from what it replaced.
         facts, docs = _report(start)
         (found,) = [f for f in facts if f.open]
-        assert (found.evaluated_at, found.pain, found.likely_exploitable, found.internet_reachable) == (None, None, None, None)
+        assert (found.evaluated_at, found.pain, found.likely_exploitable, found.internet_reachable) == (
+            None,
+            None,
+            None,
+            None,
+        )
         assert found.predecessor_evaluated_at == first and r.evaluation_completed_at(found) is None
         (row,) = docs.vdt["vulnerabilities"]
         assert "evaluationCompletedAt" not in row and "currentRating" not in row
@@ -379,7 +413,9 @@ class TestTheClockCarries:
 
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-6")
     def test_a_predecessor_whose_analysis_record_was_withdrawn_still_gives_its_evaluation_time(
-        self, isolate_collector_registry: Any, algo: Any  # noqa: F811
+        self,
+        isolate_collector_registry: Any,
+        algo: Any,  # noqa: F811
     ) -> None:
         """The KEV and EPSS action withdraws its record when an exposure closes, so the completion cannot be read again."""
         from tap_grid.services import delete_node
@@ -403,7 +439,14 @@ class TestTheClockCarries:
 class TestTheRecords:
     """The pure mapping (`report.records`), as a table."""
 
-    KEY = {"finding_source": "t", "finding_source_key": "k", "component_ref": "", "owner_kind": "none", "owner_ref": "", "container_ref": ""}
+    KEY = {
+        "finding_source": "t",
+        "finding_source_key": "k",
+        "component_ref": "",
+        "owner_kind": "none",
+        "owner_ref": "",
+        "container_ref": "",
+    }
 
     def _facts(self, **over: Any) -> r.ExposureFacts:
         base: dict[str, Any] = {
@@ -477,7 +520,9 @@ class TestTheRecords:
 class TestTheChain:
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-5")
     def test_predecessors_follow_a_chain_of_any_length_and_stop_on_a_loop(self) -> None:
-        chain = Supersession({"a": frozenset({"b"}), "b": frozenset({"c"}), "x": frozenset({"c"}), "c": frozenset({"a"})})
+        chain = Supersession(
+            {"a": frozenset({"b"}), "b": frozenset({"c"}), "x": frozenset({"c"}), "c": frozenset({"a"})}
+        )
         assert chain.of("a") == frozenset({"b"}) and chain.of("zz") == frozenset()
         assert chain.predecessors("c") == frozenset({"a", "b", "x"})
         assert chain.predecessors("b") == frozenset({"a", "c", "x"})
@@ -497,7 +542,12 @@ class TestTheChain:
         assert read_supersession(db_alias="default").predecessors(str(c.pk)) == frozenset({str(a.pk), str(b.pk)})
         facts, docs = _report(start)
         (last,) = [f for f in facts if f.open]
-        ids = {name: r.tracking_id(f.key) for f in facts for name in ("one", "two", "three") if f.key["component_ref"] == name}
+        ids = {
+            name: r.tracking_id(f.key)
+            for f in facts
+            for name in ("one", "two", "three")
+            if f.key["component_ref"] == name
+        }
         assert last.replaces == tuple(sorted((ids["one"], ids["two"])))
         assert docs.superseded == dict(sorted({ids["one"]: (ids["two"],), ids["two"]: (ids["three"],)}.items()))
         assert [row["providerTrackingId"] for row in docs.mrh["activeVulnerabilities"]] == [ids["three"]]
