@@ -1,6 +1,6 @@
 manifest_version = "0"
 plugin_version = "0.6.4" # x-release-please-version
-requires_tap = ">=0.8.0"  # fleet floor (tap#1760); first floored at 0.6.4 for the core run report (Q108/Q113): emit/run(ctx) and ctx.report
+requires_tap = ">=0.9.0"  # fleet floor (tap#1760); first floored at 0.6.4 for the core run report (Q108/Q113): emit/run(ctx) and ctx.report
 slug = "fedramp_20x_vdr"
 name = "TAP FedRAMP 20x VDR"
 description = "The normalized, per-exposure FedRAMP 20x Vulnerability Detection and Response PAIN of every evaluation method, what analyzers concluded about reachability and exploitability, the remediation timeframe tables as data, and the deadlines they imply."
