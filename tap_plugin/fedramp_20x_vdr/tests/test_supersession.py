@@ -7,6 +7,7 @@ Every value is invented (CVE-2099).
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -26,8 +27,11 @@ from tap_plugin.fedramp_20x_vdr.supersession import (
 )
 from tap_plugin.fedramp_20x_vdr.tests import grid as g
 from tap_plugin.fedramp_20x_vdr.tests._report import summary_of
-from tap_plugin.fedramp_20x_vdr.tests.test_source_exposure import C, Estate, _node, _open, isolate_collector_registry  # noqa: F401
+from tap_plugin.fedramp_20x_vdr.tests.test_source_exposure import C, Estate, _node, _open
 from tap_plugin.fedramp_20x_vdr.tests.test_vdr_exposures import World, _collector, _edge, _run
+
+from tap.pytest_harness import isolated_registry
+from tap_cares.registry import collector_registry
 
 from tap_grid.models import Edge, Entity
 from tap_grid.services import create_edge, delete_edge_by_entity, patch_node
@@ -104,6 +108,12 @@ def _resolve(finding: Entity) -> None:
 
 
 @pytest.fixture
+def isolate_collector_registry() -> Iterator[None]:
+    with isolated_registry(collector_registry):
+        yield
+
+
+@pytest.fixture
 def algo(method_registry: Any) -> Any:
     method_registry.register_method(
         scheme="algo", evaluator="algo", collector=("tests", "algo"), documented_defaults=()
@@ -129,7 +139,7 @@ class TestEachKeyPart:
     @pytest.mark.spec("req-fedramp-20x-vdr-mapping-18")
     def test_the_component_changes_when_the_hosts_operating_system_arrives(
         self, isolate_collector_registry: Any
-    ) -> None:  # noqa: F811
+    ) -> None:
         """The field case: two per-binary exposures become one source exposure, and nothing is patched."""
         start = datetime.now(UTC) - timedelta(seconds=1)
         e = Estate()
@@ -174,7 +184,7 @@ class TestEachKeyPart:
         assert "No changes" in summary_of(again)
 
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-1")
-    def test_the_component_changes_when_a_vendor_statement_arrives(self, isolate_collector_registry: Any) -> None:  # noqa: F811
+    def test_the_component_changes_when_a_vendor_statement_arrives(self, isolate_collector_registry: Any) -> None:
         start = datetime.now(UTC) - timedelta(seconds=1)
         e = Estate()
         e.scenario("web-b")
@@ -193,7 +203,7 @@ class TestEachKeyPart:
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-1")
     def test_the_owner_changes_when_a_program_is_found_to_run_the_package(
         self, isolate_collector_registry: Any
-    ) -> None:  # noqa: F811
+    ) -> None:
         from tap_plugin.fedramp_20x_vdr.tests.test_vdr_exposures import host_ref
 
         start = datetime.now(UTC) - timedelta(seconds=1)
@@ -221,7 +231,7 @@ class TestEachKeyPart:
         assert docs.superseded == {_tid(old): (_tid(new),)}
 
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-1")
-    def test_a_container_stops_while_another_still_runs_the_image(self, isolate_collector_registry: Any) -> None:  # noqa: F811
+    def test_a_container_stops_while_another_still_runs_the_image(self, isolate_collector_registry: Any) -> None:
         """Q263c: nothing was fixed, so the stopped container's exposure is superseded by the running one's."""
         start = datetime.now(UTC) - timedelta(seconds=1)
         w = World()
@@ -249,7 +259,7 @@ class TestRemediationIsStillRemediation:
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-2")
     def test_a_resolved_finding_closes_its_exposure_unmarked_and_reports_remediated(
         self, isolate_collector_registry: Any
-    ) -> None:  # noqa: F811
+    ) -> None:
         start = datetime.now(UTC) - timedelta(seconds=1)
         w = World()
         package = w.package("openssl")
@@ -269,7 +279,7 @@ class TestRemediationIsStillRemediation:
         assert "No changes" in summary_of(_run(collector)) and _marks() == {}
 
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-2")
-    def test_the_fix_after_a_re_key_is_reported_once_under_the_successor(self, isolate_collector_registry: Any) -> None:  # noqa: F811
+    def test_the_fix_after_a_re_key_is_reported_once_under_the_successor(self, isolate_collector_registry: Any) -> None:
         start = datetime.now(UTC) - timedelta(seconds=1)
         e = Estate()
         host, f_devel, f_tools = _two_binaries_of_one_source(e)
@@ -293,7 +303,7 @@ class TestReopening:
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-4")
     def test_an_exposure_that_reopens_loses_its_mark_and_its_next_close_is_judged_afresh(
         self, isolate_collector_registry: Any
-    ) -> None:  # noqa: F811
+    ) -> None:
         start = datetime.now(UTC) - timedelta(seconds=1)
         e = Estate()
         _host, _widget, _tools, f_widget, f_tools = e.scenario("web-c")
@@ -322,6 +332,47 @@ class TestReopening:
         }
         assert set(docs.superseded) == {_tid(source)}
 
+    @pytest.mark.spec("req-fedramp-20x-vdr-supersession-4")
+    def test_a_mark_left_on_an_open_exposure_never_hides_its_fix(self, isolate_collector_registry: Any) -> None:
+        """A run that reopened an exposure and failed before removing its mark leaves the mark on an open exposure. If the
+        finding is fixed before the next run, that run must remove the mark and the fix must read as remediated."""
+        start = datetime.now(UTC) - timedelta(seconds=1)
+        w = World()
+        package = w.package("openssl")
+        image = w.image_with(package)
+        w.container("a", image)
+        w.container("b", image)
+        finding = w.finding(package, "f1")
+        collector = _collector()
+        _run(collector)
+        one, other = _open()
+        create_edge(Entity.objects.get(pk=one.entity_id), Entity.objects.get(pk=other.entity_id), SUPERSEDED_EDGE)
+        _resolve(finding)
+        job = _run(collector)
+        assert _marks() == {} and _counts(job)["superseded_marks_removed"] == 1 and _counts(job)["superseded"] == 0
+        _facts, docs = _report(start)
+        assert len(_remediated(docs.vdt["vulnerabilities"])) == 2 and docs.superseded == {}
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-supersession-4")
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-15")
+    def test_an_edge_made_after_the_report_instant_does_not_change_that_instant(self) -> None:
+        """Remediated at the instant; reopened and closed superseded afterwards. The earlier instant still says remediated."""
+        found = g.finding("late-1", first_detected_at=DETECTED)
+        old = g.exposure(found, opened_at=DETECTED, component_ref="one")
+        new = g.exposure(found, opened_at=DETECTED, component_ref="two")
+        assert patch_node(ComplianceFinding.objects.get(entity=found).entity_id, {"status": "resolved"}).success
+        assert patch_node(old.pk, {"status": "closed"}).success
+        instant = datetime.now(UTC)
+        create_edge(old, new, SUPERSEDED_EDGE)
+
+        def at(when: datetime) -> r.ExposureFacts:
+            (facts,) = [f for f in exposure_facts("algo", when, db_alias="default") if f.key["component_ref"] == "one"]
+            return facts
+
+        assert at(instant).superseded_at is None
+        assert r.disposition(at(instant), instant, _tf()).value == r.REMEDIATED
+        assert at(datetime.now(UTC)).superseded_at is not None
+
 
 class TestClosedBeforeTheEdgeExisted:
     """Q263b: an exposure the released code closed has no edge. The collector may not read history, so the reader judges
@@ -330,7 +381,7 @@ class TestClosedBeforeTheEdgeExisted:
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-3")
     def test_history_says_what_was_replaced_and_the_report_corrects_itself(
         self, isolate_collector_registry: Any
-    ) -> None:  # noqa: F811
+    ) -> None:
         start = datetime.now(UTC) - timedelta(seconds=1)
         collector = _collector()
         e = Estate()
@@ -366,7 +417,7 @@ class TestTheClockCarries:
     def test_the_successor_keeps_the_predecessors_evaluation_date_once_it_is_evaluated(
         self,
         isolate_collector_registry: Any,
-        algo: Any,  # noqa: F811
+        algo: Any,
     ) -> None:
         start = datetime.now(UTC) - timedelta(seconds=1)
         e = Estate()
@@ -415,7 +466,7 @@ class TestTheClockCarries:
     def test_a_predecessor_whose_analysis_record_was_withdrawn_still_gives_its_evaluation_time(
         self,
         isolate_collector_registry: Any,
-        algo: Any,  # noqa: F811
+        algo: Any,
     ) -> None:
         """The KEV and EPSS action withdraws its record when an exposure closes, so the completion cannot be read again."""
         from tap_grid.services import delete_node
@@ -529,7 +580,7 @@ class TestTheChain:
         assert Supersession({}).predecessors("a") == frozenset()
 
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-5")
-    def test_a_twice_replaced_exposure_is_cited_by_the_last_successor(self, isolate_collector_registry: Any) -> None:  # noqa: F811
+    def test_a_twice_replaced_exposure_is_cited_by_the_last_successor(self, isolate_collector_registry: Any) -> None:
         """Per-binary, then per-source when the statement arrives, then per-binary again when it is withdrawn is a reopen;
         a true chain is made here by hand: a to b to c."""
         start = datetime.now(UTC) - timedelta(seconds=1)

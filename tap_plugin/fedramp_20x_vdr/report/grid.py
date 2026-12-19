@@ -518,15 +518,14 @@ def _with_supersession(
     """The facts with supersession applied (`req-fedramp-20x-vdr-supersession`), in the order built.
 
     An exposure is superseded at `generated_at` when it reads `closed` then and has a `SUPERSEDED_BY_EXPOSURE` edge to an
-    exposure this report holds. The edge is not cut at `generated_at` by its own creation time: it states a fact about the
-    closing, the closing is what is read as of the instant, and a filled-in edge is made long after the closing it
-    describes. A closed exposure with no edge (closed before the edge existed) is judged from the histories already read,
+    exposure this report holds. The edges are cut at `generated_at` like every other read (`-mapping-15`): the collector
+    writes an edge with the close it describes, so one made later describes a later close. A closed exposure with no edge (closed before the edge existed) is judged from the histories already read,
     cut at `generated_at`. Each exposure that is not superseded is given what it replaced: every superseded exposure
     before it in the chain.
     """
     from dataclasses import replace
 
-    marks = dict(read_supersession(db_alias=db_alias).successors)
+    marks = dict(read_supersession(db_alias=db_alias, as_of=generated_at).successors)
     judged = judge_from_history(
         (x for x in closed_now if x in built and x not in marks),
         db_alias=db_alias, exposure_history=exposure_history, finding_history=finding_history,

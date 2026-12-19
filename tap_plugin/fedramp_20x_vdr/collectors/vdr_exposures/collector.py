@@ -176,7 +176,7 @@ class VdrExposuresCollector(CollectorBase):
         top_up, moved = self._top_up(desired, held, set(new))
         # req-fedramp-20x-vdr-supersession: which closes replace, and which marks are stale.
         superseding = self._superseding(close, held, linked, reach_keys_of)
-        stale = self._stale_marks(held, set(reopen), set(close))
+        stale = self._stale_marks(held, set(reopen), superseding)
 
         self._warn(ctx, implied)
         open_count = len(desired)
@@ -404,15 +404,28 @@ class VdrExposuresCollector(CollectorBase):
                 out[key] = sorted(successors)
         return out
 
-    def _stale_marks(self, held: dict[Key, Any], reopen: set[Key], close: set[Key]) -> list[tuple[str, str]]:
-        """``(from, to)`` of every ``SUPERSEDED_BY_EXPOSURE`` edge from an exposure that is open after this run (open and
-        not closing, or reopening). An open exposure is not superseded, and its next close is judged afresh
-        (``-supersession-4``)."""
+    def _stale_marks(
+        self, held: dict[Key, Any], reopen: set[Key], superseding: dict[Key, list[Key]]
+    ) -> list[tuple[str, str]]:
+        """``(from, to)`` of every ``SUPERSEDED_BY_EXPOSURE`` edge that describes an earlier close of an exposure that is
+        open now, or reopens in this run. An open exposure is not superseded, and its next close is judged afresh
+        (``-supersession-4``).
+
+        An exposure that is open and closes in this run is included: a mark left on it (a run that reopened it and failed
+        before this delete) would make a fix read as superseded. Only the marks this run's close writes itself are kept:
+        those to a held successor it names.
+        """
         marks = read_supersession(db_alias=self.db_alias).successors
         if not marks:
             return []
-        open_after = {str(x.entity_id) for k, x in held.items() if (x.status == "open" and k not in close) or k in reopen}
-        return sorted((old, new) for old, successors in marks.items() if old in open_after for new in successors)
+        out: list[tuple[str, str]] = []
+        for key, exposure in held.items():
+            old = str(exposure.entity_id)
+            if old not in marks or not (exposure.status == "open" or key in reopen):
+                continue
+            keep = {str(held[k].entity_id) for k in superseding.get(key, ()) if k in held}
+            out.extend((old, new) for new in marks[old] if new not in keep)
+        return sorted(out)
 
     def _stale_documents(self, stale: list[tuple[str, str]]) -> list[dict[str, Any]]:
         """The marks removed from open exposures, after every other write, in batches of at most ``CHUNK_ROWS``."""

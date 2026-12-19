@@ -65,17 +65,34 @@ class Supersession:
         return frozenset(seen)
 
 
-def read_supersession(*, db_alias: str) -> Supersession:
-    """Every live `SUPERSEDED_BY_EXPOSURE` edge. There is one per replaced exposure and successor, so the read is small."""
-    from tap_grid.gryphon import read_scope
+def read_supersession(*, db_alias: str, as_of: datetime | None = None) -> Supersession:
+    """Every live `SUPERSEDED_BY_EXPOSURE` edge. There is one per replaced exposure and successor, so the read is small.
 
-    found: dict[str, set[str]] = defaultdict(set)
-    for old, new in (
-        read_scope.edge_relation(read_scope.DEFAULT_SCOPE, db_alias=db_alias)
+    With `as_of`, an edge made after it is left out. The collector writes the edge with the close it describes, so an
+    edge made after an instant describes a later close than the one a reader of that instant sees
+    (`req-fedramp-20x-vdr-mapping-15`).
+    """
+    from tap_grid.gryphon import read_scope
+    from tap_grid.models import Entity
+
+    rows = [
+        (str(edge), str(old), str(new))
+        for edge, old, new in read_scope.edge_relation(read_scope.DEFAULT_SCOPE, db_alias=db_alias)
         .filter(edge_type=SUPERSEDED_EDGE)
-        .values_list("from_entity_id", "to_entity_id")
-    ):
-        found[str(old)].add(str(new))
+        .values_list("entity_id", "from_entity_id", "to_entity_id")
+    ]
+    late: set[str] = set()
+    if as_of is not None and rows:
+        late = {
+            str(pk)
+            for pk in Entity.objects.using(db_alias)
+            .filter(pk__in=[edge for edge, _old, _new in rows], created_at__gt=as_of)
+            .values_list("pk", flat=True)
+        }
+    found: dict[str, set[str]] = defaultdict(set)
+    for edge, old, new in rows:
+        if edge not in late:
+            found[old].add(new)
     return Supersession({old: frozenset(new) for old, new in found.items()})
 
 
