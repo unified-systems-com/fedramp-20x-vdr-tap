@@ -247,3 +247,102 @@ class TestRun:
         assert _records()[str(x.pk)].likely_exploitable is True  # the action still writes its own
         got = resolve_exploitability([str(x.pk)])[str(x.pk)]
         assert (got.value, got.analyzers) == (False, ("person:alice",))
+
+
+SUPERSEDED = "SUPERSEDED_BY_EXPOSURE__fedramp_20x_vdr"
+
+
+def _replaced(key: str, cve: str) -> tuple[Entity, Entity]:
+    """Two exposures of one open finding with KEV and EPSS readings: the one to be replaced, and its successor."""
+    f = finding(key, first_detected_at="2026-11-01T00:00:00+00:00")
+    vuln = node(VULN, {"vuln_id": cve, "title": cve, "kev": True, "epss_score": 0.01, "epss_date": "2026-12-01"})
+    create_edge(f, vuln, "CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core")
+    return exposure(f), exposure(f, container_ref="successor")
+
+
+class TestSuperseded:
+    """Issue# 133 - fedramp-20x-vdr-tap: a replaced exposure keeps its record, so its completion can be read again."""
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-kev-epss-8")
+    def test_a_superseded_exposure_keeps_its_record_and_a_plainly_closed_one_does_not(self, seeded: Any) -> None:
+        old, new = _replaced("k1", "CVE-2099-0001")
+        fixed = _exposed("k2", "CVE-2099-0002", kev=False, epss=0.05)
+        config = _configure()
+        _run(seeded, config)
+        first = {x: (r.entity_id, r.entity.version, r.analyzed_at) for x, r in _records().items()}
+        assert set(first) == {str(old.pk), str(new.pk), str(fixed.pk)}
+
+        assert patch_node(old.pk, {"status": "closed"}).success
+        create_edge(old, new, SUPERSEDED)
+        assert patch_node(fixed.pk, {"status": "closed"}).success
+        job = _run(seeded, config)
+        counts = job.report["counts"]["component"]
+        assert (counts["records_withdrawn"], counts["records_kept_superseded"], counts["records_sent"]) == (1, 1, 0)
+        after = _records()
+        assert str(fixed.pk) not in after
+        kept = after[str(old.pk)]
+        assert (kept.entity_id, kept.entity.version, kept.analyzed_at) == first[str(old.pk)]
+
+        # A second run changes nothing, and still counts the record it keeps.
+        counts = _run(seeded, config).report["counts"]["component"]
+        assert (counts["records_withdrawn"], counts["records_kept_superseded"], counts["records_sent"]) == (0, 1, 0)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-kev-epss-8")
+    def test_a_mark_on_an_exposure_that_is_not_closed_keeps_nothing(self, seeded: Any) -> None:
+        """The edge says superseded at the last close. An open exposure whose reading went missing is withdrawn."""
+        from tap_plugin.compliance_core.models import ComplianceVulnerability
+
+        old, new = _replaced("k1", "CVE-2099-0001")
+        config = _configure()
+        _run(seeded, config)
+        create_edge(old, new, SUPERSEDED)  # a stale mark: the exposure is open
+        vuln = ComplianceVulnerability.objects.get(vuln_id="CVE-2099-0001")
+        assert patch_node(vuln.entity_id, {"kev": None}).success
+        counts = _run(seeded, config).report["counts"]["component"]
+        assert (counts["records_withdrawn"], counts["records_kept_superseded"]) == (2, 0)
+        assert _records() == {}
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-kev-epss-8")
+    def test_a_superseded_exposure_that_reopens_is_re_sent(self, seeded: Any) -> None:
+        old, new = _replaced("k1", "CVE-2099-0001")
+        config = _configure()
+        _run(seeded, config)
+        version = _records()[str(old.pk)].entity.version
+        assert patch_node(old.pk, {"status": "closed"}).success
+        create_edge(old, new, SUPERSEDED)
+        _run(seeded, config)
+        assert patch_node(old.pk, {"status": "open", "opened_at": "2099-01-01T00:00:00+00:00"}).success
+        counts = _run(seeded, config).report["counts"]["component"]
+        assert (counts["records_sent"], counts["records_kept_superseded"]) == (1, 0)
+        assert _records()[str(old.pk)].entity.version > version
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-kev-epss-8")
+    @pytest.mark.spec("req-fedramp-20x-vdr-supersession-6")
+    def test_the_successor_reads_the_true_completion_not_the_evaluation_time(
+        self, seeded: Any, method_registry: Any
+    ) -> None:
+        """The completion is the latest of the three times. Here the action's record is the latest, after `evaluated_at`."""
+        from datetime import UTC, datetime, timedelta
+
+        from tap_plugin.fedramp_20x_vdr.report.grid import exposure_facts
+        from tap_plugin.fedramp_20x_vdr.tests import grid as g
+
+        method_registry.register_method(
+            scheme="algo", evaluator="algo", collector=("tests", "algo"), documented_defaults=()
+        )
+        old, new = _replaced("k1", "CVE-2099-0001")
+        backed = "2026-11-05T00:00:00+00:00"
+        evaluated = g.evaluation(old, "algo", pain="N4", evaluator="algo", evaluated_at=backed)
+        g.back_with_input(evaluated, "pain")
+        g.reachability(old, False, analyzed_at=backed)
+        config = _configure()
+        _run(seeded, config)
+        completed = _records()[str(old.pk)].analyzed_at
+        assert completed > datetime.fromisoformat(backed)
+
+        assert patch_node(old.pk, {"status": "closed"}).success
+        create_edge(old, new, SUPERSEDED)
+        _run(seeded, config)
+        facts = exposure_facts("algo", datetime.now(UTC) + timedelta(seconds=1), db_alias="default")
+        (found,) = [f for f in facts if f.open]
+        assert found.predecessor_evaluated_at == completed
