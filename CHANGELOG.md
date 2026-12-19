@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.4](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.6.3...v0.6.4) (2026-12-19)
+
+
+### Bug Fixes
+
+* **kev_epss:** keep the exploitability record on a superseded exposure ([8d61c7a](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/8d61c7a81cbf1d033da3d74a8fe5d673e2b3747b))
+* **kev_epss:** keep the exploitability record on a superseded exposure ([64a7d0d](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/64a7d0d9476f7d938a1347dc5301939ce783f75b))
+
 ## [0.6.3](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.6.2...v0.6.3) (2026-12-19)
 
 
