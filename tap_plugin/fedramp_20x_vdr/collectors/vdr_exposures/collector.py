@@ -186,11 +186,14 @@ class VdrExposuresCollector(CollectorBase):
             report.info(_SITE_NOTHING_TO_DO, "NOTHING_TO_DO", summary)
             return
 
-        docs = self._documents(
+        # Stale marks go first: a close must never commit while an earlier close's mark is still on the exposure, or a
+        # fix would read as superseded if the delete then failed. Removed early, the worst a failed run leaves is an
+        # exposure with no mark, which a reader judges from history.
+        docs = self._stale_documents(stale)
+        docs += self._documents(
             desired, held, new, reopen, close, top_up, opened_at=datetime.now(UTC).isoformat(), superseding=superseding
         )
         docs += self._move_documents(moved)
-        docs += self._stale_documents(stale)
         for document in docs:
             # In order, closes last: a refused batch raises and stops the run, so a failure leaves an exposure open
             # (the worst case) rather than closed (reported remediated). What committed stays; the next run sends the rest.
@@ -428,7 +431,7 @@ class VdrExposuresCollector(CollectorBase):
         return sorted(out)
 
     def _stale_documents(self, stale: list[tuple[str, str]]) -> list[dict[str, Any]]:
-        """The marks removed from open exposures, after every other write, in batches of at most ``CHUNK_ROWS``."""
+        """The marks removed from open exposures, before every other write, in batches of at most ``CHUNK_ROWS``."""
         from tap_grid.grift.upgrade import build_header
 
         from ...chunking import CHUNK_ROWS

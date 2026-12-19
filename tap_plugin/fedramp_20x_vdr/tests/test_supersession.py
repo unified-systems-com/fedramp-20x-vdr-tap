@@ -348,8 +348,26 @@ class TestReopening:
         one, other = _open()
         create_edge(Entity.objects.get(pk=one.entity_id), Entity.objects.get(pk=other.entity_id), SUPERSEDED_EDGE)
         _resolve(finding)
+        # The mark is removed before any close is sent: a run that fails at the closes leaves no closed exposure marked.
+        from tap_plugin.fedramp_20x_vdr.collectors.vdr_exposures.collector import VdrExposuresCollector
+
+        sent: list[str] = []
+        real = VdrExposuresCollector._batch
+
+        def refuse_closes(nodes: Any, *args: Any) -> Any:
+            if any(n["node"]["status"] == "closed" for n in nodes):
+                sent.append("close")
+                batch = real(nodes, *args)
+                batch["nodes"][0]["node"]["status"] = "not-a-status"  # refused by the importer
+                return batch
+            return real(nodes, *args)
+
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setattr(VdrExposuresCollector, "_batch", staticmethod(refuse_closes))
+            _run(collector, ok=False)
+        assert sent == ["close"] and _marks() == {} and len(_open()) == 2
         job = _run(collector)
-        assert _marks() == {} and _counts(job)["superseded_marks_removed"] == 1 and _counts(job)["superseded"] == 0
+        assert _marks() == {} and _counts(job)["superseded_marks_removed"] == 0 and _counts(job)["superseded"] == 0
         _facts, docs = _report(start)
         assert len(_remediated(docs.vdt["vulnerabilities"])) == 2 and docs.superseded == {}
 
