@@ -1,0 +1,17 @@
+{
+  "slug": "SUPERSEDED_BY_EXPOSURE__fedramp_20x_vdr",
+  "name": "Superseded By Exposure",
+  "description": "A closed VDR exposure was replaced, not remediated: when it closed, one of its findings was still open and this other, open exposure exposed that finding (the exposure's key changed, or a container stopped while another runs the same image). The exposure collector is the only writer: it writes the edge with the close and removes it when the exposure is open again. An exposure closed before the edge existed has none: the collector may not read history, so a reader judges those from history instead. The report leaves a superseded exposure out and never calls it remediated (req-fedramp-20x-vdr-supersession). It carries no properties.",
+  "sources": [
+    "fedramp_20x_vdr__vdr_exposure"
+  ],
+  "targets": [
+    "fedramp_20x_vdr__vdr_exposure"
+  ],
+  "identity": {
+    "discriminators": []
+  },
+  "default_dimensions": {
+    "fedramp.rule": "vdr"
+  }
+}

@@ -38,6 +38,9 @@ RUNS_IN_CONTAINER__fedramp_20x_vdr = "edges/RUNS_IN_CONTAINER__fedramp_20x_vdr.e
 OWNED_BY_PROGRAM__fedramp_20x_vdr = "edges/OWNED_BY_PROGRAM__fedramp_20x_vdr.edge.json"
 OWNED_BY_HOST__fedramp_20x_vdr = "edges/OWNED_BY_HOST__fedramp_20x_vdr.edge.json"
 HEADS_VDR_REPORT__fedramp_20x_vdr = "edges/HEADS_VDR_REPORT__fedramp_20x_vdr.edge.json"
+# A closed exposure that was replaced, not remediated, names each exposure that replaced it
+# (req-fedramp-20x-vdr-supersession; Issue# 128 - fedramp-20x-vdr-tap).
+SUPERSEDED_BY_EXPOSURE__fedramp_20x_vdr = "edges/SUPERSEDED_BY_EXPOSURE__fedramp_20x_vdr.edge.json"
 # An analysis record's one target, most specific first, and its optional audit citation (Q199b, Q201d).
 ANALYZES_EXPOSURE__fedramp_20x_vdr = "edges/ANALYZES_EXPOSURE__fedramp_20x_vdr.edge.json"
 ANALYZES_PROGRAM__fedramp_20x_vdr = "edges/ANALYZES_PROGRAM__fedramp_20x_vdr.edge.json"

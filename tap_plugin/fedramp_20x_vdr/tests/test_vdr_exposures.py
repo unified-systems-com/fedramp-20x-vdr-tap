@@ -234,7 +234,10 @@ class TestEqualsTheReach:
         assert "3 new exposure" in summary_of(job)
         # req-fedramp-20x-vdr-collector-10: no scopes, and the run's own counts on the report.
         assert job.report["scopes_declared"] == "none"
-        assert job.report["counts"]["component"] == {"new": 3, "closed": 0, "reopened": 0, "edges_added": 0, "edges_moved": 0, "open": 3}
+        assert job.report["counts"]["component"] == {
+            "new": 3, "closed": 0, "reopened": 0, "edges_added": 0, "edges_moved": 0, "open": 3,
+            "superseded": 0, "superseded_marks_removed": 0,
+        }  # fmt: skip
 
     @pytest.mark.spec("req-fedramp-20x-vdr-exposure-3")
     def test_a_finding_with_no_carrier_is_one_none_exposure_with_only_its_finding_edge(

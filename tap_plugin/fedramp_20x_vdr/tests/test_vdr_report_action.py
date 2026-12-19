@@ -842,3 +842,56 @@ def test_nothing_written_after_generated_at_changes_that_instants_facts() -> Non
     patch(x_rated, {"opened_at": "2026-12-01T00:00:00+00:00"})
 
     assert facts(instant) == before
+
+
+class TestSupersededRun:
+    """Q263a and Q264e: a superseded record is in no document; the run counts it, and says how many the last kept
+    historical document still called Remediated. No period is re-issued."""
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-18")
+    @pytest.mark.spec("req-fedramp-20x-vdr-supersession-8")
+    def test_the_run_counts_them_and_names_the_earlier_remediated_once(self, seeded: Any, monkeypatch: Any) -> None:
+        from tap_plugin.fedramp_20x_vdr.report.records import tracking_id
+        from tap_plugin.fedramp_20x_vdr.supersession import SUPERSEDED_EDGE
+
+        f = finding("super-1", first_detected_at="2026-11-01T00:00:00+00:00")
+        # `old` is made closed and holds no earlier open version, so history cannot judge it: only the edge can.
+        old = exposure(f, status="closed", component_ref="binary")
+        new = exposure(f, component_ref="source")
+        ids = {
+            name: tracking_id({k: str(getattr(vdr.VdrExposure.objects.get(entity=x), k) or "") for k in (
+                "finding_source", "finding_source_key", "component_ref", "owner_kind", "owner_ref", "container_ref")})
+            for name, x in (("old", old), ("new", new))
+        }  # fmt: skip
+        _ready_self_test(monkeypatch)
+        config = _configure()
+
+        # As released: the old exposure is reported Remediated beside the open one, and that document is kept.
+        first = _run(seeded, config)
+        assert (first.status, first.conclusion) == ("complete", "complete"), first.report
+        before = _body(_reports(first)["mrh"])
+        assert {d["providerTrackingId"]: d.get("finalDisposition") for d in before["activeVulnerabilities"]} == {
+            ids["old"]: "Remediated", ids["new"]: None,
+        }  # fmt: skip
+        assert "superseded" not in json.dumps(first.report)
+
+        create_edge(old, new, SUPERSEDED_EDGE)
+        second = _run(seeded, config)
+        assert (second.status, second.conclusion) == ("complete", "complete"), second.report
+        reports = _reports(second)
+        for kind in ("vdt", "avi", "mrh"):
+            assert ids["old"] not in {d["providerTrackingId"] for d in _body(reports[kind]).get("activeVulnerabilities", [])}
+        after = _body(reports["mrh"])
+        assert [d["providerTrackingId"] for d in after["activeVulnerabilities"]] == [ids["new"]]
+        assert ids["old"] in after["activeVulnerabilities"][0]["supplementaryRiskInformation"]
+        assert reports["mrh"].record_count == 1
+        assert (
+            "1 superseded record(s) left out (replaced, not remediated), 1 of them reported Remediated in the last kept "
+            "historical document"
+        ) in json.dumps(second.report)
+        # The first run's file is as issued.
+        assert _body(_reports(first)["mrh"]) == before
+
+        third = _run(seeded, config)
+        text = json.dumps(third.report)
+        assert "1 superseded record(s) left out (replaced, not remediated)" in text and "of them reported" not in text

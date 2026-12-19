@@ -17,7 +17,8 @@ from typing import Any
 from ..analysis import changed_after, resolve_exploitability, resolve_reachability
 from ..deadlines import acceptance_hours, deadline_hours, evaluation_hours
 from ..evaluations import backed_pain
-from .records import ExceptionFacts, ExposureFacts, Timeframes
+from ..supersession import Supersession, judge_from_history, read_supersession
+from .records import ExceptionFacts, ExposureFacts, Timeframes, tracking_id
 
 EXPOSURE_TYPE = "fedramp_20x_vdr__vdr_exposure"
 EVALUATION_TYPE = "fedramp_20x_vdr__vdr_evaluation"
@@ -303,7 +304,7 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
     if not exposures:
         return []
     # Vendor VEX statements (req-fedramp-20x-vdr-vex): the same join the reach makes, on the open exposures' reach rows.
-    # A closed exposure's finding is no longer in the reach, and is reported remediated, so it cites none.
+    # A closed exposure is not in the reach (it is reported remediated, or left out as superseded), so it cites none.
     from ..exposures import open_exposure_rows
 
     vex_of = {row["exposure_id"]: tuple(row.get("vex") or ()) for row in open_exposure_rows(db_alias)}
@@ -386,7 +387,9 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
     exploit_of = resolve_exploitability(sorted(exposures), db_alias=db_alias, as_of=generated_at, opened_at=opened_of)
     pain_history = grid_histories(evaluation_of.values(), ["pain"], as_of=generated_at)
 
-    out: list[ExposureFacts] = []
+    built: dict[str, ExposureFacts] = {}
+    closed_now: set[str] = set()  # the exposures that read `closed` at generated_at
+    completed_of: dict[str, datetime] = {}  # when each exposure's evaluation was complete, as far as it can be read now
     for xid, x in exposures.items():
         fids = sorted(f for f in findings_of.get(xid, ()) if f in findings)
         if not fids:
@@ -404,10 +407,19 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
         completed_at = None
         if evaluation is not None and pain is not None and reach.value is not None and exploit.value is not None:
             completed_at = max(t for t in (evaluation.evaluated_at, reach.analyzed_at, exploit.analyzed_at) if t)
+        if completed_at is not None:
+            completed_of[xid] = completed_at
+        elif evaluation is not None and pain is not None and evaluation.evaluated_at is not None:
+            # For a replaced exposure only (read below). An analysis record of a closed exposure may have been
+            # withdrawn since (the KEV and EPSS action withdraws its own), so its completion cannot always be read
+            # again; the time its method backed PAIN stands for it. That is never later than the completion was.
+            completed_of[xid] = evaluation.evaluated_at
         if not exposure_history.get(xid):
             continue  # recorded only after generated_at: it did not exist at this report's instant
         status_of = {f: finding_at[f]["status"] for f in fids}
         exposure_closed = _value_at(exposure_history[xid], "status", x.status) == "closed"
+        if exposure_closed:
+            closed_now.add(xid)
         # Open while any of its findings is (a source exposure's binaries share one vulnerability on one runner).
         finding_open = any(status not in ("resolved", WITHDRAWN_STATUS) for status in status_of.values())
         is_open = not exposure_closed and finding_open
@@ -459,7 +471,7 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
         pain_versions = tuple(
             (at, vals.get("pain")) for at, vals in pain_history.get(evaluation_of.get(xid, ""), []) if "pain" in vals
         )
-        out.append(
+        built[xid] = (
             ExposureFacts(
                 key={f: str(_at(VdrExposure, exposure_history[xid], f, getattr(x, f)) or "") for f in _KEY},
                 open=is_open,
@@ -486,6 +498,62 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
                 epss_score=max((v.epss_score for v in epss), default=None),
                 epss_date=max((v.epss_date for v in epss if v.epss_date), default=None),
                 vex=vex_of.get(xid, ()),
+            )
+        )
+    return _with_supersession(
+        built, closed_now, completed_of, exposure_history, finding_history, generated_at, db_alias=db_alias
+    )
+
+
+def _with_supersession(
+    built: dict[str, ExposureFacts],
+    closed_now: set[str],
+    completed_of: dict[str, datetime],
+    exposure_history: dict[str, list[tuple[datetime, dict[str, Any]]]],
+    finding_history: dict[str, list[tuple[datetime, dict[str, Any]]]],
+    generated_at: datetime,
+    *,
+    db_alias: str,
+) -> list[ExposureFacts]:
+    """The facts with supersession applied (`req-fedramp-20x-vdr-supersession`), in the order built.
+
+    An exposure is superseded at `generated_at` when it reads `closed` then and has a `SUPERSEDED_BY_EXPOSURE` edge to an
+    exposure this report holds. The edges are cut at `generated_at` like every other read (`-mapping-15`): the collector
+    writes an edge with the close it describes, so one made later describes a later close. A closed exposure with no edge (closed before the edge existed) is judged from the histories already read,
+    cut at `generated_at`. Each exposure that is not superseded is given what it replaced: every superseded exposure
+    before it in the chain.
+    """
+    from dataclasses import replace
+
+    marks = dict(read_supersession(db_alias=db_alias, as_of=generated_at).successors)
+    judged = judge_from_history(
+        (x for x in closed_now if x in built and x not in marks),
+        db_alias=db_alias, exposure_history=exposure_history, finding_history=finding_history,
+    )  # fmt: skip
+    marks.update({old: frozenset(new) for old, new in judged.items()})
+    supersession = Supersession(marks)
+    superseded = {x for x in built if x in closed_now and any(s in built for s in supersession.of(x))}
+    out: list[ExposureFacts] = []
+    for xid, facts in built.items():
+        if xid in superseded:
+            out.append(
+                replace(
+                    facts,
+                    superseded_at=_latest_into(exposure_history[xid], "status", {"closed"}) or generated_at,
+                    superseded_by=tuple(sorted(tracking_id(built[s].key) for s in supersession.of(xid) if s in built)),
+                )
+            )
+            continue
+        before = sorted(p for p in supersession.predecessors(xid) if p in superseded)
+        if not before:
+            out.append(facts)
+            continue
+        out.append(
+            replace(
+                facts,
+                replaces=tuple(sorted(tracking_id(built[p].key) for p in before)),
+                predecessor_evaluated_at=min((completed_of[p] for p in before if p in completed_of), default=None),
+                predecessor_pain_versions=tuple(built[p].pain_versions for p in before if built[p].pain_versions),
             )
         )
     return out
