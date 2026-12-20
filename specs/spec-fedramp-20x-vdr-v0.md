@@ -270,6 +270,8 @@ Two nearby texts are not the basis. VDR-CSO-SIR (Sampling, a MAY) lets a provide
 
 It is data on the grid for four reasons. The exposure collector has no settings today (`RUN_CONFIGURATION = NOT_CONFIGURABLE`), and giving it some would change how every existing deployment configures and schedules it, option on or off. A declaration needs a rationale and a history, which a node has. A bundle or an action can write one, so an instance can ship its groupings as data. And a later analyzer that derives fleets writes the same node.
 
+**Trust.** The boundary is the one an analysis record has (`req-fedramp-20x-vdr-reachability`, Trust): whoever can write to the grid can write a declaration, and `declared_by` is asserted, not proven. A declaration changes what is reported more than one analysis record does, so it is made visible instead: the node's history holds every change and who made it; every exposure run's report names each declaration in force, the groups it covers and how many exposures it consolidated; and each consolidated record says in the report that it stands for a group. A capability of this plugin's own for declaring, and authenticated writes, join `req-fedramp-20x-vdr-method-auth` (Backlog). Whether that is enough before this is built is open question 12.
+
 **What is consolidated.** A reach row (`req-fedramp-20x-vdr-reach`) is consolidated when all of these hold: it has no container; its host is a member of exactly one host group a declaration covers; and its finding concerns one vulnerability. Its exposure is then keyed
 
 `(finding source, the vulnerability's vuln_id, component_ref, "host_group", the host group's reference, "")`
@@ -325,6 +327,7 @@ Each is open with the owner; the design above states the proposed answer.
 9. **Exceptions.** In force only when every open member finding is covered (proposed). A new machine then un-covers the group until its finding is covered too; an exception scoped to a host group would avoid that and belongs to compliance_core.
 10. **What the report says about members.** The member host count in the supplementary text and no names (proposed), or nothing.
 11. **Partial remediation.** `Remediated` only when every member is fixed, with progress shown as the member count (proposed), or a PAIN reduction event when some share of the members is fixed.
+12. **Who may declare.** Any grid writer, made visible through history and every run's report, as analysis records are (proposed), or a capability of this plugin's own that a declaration write must hold, which core does not offer to plugins today.
 
 #### Acceptance Criteria
 
@@ -341,6 +344,7 @@ Each is open with the owner; the design above states the proposed answer.
 | req-fedramp-20x-vdr-grouping-9 | The Worst Member Decides | Proposed | The base's helper returns the highest of the members' ratings and the member that decided; a consolidated exposure no method has rated reads N5. It resolves internet-reachable when any member does, and a record on the exposure itself decides over the members. | Open question 7. |
 | req-fedramp-20x-vdr-grouping-10 | An Exception Covers Every Member | Proposed | An exception covering two of three open member findings is not in force for the exposure; one covering all three is. | Open question 9. |
 | req-fedramp-20x-vdr-grouping-11 | One Record, No Host Named | Proposed | The three documents hold one record for a consolidated exposure. Its `supplementaryRiskInformation` gives the member host count and names no host; its `providerTrackingId` is the same before and after a member is replaced. | VER-RPT-NID. Open question 10. |
+| req-fedramp-20x-vdr-grouping-12 | Every Run Names Its Declarations | Proposed | The exposure run's report lists each declaration in force with its name, the host groups it covers and the number of exposures it consolidated. A declaration added, changed or removed since the last run is in the node's history with the actor that wrote it. | Found in review of PR# 141 - fedramp-20x-vdr-tap. Open question 12. |
 
 ### Evaluation
 ----
