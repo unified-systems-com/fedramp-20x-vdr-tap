@@ -38,6 +38,7 @@ SETTINGS = {
     "fedramp_class": "b",
     "scheme": "algo",
     "reporting_start": "2026-01-01T00:00:00Z",
+    "consolidate_host_groups": [],
 }
 EVALUATED = {"evaluator": "algo", "evaluated_at": "2026-11-29T09:00:00+00:00"}
 
@@ -161,7 +162,7 @@ def test_registered_and_declared(seeded: Any) -> None:
 
     cls = get_action(KEY)
     assert cls is VdrReportAction and seeded.action_registry == KEY
-    assert cls.ACTION_VERSION == 1 and cls.CONFIG_SCHEMA_VERSION == 1 and cls.SECRETS is NO_SECRETS
+    assert cls.ACTION_VERSION == 1 and cls.CONFIG_SCHEMA_VERSION == 2 and cls.SECRETS is NO_SECRETS
     assert cls.OVERLAP_WITHIN_CONFIGURATION is False
     assert sorted(cls.CONFIG_SCHEMA["required"]) == sorted(SETTINGS)
 
@@ -668,10 +669,11 @@ def test_the_configuration_takes_the_class_in_either_case() -> None:
     from tap_plugin.fedramp_20x_vdr.actions.vdr_report import action as module
 
     settings = {"fedramp_id": "FR1", "certification_package_overview_uri": "https://example.com/p", "fedramp_class": "C",
-                "scheme": "algo", "reporting_start": "2026-01-01T00:00:00Z"}  # fmt: skip
+                "scheme": "algo", "reporting_start": "2026-01-01T00:00:00Z", "consolidate_host_groups": []}  # fmt: skip
     jsonschema.validate(settings, module.CONFIG_SCHEMA)
     assert module._settings(settings)["fedramp_class"] == "c"  # noqa: SLF001
-    assert module.VdrReportAction.CONFIG_SCHEMA_VERSION == 1
+    # Version 2 is `consolidate_host_groups` (req-fedramp-20x-vdr-grouping); the class in either case raised none.
+    assert module.VdrReportAction.CONFIG_SCHEMA_VERSION == 2
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({**settings, "fedramp_class": "E"}, module.CONFIG_SCHEMA)
 

@@ -13,7 +13,7 @@ import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from ..levels import exposure_column
@@ -74,6 +74,9 @@ class ExceptionFacts:
     justification: str | None
     description: str
     in_force_since: datetime
+    #: The exception's natural key, `(source, source_key)`: what a consolidated record's id names as the thing that made
+    #: it accepted (`req-fedramp-20x-vdr-grouping`). Empty when the caller did not read it; such a record is not consolidated.
+    key: tuple[str, str] = ("", "")
 
 
 @dataclass(frozen=True)
@@ -128,6 +131,10 @@ class ExposureFacts:
     predecessor_evaluated_at: datetime | None = None
     #: The PAIN history of each replaced exposure's evaluation, one sequence each; only their reductions are used (Q264d).
     predecessor_pain_versions: tuple[tuple[tuple[datetime, str | None], ...], ...] = ()
+    #: The host groups the report configuration names that the exposure's one host is a member of at the report instant,
+    #: each `(host_group_type, stable_id)`. Empty when no group is named, the exposure has a container or no single host,
+    #: or its host is in none. Exactly one makes the record a candidate for consolidation (`req-fedramp-20x-vdr-grouping`).
+    host_groups: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -216,60 +223,82 @@ def reductions(versions: Sequence[tuple[datetime, str | None]]) -> list[dict[str
 
 def overdue(facts: ExposureFacts, generated_at: datetime, tf: Timeframes) -> dict[str, Any]:
     """`overdueStatus`, first match (`req-fedramp-20x-vdr-mapping`); unknown factors read as the worst case."""
+    return overdue_with_deadline(facts, generated_at, tf)[0]
+
+
+def overdue_with_deadline(
+    facts: ExposureFacts, generated_at: datetime, tf: Timeframes
+) -> tuple[dict[str, Any], datetime | None]:
+    """`overdueStatus` and the deadline it was judged against, None when FedRAMP sets none for the rating.
+
+    The deadline lets a consolidated record take the status of its member with the earliest one
+    (`req-fedramp-20x-vdr-grouping`); `overdue` is this function's first value, unchanged.
+    """
     if facts.kev and facts.kev_due_date is not None and facts.kev_due_date < generated_at.date():
-        return {"isOverdue": True, "explanation": f"Past the CISA KEV due date {facts.kev_due_date.isoformat()} (VDR-TFR-KEV)"}
+        status = {"isOverdue": True, "explanation": f"Past the CISA KEV due date {facts.kev_due_date.isoformat()} (VDR-TFR-KEV)"}
+        return status, datetime.combine(facts.kev_due_date, time.max, tzinfo=UTC)
     detected = facts.detected_at or facts.created_at
     if facts.evaluated_at is None and detected + timedelta(hours=tf.evaluation_hours) <= generated_at:
         days = tf.evaluation_hours // 24
-        return {
+        status = {
             "isOverdue": True,
             "explanation": f"Not evaluated within {days} days of detection (VER-TFR-EVU, class {tf.fedramp_class})",
         }
+        return status, detected + timedelta(hours=tf.evaluation_hours)
     pain = facts.pain or "N5"
     column = exposure_column(facts.likely_exploitable, facts.internet_reachable)
     hours = tf.deadline_hours(pain, column)
     if hours is None:
-        return {"isOverdue": False, "explanation": f"No FedRAMP timeframe for {pain}"}
+        return {"isOverdue": False, "explanation": f"No FedRAMP timeframe for {pain}"}, None
     anchor_name = "evaluation" if facts.evaluated_at else "detection"
     due = _anchor(facts) + timedelta(hours=hours)
     assumed = [n for n, v in (("PAIN", facts.pain), ("LEV", facts.likely_exploitable), ("IRV", facts.internet_reachable)) if v is None]
     worst = f"; read as worst case: {', '.join(assumed)}" if assumed else ""
     cell = f"class {tf.fedramp_class}, {pain}, {column}"
     if due <= generated_at:
-        return {"isOverdue": True, "explanation": f"Past {hours} hours from {anchor_name} ({cell}; VDR-TFR-PVR){worst}"}
-    return {"isOverdue": False, "explanation": f"Due {due.date().isoformat()} ({cell}; VDR-TFR-PVR){worst}"}
+        return {"isOverdue": True, "explanation": f"Past {hours} hours from {anchor_name} ({cell}; VDR-TFR-PVR){worst}"}, due
+    return {"isOverdue": False, "explanation": f"Due {due.date().isoformat()} ({cell}; VDR-TFR-PVR){worst}"}, due
 
 
-def _supplementary(facts: ExposureFacts, scheme: str) -> str:
-    parts: list[str] = []
+def supplementary_parts(facts: ExposureFacts, scheme: str) -> list[tuple[int, str]]:
+    """The items of `supplementaryRiskInformation`, each with its place in the text, in order.
+
+    The place lets a consolidated record keep the same order over its members' items, each once
+    (`req-fedramp-20x-vdr-grouping`).
+    """
+    parts: list[tuple[int, str]] = []
     if facts.cve_ids:
-        parts.append("CVE " + ", ".join(facts.cve_ids))
+        parts.append((0, "CVE " + ", ".join(facts.cve_ids)))
     if facts.kev:
         kev = "Listed in CISA KEV"
         if facts.kev_added:
             kev += f" on {facts.kev_added.isoformat()}"
         if facts.kev_due_date:
             kev += f", due {facts.kev_due_date.isoformat()}"
-        parts.append(kev)
+        parts.append((1, kev))
     if facts.epss_score is not None:
-        parts.append(f"EPSS {facts.epss_score:.5f}" + (f" as of {facts.epss_date.isoformat()}" if facts.epss_date else ""))
+        parts.append((2, f"EPSS {facts.epss_score:.5f}" + (f" as of {facts.epss_date.isoformat()}" if facts.epss_date else "")))
     if not facts.evaluated:
-        parts.append(f"Not evaluated under scheme {scheme}")
+        parts.append((3, f"Not evaluated under scheme {scheme}"))
     elif facts.pain is None:
-        parts.append("Not rated")
+        parts.append((3, "Not rated"))
     if facts.likely_exploitable is None:
-        parts.append("Likely exploitability not analyzed")
+        parts.append((4, "Likely exploitability not analyzed"))
     if facts.internet_reachable is None:
-        parts.append("Internet reachability not analyzed")
+        parts.append((5, "Internet reachability not analyzed"))
     if facts.detected_at is None:
-        parts.append("The source gave no detection time")
+        parts.append((6, "The source gave no detection time"))
     if facts.replaces:
         parts.append(
-            "Replaces " + ", ".join(facts.replaces) + " (the same finding under a changed identity; nothing was remediated)"
+            (7, "Replaces " + ", ".join(facts.replaces) + " (the same finding under a changed identity; nothing was remediated)")
         )
     for statement in facts.vex:  # req-fedramp-20x-vdr-vex-7: every current statement, whatever its status (Q40)
-        parts.append(vendor_statement(statement))
-    return "; ".join(parts)
+        parts.append((8, vendor_statement(statement)))
+    return parts
+
+
+def _supplementary(facts: ExposureFacts, scheme: str) -> str:
+    return "; ".join(text for _place, text in supplementary_parts(facts, scheme))
 
 
 def vendor_statement(statement: Mapping[str, Any]) -> str:
@@ -280,6 +309,13 @@ def vendor_statement(statement: Mapping[str, Any]) -> str:
     if statement.get("status") == "fixed" and statement.get("action_statement"):
         text += f" ({statement['action_statement']})"
     return text
+
+
+def vulnerability_description(facts: ExposureFacts) -> str:
+    """`vulnerabilityDescription` before the screen: the vulnerabilities the findings concern, else the finding's name."""
+    if facts.vulnerabilities:
+        return "; ".join(f"{vid} {title}".strip() for vid, title in facts.vulnerabilities)
+    return facts.finding_name
 
 
 def detail(
@@ -297,10 +333,7 @@ def detail(
     def clean(name: str, text: str) -> str:
         return scrub(tid, name, text, cuts)
 
-    if facts.vulnerabilities:
-        description = "; ".join(f"{vid} {title}".strip() for vid, title in facts.vulnerabilities)
-    else:
-        description = facts.finding_name
+    description = vulnerability_description(facts)
     record: dict[str, Any] = {
         "providerTrackingId": tid,
         "detection": {
@@ -342,9 +375,11 @@ def detail(
 
 
 def acceptance_rationale(
-    facts: ExposureFacts, disp: Disposition, tf: Timeframes, removals: list[Removal] | None = None
+    facts: ExposureFacts, disp: Disposition, tf: Timeframes, removals: list[Removal] | None = None, *, tid: str | None = None
 ) -> tuple[str, bool]:
-    """The rationale, and whether it was recorded empty (the run warns, naming the exception)."""
+    """The rationale, and whether it was recorded empty (the run warns, naming the exception).
+
+    `tid` is the record a cut is reported under: the exposure's own id unless a consolidated record is given."""
     if disp.by_rule or disp.exception is None:
         basis = "evaluation" if facts.evaluated_at else "detection"
         days = tf.acceptance_hours // 24
@@ -354,7 +389,7 @@ def acceptance_rationale(
     if not text:
         return f"{kind} exception recorded with no rationale", True
     cuts = removals if removals is not None else []
-    return scrub(tracking_id(facts.key), "acceptanceRationale", f"{kind}: {text}", cuts), False
+    return scrub(tid or tracking_id(facts.key), "acceptanceRationale", f"{kind}: {text}", cuts), False
 
 
 @dataclass
@@ -370,6 +405,8 @@ class Documents:
     withdrawn: dict[str, str | None] = field(default_factory=dict)
     #: `{providerTrackingId: its successors' ids}` of each superseded record left out of all three documents (Q263a).
     superseded: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    #: What the host group pass did, None when the configuration names no group (`req-fedramp-20x-vdr-grouping-10`).
+    consolidation: Any = None
 
     def by_kind(self) -> dict[str, dict[str, Any]]:
         return {"vdt": self.vdt, "avi": self.avi, "mrh": self.mrh}
@@ -384,8 +421,20 @@ def build_documents(
     tf: Timeframes,
     scheme: str,
     limit: int | None = None,
+    host_groups: Sequence[tuple[str, str]] = (),
 ) -> Documents:
-    """The `vdt`, `avi` and `mrh` documents. `limit` caps each document's records (the self-test passes 1)."""
+    """The `vdt`, `avi` and `mrh` documents. `limit` caps each document's records (the self-test passes 1).
+
+    `host_groups` are the host groups the report configuration names, each `(host_group_type, stable_id)`. With none
+    the documents are what they were before `req-fedramp-20x-vdr-grouping`: the pass is not entered. With any, the
+    records `report.consolidate` plans to consolidate are left out of the loop below and written by it instead.
+    """
+    exposures = sorted(exposures, key=lambda f: tracking_id(f.key))
+    plan = None
+    if host_groups:
+        from .consolidate import plan_consolidation, write_consolidated
+
+        plan = plan_consolidation(exposures, host_groups, lambda facts: disposition(facts, generated_at, tf))
     vdt_rows: list[dict[str, Any]] = []
     avi_rows: list[dict[str, Any]] = []
     active_all: list[dict[str, Any]] = []
@@ -394,7 +443,7 @@ def build_documents(
     removals: list[Removal] = []
     withdrawn: dict[str, str | None] = {}
     superseded: dict[str, tuple[str, ...]] = {}
-    for facts in sorted(exposures, key=lambda f: tracking_id(f.key)):
+    for facts in exposures:
         disp = disposition(facts, generated_at, tf)
         if disp.value == SUPERSEDED:
             superseded[tracking_id(facts.key)] = facts.superseded_by
@@ -402,6 +451,8 @@ def build_documents(
         if disp.value == WITHDRAWN:
             withdrawn[tracking_id(facts.key)] = facts.withdrawal_reason
             continue
+        if plan is not None and plan.consolidates(facts):
+            continue  # written once for its group, below
         record = detail(facts, disp, generated_at, tf, scheme, removals)
         if disp.value == ACCEPTED:
             rationale, empty = acceptance_rationale(facts, disp, tf, removals)
@@ -415,6 +466,12 @@ def build_documents(
             active_all.append(record)
             if in_period(disp, *periods["vdt"]):
                 vdt_rows.append(record)
+
+    if plan is not None:
+        write_consolidated(
+            plan, vdt_rows=vdt_rows, avi_rows=avi_rows, active_all=active_all, accepted_all=accepted_all,
+            periods=periods, generated_at=generated_at, tf=tf, scheme=scheme, removals=removals, warnings=warnings,
+        )  # fmt: skip
 
     def cap(rows: list[Any]) -> list[Any]:
         return rows if limit is None else rows[:limit]
@@ -442,4 +499,5 @@ def build_documents(
         withdrawn=dict(sorted(withdrawn.items())),
         superseded=dict(sorted(superseded.items())),
         removals=removals,
+        consolidation=None if plan is None else plan.summary(),
     )

@@ -50,10 +50,38 @@ CONFIG_SCHEMA: dict[str, Any] = {
         "fedramp_class": {"type": "string", "title": "FedRAMP class", "enum": list(CLASS_INPUTS)},
         "scheme": {"type": "string", "title": "Evaluation scheme", "pattern": _SEGMENT},
         "reporting_start": {"type": "string", "title": "Reporting start", "format": "date-time", "minLength": 1},
+        # req-fedramp-20x-vdr-grouping: the computing_core host groups whose duplicate records are written as one.
+        # Required, with no default: an empty list says "consolidate nothing" (George, Q288).
+        "consolidate_host_groups": {
+            "type": "array",
+            "title": "Host groups to consolidate",
+            "description": "The computing_core host groups whose duplicate records are reported as one. Empty: none.",
+            "uniqueItems": True,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "host_group_type": {"type": "string", "title": "Host group type", "minLength": 1},
+                    "stable_id": {"type": "string", "title": "Stable ID", "minLength": 1},
+                },
+                "required": ["host_group_type", "stable_id"],
+                "additionalProperties": False,
+            },
+        },
     },
-    "required": ["fedramp_id", "certification_package_overview_uri", "fedramp_class", "scheme", "reporting_start"],
+    "required": [
+        "fedramp_id", "certification_package_overview_uri", "fedramp_class", "scheme", "reporting_start",
+        "consolidate_host_groups",
+    ],
     "additionalProperties": False,
 }  # fmt: skip
+
+#: The required settings that are text: each must be present and not blank. `consolidate_host_groups` is a list.
+_TEXT_SETTINGS = ("fedramp_id", "certification_package_overview_uri", "fedramp_class", "scheme", "reporting_start")
+
+
+def _add_consolidate_host_groups(settings: dict[str, Any]) -> dict[str, Any]:
+    """Configuration schema 1 to 2: name no host group, so the configuration reports what it reported (grouping-1)."""
+    return {**settings, "consolidate_host_groups": []}
 
 
 class ReportRunError(RuntimeError):
@@ -62,9 +90,16 @@ class ReportRunError(RuntimeError):
 
 def _settings(settings: dict[str, Any]) -> dict[str, Any]:
     """The settings, each required field present and non-empty, named when missing (req-...-report-action-2)."""
-    missing = [f for f in CONFIG_SCHEMA["required"] if not str(settings.get(f) or "").strip()]
+    missing = [f for f in _TEXT_SETTINGS if not str(settings.get(f) or "").strip()]
+    groups = settings.get("consolidate_host_groups")
+    if not isinstance(groups, list):
+        # Present and a list, even when empty: absence is never read as "consolidate nothing" (Q288).
+        missing.append("consolidate_host_groups")
     if missing:
         raise ReportRunError(f"the configuration is missing {', '.join(missing)}")
+    for group in groups or []:
+        if not isinstance(group, dict) or not all(str(group.get(k) or "").strip() for k in ("host_group_type", "stable_id")):
+            raise ReportRunError("consolidate_host_groups: each entry names a host_group_type and a stable_id")
     start = datetime.fromisoformat(str(settings["reporting_start"]).replace("Z", "+00:00"))
     if start.tzinfo is None:
         raise ReportRunError("reporting_start must carry a time zone")
@@ -170,7 +205,9 @@ class VdrReportAction(ActionBase):
     # (req-fedramp-20x-vdr-report-action-9, Q168e): 20,000 exposures ran in 505 s, history reads about 80% of build.
     DEADLINE: ClassVar[timedelta] = timedelta(minutes=30)
     CONFIG_SCHEMA: ClassVar[dict[str, Any]] = CONFIG_SCHEMA
-    CONFIG_SCHEMA_VERSION: ClassVar[int] = 1
+    # 2: `consolidate_host_groups`, required (req-fedramp-20x-vdr-grouping; a breaking change, George Q288).
+    CONFIG_SCHEMA_VERSION: ClassVar[int] = 2
+    CONFIG_MIGRATIONS: ClassVar[dict[int, Any]] = {2: _add_consolidate_host_groups}
     SECRETS: ClassVar[Any] = NO_SECRETS
     # Two runs of one configuration would race for its chain; two configurations for one offering are kept apart
     # by the chain itself (req-fedramp-20x-vdr-period-3).
@@ -211,7 +248,7 @@ class VdrReportAction(ActionBase):
         marked in the document and returned as a removal for the run report (Q19 b, Q21).
         """
         from ...methods import registered_method
-        from ...report.grid import exposure_facts, timeframes
+        from ...report.grid import HostGroupsMissing, exposure_facts, named_host_groups, timeframes
         from ...report.records import build_documents
         from ...report.schemas import checked
 
@@ -220,7 +257,13 @@ class VdrReportAction(ActionBase):
             tf = timeframes(s["fedramp_class"], db_alias=db_alias)
         except Exception as exc:  # noqa: BLE001 - the self-test names the mismatch (req-...-report-action-8)
             raise ReportRunError(f"fedramp_class {s['fedramp_class']!r} has no timeframe rows ({exc})") from exc
-        facts = exposure_facts(s["scheme"], generated_at, db_alias=db_alias)
+        # The named host groups, before the exposures are read: one the grid does not hold fails the run (Q287b).
+        group_keys = sorted({(str(g["host_group_type"]), str(g["stable_id"])) for g in s["consolidate_host_groups"]})
+        try:
+            named = named_host_groups(group_keys, db_alias=db_alias)
+        except HostGroupsMissing as exc:
+            raise ReportRunError(str(exc)) from exc
+        facts = exposure_facts(s["scheme"], generated_at, db_alias=db_alias, host_groups=named)
         if not any(f.evaluated for f in facts) and registered_method(s["scheme"]) is None:
             raise ReportRunError(f"scheme {s['scheme']!r} has no evaluations and no registered method")
         starts = starts or dict.fromkeys(CHAINED_KINDS, s["reporting_start"])
@@ -230,7 +273,7 @@ class VdrReportAction(ActionBase):
                 raise ReportRunError(f"the {kind} period does not run forward: it starts {start} and ends {end}")
         docs = build_documents(
             facts, uri=s["certification_package_overview_uri"], periods=periods, generated_at=generated_at, tf=tf,
-            scheme=s["scheme"], limit=limit,
+            scheme=s["scheme"], limit=limit, host_groups=group_keys,
         )  # fmt: skip
         by_kind = docs.by_kind()
         checked(by_kind)  # raises SchemaRejected naming the $id and pointer (req-fedramp-20x-vdr-report-action-4)
@@ -252,6 +295,14 @@ class VdrReportAction(ActionBase):
                 again = len(earlier & set(docs.superseded))
                 if again:
                     summary += f", {again} of them reported Remediated in the last kept historical document"
+        if docs.consolidation is not None:
+            # req-fedramp-20x-vdr-grouping-10: in the run summary, never in a document (Q284c).
+            summary += "; consolidated by host group: " + ", ".join(
+                f"{group_type}/{stable_id} {consolidated} record(s) into {written}"
+                for (group_type, stable_id), (consolidated, written) in sorted(docs.consolidation.groups.items())
+            )
+            if docs.consolidation.several:
+                summary += f"; {docs.consolidation.several} record(s) left per host (host in several named groups)"
         return by_kind, summary, periods, list(docs.warnings), list(docs.removals)
 
     # -- the run ------------------------------------------------------------------------------------------------------
