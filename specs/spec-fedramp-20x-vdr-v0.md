@@ -41,6 +41,7 @@ FedRAMP's rules ask a provider to evaluate each detected vulnerability and then 
 - *Observed:* the FedRAMP pages `reference/vulnerability-detection-and-response`, `reference/vulnerability-evaluation-and-reporting` and `definitions` at `https://www.fedramp.gov/2026/`, read as raw HTML on 2026-10-16 (fetched with curl, tags stripped), including the four timeframe tables and the N0 to N5 definitions (changelog 2026-10-05). The `compliance_core` v0.7.1 spec and models, read on 2026-10-16.
 - *Documented:* the CycloneDX 1.6 JSON schema for the vulnerability analysis states and justifications, read from the CycloneDX repository's master branch on 2026-10-16.
 - *Observed (report action):* the FedRAMP CR26 JSON schemas of 2026-06-24 and the vdr-migration FAQ, read 2026-11-24; the CARES action spec at tap main (`tap_cares/specs/spec-tap-cares-action.md`, re-read 2026-12-05); `tap_grid.history.timeline`, which reads one subject.
+- *Observed (host group consolidation):* VER-EVA-GRV and VDR-CSO-SIR at `https://www.fedramp.gov/2026/`, and RFC-0012 at `https://www.fedramp.gov/rfcs/0012/`, read on 2026-12-19; the `computing_core` v0.16.4 spec, `host_group` model and `MEMBER_OF_HOST_GROUP` edge, read the same day.
 - *Designed:* everything else in this document. Nothing in the report requirements has been built or run.
 
 ## Goals
@@ -98,7 +99,7 @@ FedRAMP's rules ask a provider to evaluate each detected vulnerability and then 
 | req-fedramp-20x-vdr-page-exception-acceptance | [Exceptions In The VDR Report Page](#exceptions-in-the-vdr-report-page) | Implemented | `/vdr/exceptions`: each exception that covers an open exposure whole, whether the report counts it as an accepted vulnerability and how many exposures it covers, linking to compliance_core's exception profile, with two of compliance_core's register panels beside it. | Owner rulings 2026-12-18 (Q247b, Q257a). |
 | req-fedramp-20x-vdr-report-upload | [Reading A Kept Report](#reading-a-kept-report) | Backlog | Summarizing a report file that TAP did not keep (an agency's or assessor's copy), uploaded or fetched. Not in v1 (George, 2026-12-18): the documents name no schema of their own, so the uploader would declare the kind. |
 | req-fedramp-20x-vdr-nongoals | [v0 Non-Goals](#v0-non-goals) | Proposed | What v0 does not build. |
-| req-fedramp-20x-vdr-grouping | [Grouping](#v0-non-goals) | Backlog | Logical groupings of affected resources (VER-EVA-GRV). |
+| req-fedramp-20x-vdr-grouping | [Host Group Consolidation](#host-group-consolidation) | Proposed | Optional: for each `computing_core__host_group` an operator declares, one exposure per vulnerability and component for the whole group, with every member host and finding traceable from it (VER-EVA-GRV). Off unless declared. Design proposed, open questions listed; nothing built (Issue# 140 - fedramp-20x-vdr-tap). |
 | req-fedramp-20x-vdr-false-positive | [False Positive](#v0-non-goals) | Backlog | Disposition of findings evaluated as false positives (VER-EVA-EFP). |
 | req-fedramp-20x-vdr-failures | [Failures Are Vulnerabilities](#v0-non-goals) | Backlog | Detection-process failures treated as vulnerabilities (VDR-CSO-FAV). |
 | req-fedramp-20x-vdr-cadence | [Detection Cadence](#v0-non-goals) | Backlog | The scan-frequency rules (VDR-TFR-PDD, -PCD, -PSD, -MVX). |
@@ -239,6 +240,107 @@ A closed predecessor's completion cannot always be read again. The KEV and EPSS 
 | req-fedramp-20x-vdr-supersession-6 | The Clock Does Not Restart | Implemented | A successor not yet evaluated has no `evaluationCompletedAt`, rating, LEV or IRV. Once its own evaluation is complete, its `evaluationCompletedAt`, its deadline and its acceptance clock run from the earliest completion in its predecessor chain. A predecessor whose exploitability record was withdrawn still gives its `evaluated_at`. | Q264b, Q264c. |
 | req-fedramp-20x-vdr-supersession-7 | Reductions Are Kept | Implemented | The predecessors' PAIN reduction events appear in the successor's `painReductionEvents` with its own, in time order. A successor first rated lower than its predecessor's last rating adds no event for that. | Q264d. |
 | req-fedramp-20x-vdr-supersession-8 | Issued Reports Stay; The Run Says So | Implemented | A run that leaves out a superseded record its offering's last kept historical document called `Remediated` says how many in its summary; the next run does not. The earlier file is unchanged. | Q264e. |
+
+### Host Group Consolidation
+----
+RID: `req-fedramp-20x-vdr-grouping`
+
+Status: `Proposed`
+
+A fleet of machines built alike carries the same vulnerability once per machine. The plugin keeps one exposure per host, so that fleet reports one vulnerability as many records, each with its own clock, and a machine that is replaced starts a new record with a new clock. FedRAMP allows a provider to consolidate these. This requirement lets an operator declare which `computing_core__host_group`s are consolidated; for a declared group the plugin keeps one exposure per vulnerability and component for the whole group. It is off unless declared. Nothing here is built: the design below is a proposal, and the questions at its end are open with the owner (Issue# 140 - fedramp-20x-vdr-tap).
+
+**The rule it rests on.** VER-EVA-GRV, Group Vulnerabilities, a SHOULD for Classes B, C and D, read from `https://www.fedramp.gov/2026/reference/vulnerability-evaluation-and-reporting/` on 2026-12-19 (FedRAMP Consolidated Rules for 2026, the site's "Latest Rules (CR26.v33)"; the rule's changelog has one entry, 2026-06-24):
+
+> Providers SHOULD evaluate detected vulnerabilities, considering the context of the cloud service offering, to identify logical groupings of affected information resources that may improve the efficiency and effectiveness of vulnerability response by consolidating further activity; FedRAMP Vulnerability Detection and Response rules are then applied to these consolidated groupings of vulnerabilities instead of each individual detected instance.
+
+Three things follow from the wording. The provider chooses the groupings, from the context of its own offering, so a grouping is a decision someone made and can be asked about: it is recorded, with who made it and why. The rules "are then applied to these consolidated groupings", so the grouping is the unit the timeframes, the reports and the acceptance limit count, not a view over per-host records. And FedRAMP fixes no test for what belongs in a group.
+
+Two nearby texts are not the basis. VDR-CSO-SIR (Sampling, a MAY) lets a provider "sample effectively identical information resources, especially machine-based information resources, when performing vulnerability detection": it is about which machines are scanned, and this requirement drops no scan and no finding. RFC-0012's FRR-CVM-09 ("Providers SHOULD group similar vulnerabilities detected across different resources together for tracking, action, and reporting") was the draft form; the RFC says of itself that it is a draft that applies to no authorization, and the consolidated rules replaced its numbering.
+
+#### Prior art
+
+- **The source exposure** (`req-fedramp-20x-vdr-exposure-7` to `-10`, Q197). The plugin already keeps one exposure that stands for several findings: the binaries of one source package on one runner. It has an edge to each finding and each binary, lists its `members`, is open while any finding is open, takes the earliest detection, and is covered by an exception only when every open finding is. Consolidating by host group is the same mechanism along another axis, hosts instead of binaries, and this design reuses it instead of adding a second one.
+- **Supersession** (`req-fedramp-20x-vdr-supersession`). Declaring a group re-keys its hosts' exposures. The old ones close while their findings are still open under the new one, which is exactly what supersession marks, so they are left out of the reports and the clock does not restart.
+- **`computing_core__host_group`** (`req-computing-core-host-group`). A named set of hosts keyed by an open group type and a `stable_id`; hosts join by `MEMBER_OF_HOST_GROUP`, a reference; a host may be in several groups. computing_core names no group type, so any plugin can write groups of its own type, such as a fleet derived from what the machines have in common.
+- **Method stamps on a host group.** `coalfire_vdr` already lets one stamp describe a whole group (`STAMPS_HOST_GROUP__coalfire_vdr`), read after the program and the host. That says how to rate a member; it does not reduce the number of exposures.
+
+#### Proposed design
+
+**The declaration is a node, not a run setting.** A new type, `fedramp_20x_vdr__vdr_consolidation`, says "consolidate these hosts". It carries `name` (its key), `rationale` (required: why these machines are a logical grouping, the evaluation VER-EVA-GRV asks for), `declared_by` and `declared_at`. A `CONSOLIDATES_HOST_GROUP` edge runs from it to each host group it covers. A declaration may instead name a group type in `host_group_type`, meaning every group of that type, present and future, so groups nobody wrote by hand (a provider's scaling groups, a derived fleet) are covered without one edge each. A declaration with neither an edge nor a group type covers nothing and the exposure run warns of it. Removing the declaration, or its edge to a group, turns consolidation off for those hosts on the next exposure run.
+
+It is data on the grid for four reasons. The exposure collector has no settings today (`RUN_CONFIGURATION = NOT_CONFIGURABLE`), and giving it some would change how every existing deployment configures and schedules it, option on or off. A declaration needs a rationale and a history, which a node has. A bundle or an action can write one, so an instance can ship its groupings as data. And a later analyzer that derives fleets writes the same node.
+
+**What is consolidated.** A reach row (`req-fedramp-20x-vdr-reach`) is consolidated when all of these hold: it has no container; its host is a member of exactly one host group a declaration covers; and its finding concerns one vulnerability. Its exposure is then keyed
+
+`(finding source, the vulnerability's vuln_id, component_ref, "host_group", the host group's reference, "")`
+
+where `component_ref` is the source stream's reference when the row's source is known (`-exposure-8`) and the package's or library's reference otherwise, and the host group's reference is the canonical `node_ref` of its type and natural key. `host_group` is a new value of `owner_kind`; the key's fields are unchanged. Every such row of the group is one exposure. So two things are **duplicates** exactly when they are the same vulnerability, reported by the same finding source, on the same component, on hosts of one declared group. The component is the node the grid already has: the same package name at two versions is two components and two exposures, unless the source is known, where the stream has no version and they are one.
+
+What stays apart: other finding sources (as today); hosts outside every declared group (their exposures are exactly as today); rows in a container (see the open questions); and a host in two declared groups. That host's rows are not consolidated. They keep their own exposures, each row carries `not_consolidated_reason` `host_in_several_groups`, and the run's warning counts them with the groups named, so the operator fixes the declaration. Nothing picks one of the groups for them.
+
+A program that owns the component (`reach-2`) does not split the group: a program is keyed by the host it runs on, so on ten hosts it is ten programs, and keeping them apart would consolidate nothing. The row's own owner is kept in `members`.
+
+**What a consolidated exposure is on the graph and on the rows.** It has `EXPOSES_COMPLIANCE_FINDING` to each member finding, `AFFECTS_COMPONENT` to each binary, and a new edge `OWNED_BY_HOST_GROUP` to the group. It has no edge to a member host: membership is read through the group and the findings, so a host that joins or leaves needs no write beyond the finding's own edge. On `open_exposure_rows` it is `consolidated: true` with `host_group_id`, `finding_ids`, and `members` (each reach row's `finding_id`, `component_id`, `owner_kind`, `owner_id`, `host_id`), plus `member_hosts`, the count of distinct hosts with an open finding. Every member host and finding is therefore reachable from the one exposure.
+
+**Membership changes.** A host that joins the group with the finding gets its finding's edge on the next exposure run; nothing is minted or closed (as a third binary joins a source exposure, `-exposure-10`). A host that leaves the group while its finding is open gets its own exposure, and the consolidated exposure loses that finding's edge (`edges_moved`), so no finding is counted twice. A host that is retired takes its finding with it; the consolidated exposure stays open while any other member has the finding.
+
+**It closes when every member is fixed.** The collector's evidence rule for a source exposure (`-exposure-collector-7`) is applied over the group: the exposure closes only when no finding in the open linked set is of its source and vulnerability on its component on a member host, confirmed by a direct read. Until then it is open and its record is not `Remediated`. Progress is visible as `member_hosts` falling.
+
+**Turning it on and off.** On the first run after a declaration, each member host's exposure closes with a `SUPERSEDED_BY_EXPOSURE` edge to the consolidated one, which opens in the same run. On the first run after a declaration is removed the reverse happens. Either way nothing is reported as remediated, each successor cites the tracking ids it replaced, and the clock follows `-supersession-6`.
+
+**The clock.** Detection is the earliest `first_detected_at` among every finding the exposure has exposed since it last opened, resolved ones included (their edges are kept). A fleet that replaces its machines therefore keeps one clock for as long as some machine has the vulnerability; today each replacement starts a new record at a new detection time. Evaluation completion and the anchors of the deadline and the acceptance limit are the exposure's own, as for any exposure, with the predecessor chain's earliest completion when it replaced per-host exposures.
+
+**The three factors.**
+- *PAIN.* A method rates the consolidated exposure once, under its scheme, as it rates any exposure. The method contract (`req-fedramp-20x-vdr-method`) gains one rule: where the members would rate differently, the method writes the highest, and cites the inputs of the member that decided. The base ships one helper that takes the row and the method's own per-member rating function and returns the highest with that member, so a method adds a call, not a second implementation. A method that has not adopted the rule writes nothing for a consolidated exposure, and it reads N5 and is listed, as any unevaluated exposure is.
+- *Reachability and exploitability.* An analysis record on the consolidated exposure itself is level 1 and decides. Otherwise the resolution is run for each member row at its program and host levels, and `true` wins: the group is internet-reachable if any member is, and a member nothing has analyzed reads reachable. The KEV and EPSS action writes one record per consolidated exposure.
+
+**Exceptions.** Unchanged from the source exposure: an exception is in force for a consolidated exposure only when it covers every one of its findings still open. An exception on one host's finding settles nothing for the group.
+
+**In the reports, the pages and the emitter.** A consolidated exposure is one record, with one `providerTrackingId` (the hash of its key, which names the group and no host, so it is stable while hosts come and go). Its `supplementaryRiskInformation` says it stands for a group and gives the number of member hosts, and no host name. The exposure pages count it once; Most Open Findings and Severity By Age therefore show fewer, larger items for a declared group, each with its member count. A page that lists a consolidated exposure's member hosts and findings is a follow-up page requirement, not part of this one. `regscale` sends one issue for it.
+
+#### What changes when nothing is declared
+
+Nothing an operator can see. With no `vdr_consolidation` node on the grid, no row is consolidated, no exposure is re-keyed, and a run that would have emitted nothing still emits nothing. The additions are a node type, two edge types and a new value of `owner_kind`, which raises the model version of `vdr_exposure` and `vdr_evaluation` with a migration that changes no row. Three things a consumer should know before it is built:
+
+- A reader with a closed list of `owner_kind` values (a method plugin, `regscale`, a page) meets `host_group` only on a grid that declares a group. Each named consumer needs a release that accepts it before an operator declares one; until then that consumer's own behaviour on an unknown owner kind applies.
+- Declaring a group changes issued numbers going forward: fewer records, and a tracking id per group. Reports already issued stay as issued (`-supersession-8`).
+- The 2026-11-29 ruling that nothing is merged across hosts (`-exposure-1`) is narrowed a second time, after Q197, and only for hosts in a declared group.
+
+#### Considered instead: a consolidation layer over per-host exposures
+
+Keep every per-host exposure and its evaluation as today, and add a group node that the reports, pages and emitter read in their place, resolved as the worst of its members. No method changes at all, and per-host reachability and PAIN stay on the graph. Against it: every reader has to learn the second unit (the deadline Searches, the three documents, each page, `regscale`), where the design above leaves them reading exposures as they do now, with small additions (the member count, the resolution over members); and a machine added to a fleet is unevaluated until the method's next run, so the group would read worst case and the report would record a PAIN rise and fall at every scale-out. It remains open with the owner (the first question below).
+
+#### Open questions
+
+Each is open with the owner; the design above states the proposed answer.
+
+1. **Where consolidation happens.** One exposure per group (proposed), or the layer over per-host exposures above.
+2. **Where the declaration lives.** A node on the grid with a rationale (proposed), or settings on the exposure collector's run configuration, which makes that collector configurable for every deployment.
+3. **What a duplicate is.** Same finding source, vulnerability and component within one group (proposed). Alternatives: also merge across finding sources; also require the same package version where the source is known.
+4. **Program-owned rows.** Merged into the group's exposure with the host-owned ones (proposed), or kept apart per program name and path.
+5. **Containers.** Rows in a container are left as they are in this requirement (proposed). Consolidating the containers of one image across a group's hosts is a separate requirement.
+6. **The detection anchor.** Earliest detection among every finding exposed since the exposure opened, so replacing machines does not restart the clock (proposed), or earliest among the findings open now.
+7. **Members that differ.** The highest PAIN and any-member reachability decide the group (proposed), or a group whose members resolve differently is split or refused.
+8. **A host in several declared groups.** Not consolidated, with a warning (proposed), or an order of precedence on the declaration.
+9. **Exceptions.** In force only when every open member finding is covered (proposed). A new machine then un-covers the group until its finding is covered too; an exception scoped to a host group would avoid that and belongs to compliance_core.
+10. **What the report says about members.** The member host count in the supplementary text and no names (proposed), or nothing.
+11. **Partial remediation.** `Remediated` only when every member is fixed, with progress shown as the member count (proposed), or a PAIN reduction event when some share of the members is fixed.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-fedramp-20x-vdr-grouping-1 | Off Unless Declared | Proposed | On a grid with no `vdr_consolidation` node, the exposures, the rows and every report are what they were before this requirement, and a second run emits nothing. A declaration that covers no group consolidates nothing and the run warns of it. | |
+| req-fedramp-20x-vdr-grouping-2 | The Declaration Says Why | Proposed | `vdr_consolidation` is keyed by `name` and refuses a write without `rationale`. It covers the host groups it has a `CONSOLIDATES_HOST_GROUP` edge to and every group of its `host_group_type`, of any group type. | VER-EVA-GRV: the provider identifies the groupings. |
+| req-fedramp-20x-vdr-grouping-3 | One Exposure Per Group | Proposed | CVE-2099-0010 open on package `widget` on three hosts of one declared group is one open exposure keyed on the vulnerability, the component and the group, with an `EXPOSES_COMPLIANCE_FINDING` edge to all three findings and an `OWNED_BY_HOST_GROUP` edge to the group. Its row is `consolidated` with three `members` and `member_hosts` 3. A fourth host outside the group keeps its own exposure. | |
+| req-fedramp-20x-vdr-grouping-4 | Declared Twice Is Not Consolidated | Proposed | A host in two declared groups keeps its per-host exposures; its rows carry `not_consolidated_reason` `host_in_several_groups` and the run's warning counts them. | |
+| req-fedramp-20x-vdr-grouping-5 | Members Join And Leave Without A New Record | Proposed | A fourth host that joins the group with the finding adds one edge; nothing is minted or closed and the tracking id is unchanged. A host that leaves the group with the finding open gets its own exposure, and the consolidated one loses that finding's edge. | |
+| req-fedramp-20x-vdr-grouping-6 | Closed When Every Member Is Fixed | Proposed | With the finding resolved on two of three hosts the exposure is open and `member_hosts` is 1. It closes, and reads `remediated`, on the run after the third resolves. A stubbed empty read closes nothing. | As `-exposure-collector-6` and `-7`. |
+| req-fedramp-20x-vdr-grouping-7 | Declaring Supersedes, Never Remediates | Proposed | The run after a declaration closes each member host's exposure with a `SUPERSEDED_BY_EXPOSURE` edge to the consolidated one. The next report holds no `Remediated` record for them, the consolidated record cites their tracking ids, and its clock is not later than theirs. Removing the declaration does the reverse. | |
+| req-fedramp-20x-vdr-grouping-8 | One Clock Through Replacement | Proposed | A group whose first host was detected on day 1 and retired on day 10, and whose second host was detected on day 8 and is still open, has detection day 1. | Open question 6. |
+| req-fedramp-20x-vdr-grouping-9 | The Worst Member Decides | Proposed | The base's helper returns the highest of the members' ratings and the member that decided; a consolidated exposure no method has rated reads N5. It resolves internet-reachable when any member does, and a record on the exposure itself decides over the members. | Open question 7. |
+| req-fedramp-20x-vdr-grouping-10 | An Exception Covers Every Member | Proposed | An exception covering two of three open member findings is not in force for the exposure; one covering all three is. | Open question 9. |
+| req-fedramp-20x-vdr-grouping-11 | One Record, No Host Named | Proposed | The three documents hold one record for a consolidated exposure. Its `supplementaryRiskInformation` gives the member host count and names no host; its `providerTrackingId` is the same before and after a member is replaced. | VER-RPT-NID. Open question 10. |
 
 ### Evaluation
 ----
@@ -1539,7 +1641,7 @@ The plugin does not, in v0:
 - record the system's class on a node of its own (`req-fedramp-20x-vdr-class`); the report action's configuration names it;
 - schedule or seed the coverage snapshot's Search or Schedule (the playground owns both; `req-fedramp-20x-vdr-coverage-snapshot`);
 - serve reports to parties outside the instance (`req-fedramp-20x-vdr-fetch`), or send them anywhere (the `regscale` emitter sends findings);
-- produce grouping or false-positive records, detection cadence, or failures as vulnerabilities (the Backlog rows above).
+- consolidate exposures by host group (`req-fedramp-20x-vdr-grouping`, proposed and not built), or produce false-positive records, detection cadence, or failures as vulnerabilities (the Backlog rows above).
 
 ## Model catalog
 
@@ -1554,6 +1656,7 @@ Design-time; superseded by the manifest once the owning requirement is `Implemen
 | `vdr_report_chain` | `fedramp_20x_vdr__vdr_report_chain` | Run state | A guard token per offering, scheme and kind; its version makes the second of two racing runs fail. It holds no period. |
 | `network_reachability` | `fedramp_20x_vdr__network_reachability` | Judgement | One analyzer's conclusion on whether one exposure, program, container or host is internet-reachable (`req-fedramp-20x-vdr-reachability`). |
 | `likely_exploitability` | `fedramp_20x_vdr__likely_exploitability` | Judgement | One analyzer's conclusion on whether a vulnerability is likely exploited there (`req-fedramp-20x-vdr-exploitability`). |
+| `vdr_consolidation` (proposed, not built) | `fedramp_20x_vdr__vdr_consolidation` | Judgement | An operator's declaration that the hosts of named host groups are one logical grouping, with its rationale (`req-fedramp-20x-vdr-grouping`). |
 
 ## Edge types
 
@@ -1574,6 +1677,8 @@ Design-time; superseded by the manifest once the owning requirement is `Implemen
 | `ANALYZES_CONTAINER` | `network_reachability`, `likely_exploitability` → the container (open) | none | An analysis record's target at level 3. |
 | `ANALYZES_HOST` | `network_reachability`, `likely_exploitability` → `computing_core__host` | none | An analysis record's target at level 4. |
 | `CITES_ANALYSIS_EVIDENCE` | `network_reachability`, `likely_exploitability` → `compliance_evidence` | none | Evidence an analyzer cites, for audit; never read by the resolution. |
+| `CONSOLIDATES_HOST_GROUP` (proposed, not built) | `vdr_consolidation` → `computing_core__host_group` | none | A host group a declaration covers (`req-fedramp-20x-vdr-grouping`). |
+| `OWNED_BY_HOST_GROUP` (proposed, not built) | `vdr_exposure` → `computing_core__host_group` | none | The group a consolidated exposure stands for (`req-fedramp-20x-vdr-grouping`). |
 
 ## Reference data
 
