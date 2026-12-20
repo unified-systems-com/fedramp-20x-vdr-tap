@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.7.0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.6.4...v0.7.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* **report:** the vdr_report configuration has a new required setting, consolidate_host_groups (a list of host_group_type and stable_id pairs; an empty list consolidates nothing). CONFIG_SCHEMA_VERSION is 2. A stored version 1 configuration is migrated by core when it is next read; a boot profile or bundle that writes one must name the field.
+
+### Features
+
+* **report:** consolidate a named host group's duplicate records into one ([e42b67e](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/e42b67e3d0ea814e271928662d6d17ea272adf3d))
+
+
+### Documentation
+
+* **spec:** a consolidated id carries every discriminator of the grouping (PR [#141](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/141) review) ([62fe816](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/62fe8168edbcafcd79ba7ab6cfdcd8f3443dbe40))
+* **spec:** a host that leaves a consolidated group keeps its clock (PR [#141](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/141) review, round 2) ([e6538cf](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/e6538cf38efae0aedc9a53045562437a50356e7b))
+* **spec:** consolidated ids are unique per record; say how much of VER-EVA-GRV is adopted (PR [#141](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/141) review) ([3e1cf57](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/3e1cf578ccd991fd6a2e80946821fd551ae9e031))
+* **spec:** host group consolidation becomes a report-time pass (owner ruling on PR [#141](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/141)) ([b2b7791](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/b2b779170d376e5768f941445cdeca55d6b3a646))
+* **spec:** propose host group consolidation (VER-EVA-GRV) ([3d61753](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/3d617537506e7ca4275de5f38f6cbd68381aa08c))
+* **spec:** propose host group consolidation as a report-time pass (VER-EVA-GRV) ([76b564a](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/76b564a7aeb9a520ce840bedd78615ae118a20c7))
+* **spec:** rated and unrated members never merge; record the owner's answers (PR [#141](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/141)) ([505ebe0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/505ebe07d6674f23e87a58b8dae4072f9dbd84dc))
+* **spec:** say who may declare a consolidation and how it is made visible (PR [#141](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/141) review) ([fb5f374](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/fb5f3743ac8f1f9dfe5d2283876ace6658925aa9))
+
 ## [0.6.4](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.6.3...v0.6.4) (2026-12-19)
 
 
