@@ -28,6 +28,7 @@ CONCERNS = "CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core"
 DETECTS = "DETECTS_COMPLIANCE_FINDING__compliance_core"
 SCOPED_TO = "SCOPED_TO_COMPLIANCE_VEX_PRODUCT__compliance_core"
 ASSESSES = "ASSESSES_COMPLIANCE_VULNERABILITY__compliance_core"
+MEMBER_OF_HOST_GROUP = "MEMBER_OF_HOST_GROUP__computing_core"
 
 #: The fields the report cites from each record it describes, read as of `generated_at` from history.
 FINDING_FIELDS = ("status", "withdrawal_reason", "name", "source", "first_detected_at")
@@ -48,6 +49,71 @@ class IncompleteHistory(RuntimeError):
     def __init__(self, subjects: Sequence[str]) -> None:
         self.subjects = sorted(subjects)
         super().__init__(f"history not complete for {len(self.subjects)} subject(s): {', '.join(self.subjects)}")
+
+
+class HostGroupsMissing(RuntimeError):
+    """The report configuration names a host group the grid does not hold; nothing is kept (Q287b)."""
+
+    def __init__(self, keys: Sequence[tuple[str, str]]) -> None:
+        self.keys = sorted(keys)
+        named = ", ".join(f"{group_type}/{stable_id}" for group_type, stable_id in self.keys)
+        super().__init__(f"the configuration names {len(self.keys)} host group(s) the grid does not hold: {named}")
+
+
+def named_host_groups(keys: Iterable[tuple[str, str]], *, db_alias: str) -> dict[str, tuple[str, str]]:
+    """`{host group id: (host_group_type, stable_id)}` for the `computing_core__host_group`s a configuration names.
+
+    Found by natural key, the group type being a dimension and `stable_id` a column. A key the grid does not hold
+    raises `HostGroupsMissing` naming every such key (`req-fedramp-20x-vdr-grouping-9`).
+    """
+    from tap_plugin.computing_core.key_dimensions import HOST_GROUP_TYPE_ENTRY
+    from tap_plugin.computing_core.models.host_group import HostGroup
+
+    from tap_grid import natural_key
+    from tap_grid.gryphon import read_scope
+
+    found: dict[str, tuple[str, str]] = {}
+    missing: list[tuple[str, str]] = []
+    for group_type, stable_id in sorted(set(keys)):
+        rows = natural_key.search(
+            read_scope.node_relation(read_scope.DEFAULT_SCOPE, HostGroup, db_alias=db_alias),
+            {HOST_GROUP_TYPE_ENTRY: group_type, "stable_id": stable_id},
+        ).values_list("entity_id", flat=True)
+        ids = [str(pk) for pk in rows]
+        if not ids:
+            missing.append((group_type, stable_id))
+        for pk in ids:
+            found[pk] = (group_type, stable_id)
+    if missing:
+        raise HostGroupsMissing(missing)
+    return found
+
+
+def host_groups_of(
+    exposure_ids: Iterable[str], named: dict[str, tuple[str, str]], as_of: datetime, *, db_alias: str
+) -> dict[str, tuple[tuple[str, str], ...]]:
+    """`{exposure id: the named groups its host is a member of at as_of}`, for exposures with no container and one host.
+
+    The host is the exposure's `OWNED_BY_HOST` target or, for a program owner, the host that runs the program
+    (`analysis.exposure_targets`, the same reading the analysis records use). An exposure with a container, with no
+    host, or whose program runs on more than one host is absent: it is never consolidated. A membership edge made after
+    `as_of` is left out, like every other edge the report reads (`req-fedramp-20x-vdr-mapping-15`).
+    """
+    from ..analysis import exposure_targets
+
+    if not named:
+        return {}
+    groups_of_host: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    for host, group in _pairs(MEMBER_OF_HOST_GROUP, targets=named, db_alias=db_alias, as_of=as_of):
+        groups_of_host[host].add(named[group])
+    out: dict[str, tuple[tuple[str, str], ...]] = {}
+    for exposure, levels in exposure_targets(exposure_ids, db_alias=db_alias, as_of=as_of).items():
+        if levels["container"] or len(levels["host"]) != 1:
+            continue
+        (host,) = levels["host"]
+        if groups_of_host.get(host):
+            out[exposure] = tuple(sorted(groups_of_host[host]))
+    return out
 
 
 def grid_histories(
@@ -280,8 +346,13 @@ def _vex_as_of(vex_of: dict[str, tuple[Any, ...]], as_of: datetime, *, db_alias:
     return out
 
 
-def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> list[ExposureFacts]:
+def exposure_facts(
+    scheme: str, generated_at: datetime, *, db_alias: str, host_groups: dict[str, tuple[str, str]] | None = None
+) -> list[ExposureFacts]:
     """Every exposure the grid holds, open and closed, with what its documents need, as of `generated_at`.
+
+    `host_groups` is `named_host_groups`' answer for the groups the report configuration names; with it, each exposure
+    also carries the named groups its host is in (`req-fedramp-20x-vdr-grouping`). Without it nothing more is read.
 
     An exposure is reported whether or not `scheme` evaluated it (`req-fedramp-20x-vdr-mapping`): with no
     evaluation, its PAIN is unknown and omitted. Its reachability and exploitability are the analysis resolutions,
@@ -386,6 +457,7 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
     reach_of = resolve_reachability(sorted(exposures), db_alias=db_alias, as_of=generated_at, opened_at=opened_of)
     exploit_of = resolve_exploitability(sorted(exposures), db_alias=db_alias, as_of=generated_at, opened_at=opened_of)
     pain_history = grid_histories(evaluation_of.values(), ["pain"], as_of=generated_at)
+    groups_of = host_groups_of(exposures, host_groups or {}, generated_at, db_alias=db_alias)
 
     built: dict[str, ExposureFacts] = {}
     closed_now: set[str] = set()  # the exposures that read `closed` at generated_at
@@ -456,6 +528,7 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
                 in_force_since=_latest_into(exception_history.get(e, []), "status", {"active"})
                 or in_force[e].granted_at
                 or generated_at,
+                key=(str(in_force[e].source or ""), str(in_force[e].source_key or "")),
             )
             for e in sorted(covered)
         )
@@ -471,9 +544,10 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
         pain_versions = tuple(
             (at, vals.get("pain")) for at, vals in pain_history.get(evaluation_of.get(xid, ""), []) if "pain" in vals
         )
+        key = {f: str(_at(VdrExposure, exposure_history[xid], f, getattr(x, f)) or "") for f in _KEY}
         built[xid] = (
             ExposureFacts(
-                key={f: str(_at(VdrExposure, exposure_history[xid], f, getattr(x, f)) or "") for f in _KEY},
+                key=key,
                 open=is_open,
                 # The earliest detection of any of its findings: the vulnerability was on the runner from then.
                 detected_at=min(detected, default=None),
@@ -498,6 +572,8 @@ def exposure_facts(scheme: str, generated_at: datetime, *, db_alias: str) -> lis
                 epss_score=max((v.epss_score for v in epss), default=None),
                 epss_date=max((v.epss_date for v in epss if v.epss_date), default=None),
                 vex=vex_of.get(xid, ()),
+                # Q284a: an exposure with a container is never consolidated, whatever its host is in.
+                host_groups=() if key["container_ref"] else groups_of.get(xid, ()),
             )
         )
     return _with_supersession(
