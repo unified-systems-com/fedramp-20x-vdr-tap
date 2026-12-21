@@ -15,14 +15,14 @@
   "batches": [
     {
       "batch_entity": {
-        "entity_id": "01a28ad1-4262-7996-84af-fc92b589ae73",
+        "entity_id": "01a299c7-57ae-7b58-8009-bfde0993fcf4",
         "entity_type": "batch",
-        "name": "fedramp_20x_vdr exceptions page v0.1.0",
+        "name": "fedramp_20x_vdr exceptions page v0.2.0",
         "dimensions": {}
       },
       "batch_node": {
         "source": "tap_plugin.fedramp_20x_vdr.grift.vdr-exceptions-page",
-        "name": "fedramp_20x_vdr exceptions page v0.1.0",
+        "name": "fedramp_20x_vdr exceptions page v0.2.0",
         "description": "The Exceptions In The VDR Report page at /vdr/exceptions: one page, three panels of its own and two Searches, plus two count panels that compliance_core's exception_pages bundle seeds, mounted by their ids. Produced by vdr_pages.py."
       },
       "nodes": [
@@ -95,7 +95,7 @@
           "node": {
             "name": "View",
             "slug": "vdr-exceptions-mode",
-            "description": "The scheme whose evaluations decide which exposures are open, chosen by a link, and links to the other VDR pages.",
+            "description": "",
             "view": "tap_web/panels/html.html",
             "editor_view": "",
             "config": {
@@ -126,7 +126,7 @@
           "node": {
             "name": "How To Read This Page",
             "slug": "vdr-exceptions-about",
-            "description": "What counted as accepted means on the Exceptions In The VDR Report page.",
+            "description": "",
             "view": "tap_web/panels/text_panel.html",
             "editor_view": "",
             "config": {
@@ -147,7 +147,7 @@
           "node": {
             "name": "Exceptions That Cover An Open Exposure",
             "slug": "vdr-exceptions-accepted",
-            "description": "Each exception that covers an open exposure whole, whether the report counts it as an accepted vulnerability, and how many exposures it covers.",
+            "description": "",
             "view": "tap_web/panels/table_panel.html",
             "editor_view": "",
             "config": {
@@ -212,7 +212,7 @@
           "node": {
             "name": "Exceptions In The VDR Report",
             "slug": "/vdr/exceptions",
-            "description": "The exceptions that cover an open VDR exposure, and which of them the VDR report counts as accepted vulnerabilities.",
+            "description": "",
             "layout": {
               "columns": {
                 "col-1": {

@@ -29,6 +29,12 @@ INDEX = "/fedramp-20x-vdr/reports"
 _REPORT_ID = {"type": "string", "description": "The kept vdr_report's entity id, from the page URL."}
 _KIND = {"type": "string", "enum": list(KINDS), "description": "The kind the page shows, fixed on its USES_PANEL edge."}
 
+#: The dedicated tables: the records one summary card counts, by the card's own test (`summary.cards`).
+ONLY: dict[str, Any] = {
+    "overdue": lambda detail: summary.overdue(detail) == "overdue",
+    "not_evaluated": lambda detail: "evaluationCompletedAt" not in detail,
+}
+
 HEADER_INPUTS: dict[str, Any] = {
     "type": "object",
     "properties": {"report_id": _REPORT_ID, "kind": _KIND},
@@ -59,7 +65,12 @@ RECORDS_INPUTS: dict[str, Any] = {
         "side": {
             "type": "string",
             "enum": ["active", "accepted"],
-            "description": "Which records of a Historical VER Activity report, fixed per table; required for mrh only.",
+            "description": "Which records of a Historical VER Activity report, fixed per table.",
+        },
+        "only": {
+            "type": "string",
+            "enum": list(ONLY),
+            "description": "Only the records a summary card counts under this name, fixed per table.",
         },
     },
     "required": ["report_id", "kind"],
@@ -112,6 +123,18 @@ def _neighbours(report: Any, *, db_alias: str) -> tuple[Any, Any]:
     return (order[at - 1] if at > 0 else None), (order[at + 1] if at + 1 < len(order) else None)
 
 
+def _named(entity_ids: list[str], *, db_alias: str) -> dict[str, tuple[str, str]]:
+    """Each id that is a live entity: its name (empty when it has none of its own) and its page on core's viewer."""
+    from tap_grid.gryphon import read_scope
+
+    rows = read_scope.node_relation(read_scope.DEFAULT_SCOPE, None, db_alias=db_alias).filter(pk__in=entity_ids)
+    out = {}
+    for pk, name, entity_type in rows.values_list("pk", "name", "entity_type"):
+        own = (name or "").strip()
+        out[str(pk)] = ("" if own == str(pk) else own, f"/object/{entity_type}/entity--{pk}/")
+    return out
+
+
 def header_row(report_id: str | None, kind: str, *, db_alias: str) -> dict[str, Any]:
     """The page's header facts, or, for bad input, a row whose `state` says why and links back to the index."""
     base: dict[str, Any] = {"kind_label": summary.KIND_LABELS[kind], "index_url": INDEX}
@@ -143,6 +166,10 @@ def header_row(report_id: str | None, kind: str, *, db_alias: str) -> dict[str, 
         report = summary.report_node(report_id, db_alias=db_alias)
         state, file_id = f"Cannot be shown as issued: {exc}", None
     before, after = _neighbours(report, db_alias=db_alias)
+    run_id, configuration_id = str(report.run_id), str(report.run_configuration_id)
+    named = _named([run_id, configuration_id], db_alias=db_alias)
+    run_name, run_url = named.get(run_id, ("", None))
+    configuration_name, configuration_url = named.get(configuration_id, ("", None))
     return {
         **base,
         "title": report.fedramp_id,
@@ -156,8 +183,12 @@ def header_row(report_id: str | None, kind: str, *, db_alias: str) -> dict[str, 
         "schema_id": report.schema_id,
         "schema_version": report.schema_version,
         "record_count": report.record_count,
-        "run_id": str(report.run_id),
-        "run_configuration": f"{report.run_configuration_id} revision {report.run_configuration_version}",
+        "run_id": run_id,
+        "run": run_name or run_id,
+        "run_url": run_url,
+        "run_configuration_id": configuration_id,
+        "run_configuration": f"{configuration_name or configuration_id} revision {report.run_configuration_version}",
+        "run_configuration_url": configuration_url,
         "certification_package_overview_uri": report.certification_package_overview_uri,
         "file_id": file_id,
         "download_url": f"/files/{file_id}/download" if file_id else None,
@@ -227,10 +258,14 @@ def vdr_report_breakdown(
         return _envelope(summary.breakdown(loaded.kind, loaded.document, inputs["by"]))
 
 
-def record_rows(report_id: str, kind: str, document: dict[str, Any], side: str | None) -> list[dict[str, Any]]:
+def record_rows(
+    report_id: str, kind: str, document: dict[str, Any], side: str | None, only: str | None = None
+) -> list[dict[str, Any]]:
     rows = []
     for rec in summary.records(kind, document):
         if side is not None and rec.side != side:
+            continue
+        if only is not None and not ONLY[only](rec.detail):
             continue
         r = summary.row(rec)
         query = urlencode({"report_id": report_id, "tracking_id": rec.detail["providerTrackingId"]})
@@ -242,12 +277,14 @@ def record_rows(report_id: str, kind: str, document: dict[str, Any], side: str |
 def vdr_report_records(search: Search, inputs: dict[str, Any], *, db_alias: str, layer: str = "full") -> dict[str, Any]:
     """`vdr-report-records`: one row per record of the document, in document order."""
     _unknown(inputs, RECORDS_INPUTS)
-    kind, side = inputs["kind"], inputs.get("side")
-    if kind == "mrh" and side is None:
+    kind, side, only = inputs["kind"], inputs.get("side"), inputs.get("only")
+    if only is not None and only not in ONLY:
+        raise ValueError(f"only must be one of {', '.join(ONLY)}")
+    if kind == "mrh" and side is None and only is None:
         raise ValueError("a Historical VER Activity table names its side: active or accepted")
     loaded = summary.load(inputs["report_id"], db_alias=db_alias, kind=kind)
     with summary.shaped():
-        return _envelope(record_rows(inputs["report_id"], loaded.kind, loaded.document, side))
+        return _envelope(record_rows(inputs["report_id"], loaded.kind, loaded.document, side, only))
 
 
 # -- one record ------------------------------------------------------------------------------------------------------

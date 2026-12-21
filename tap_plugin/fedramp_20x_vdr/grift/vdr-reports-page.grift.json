@@ -15,14 +15,14 @@
   "batches": [
     {
       "batch_entity": {
-        "entity_id": "01a28a33-03de-72cd-b6fb-51bdbb339fac",
+        "entity_id": "01a299c7-56e6-741e-b4cd-e7f5e6bb6d84",
         "entity_type": "batch",
-        "name": "fedramp_20x_vdr reports pages v0.1.0",
+        "name": "fedramp_20x_vdr reports pages v0.2.0",
         "dimensions": {}
       },
       "batch_node": {
         "source": "tap_plugin.fedramp_20x_vdr.grift.vdr-reports-page",
-        "name": "fedramp_20x_vdr reports pages v0.1.0",
+        "name": "fedramp_20x_vdr reports pages v0.2.0",
         "description": "The kept VDR reports: a list of every report with its period-chain issues, one page per kind (VER-RPT-VDT, VER-RPT-AVI, VER-TFR-MRH) that reads the kept file as issued and summarizes it in cards, charts and a table, and a page for one record in full. Produced by tap_plugin/fedramp_20x_vdr/report_pages.py."
       },
       "nodes": [
@@ -250,6 +250,14 @@
                     "accepted"
                   ],
                   "description": "Which records of a Historical VER Activity report, fixed per table."
+                },
+                "only": {
+                  "type": "string",
+                  "enum": [
+                    "overdue",
+                    "not_evaluated"
+                  ],
+                  "description": "Only the records a summary card counts under this name, fixed per table."
                 }
               },
               "required": [
@@ -381,12 +389,11 @@
           "node": {
             "name": "Kept Reports",
             "slug": "vdr-index",
-            "description": "Each kept report, newest first. Click a row to read it as issued.",
+            "description": "",
             "view": "tap_web/panels/table_panel.html",
             "config": {
               "quick_filter": true,
               "default_page_size": 25,
-              "show_all_rows": false,
               "striped": true,
               "row_url_template": "/fedramp-20x-vdr/reports/{kind}?report_id={id}",
               "empty_text": "No report has been kept yet.",
@@ -454,11 +461,10 @@
           "node": {
             "name": "Period Chain Issues",
             "slug": "vdr-chain",
-            "description": "Each report should start where the last of its FedRAMP ID, scheme and kind ended (VER-RPT-PER). A gap is time nobody reported, an overlap time reported twice, a fork two reports claiming one predecessor.",
+            "description": "",
             "view": "tap_web/panels/table_panel.html",
             "config": {
               "default_page_size": 25,
-              "show_all_rows": false,
               "empty_text": "No gap, overlap or fork: every chain joins end to start.",
               "columns": [
                 {
@@ -517,7 +523,7 @@
           "node": {
             "name": "Record",
             "slug": "vdr-record-header",
-            "description": "The record and the report it is in.",
+            "description": "",
             "view": "tap_web/panels/table_panel.html",
             "config": {
               "chrome": "minimal",
@@ -570,7 +576,7 @@
           "node": {
             "name": "As Issued",
             "slug": "vdr-record-facts",
-            "description": "Every FedRAMP field of the record, in the schema's order; not stated where the report leaves it out.",
+            "description": "",
             "view": "tap_web/panels/table_panel.html",
             "config": {
               "chrome": "minimal",
@@ -604,7 +610,7 @@
           "node": {
             "name": "PAIN Reductions",
             "slug": "vdr-record-reductions",
-            "description": "Each completed reduction of the record's rating, oldest first.",
+            "description": "",
             "view": "tap_web/panels/table_panel.html",
             "config": {
               "chrome": "minimal",
@@ -638,7 +644,7 @@
           "node": {
             "name": "Report",
             "slug": "vdr-vdt-header",
-            "description": "The kept report this page shows: what it covers, for which offering, and against which schema.",
+            "description": "",
             "view": "tap_web/panels/stat_card_panel.html",
             "config": {
               "title_field": "title",
@@ -652,10 +658,6 @@
                 {
                   "field": "kind_label",
                   "placement": "header"
-                },
-                {
-                  "label": "State",
-                  "field": "state"
                 },
                 {
                   "label": "Scheme",
@@ -692,14 +694,6 @@
                 {
                   "label": "Schema version",
                   "field": "schema_version"
-                },
-                {
-                  "label": "Run",
-                  "field": "run_id"
-                },
-                {
-                  "label": "Configuration",
-                  "field": "run_configuration"
                 }
               ],
               "null_text": "not stated",
@@ -726,7 +720,7 @@
           "node": {
             "name": "Links",
             "slug": "vdr-vdt-links",
-            "description": "The kept file as issued, the reports before and after this one in its chain, and the list.",
+            "description": "",
             "view": "tap_web/panels/table_panel.html",
             "config": {
               "chrome": "minimal",
@@ -761,6 +755,28 @@
                   "formatter_params": {
                     "href_field": "next_url",
                     "text": "Next report",
+                    "external": false
+                  },
+                  "empty_text": "none"
+                },
+                {
+                  "field": "run",
+                  "title": "Run",
+                  "widthGrow": 2,
+                  "formatter": "link",
+                  "formatter_params": {
+                    "href_field": "run_url",
+                    "external": false
+                  },
+                  "empty_text": "none"
+                },
+                {
+                  "field": "run_configuration",
+                  "title": "Configuration",
+                  "widthGrow": 2,
+                  "formatter": "link",
+                  "formatter_params": {
+                    "href_field": "run_configuration_url",
                     "external": false
                   },
                   "empty_text": "none"
@@ -803,7 +819,7 @@
           "node": {
             "name": "Summary",
             "slug": "vdr-vdt-cards",
-            "description": "Counted from the kept document's records, not from the grid as it is now.",
+            "description": "",
             "view": "tap_web/panels/stat_card_panel.html",
             "config": {
               "title_field": "card",
@@ -845,7 +861,7 @@
           "node": {
             "name": "Current Rating",
             "slug": "vdr-vdt-chart-rating",
-            "description": "Records by their current Potential Agency Impact rating; not rated where the report gives none.",
+            "description": "",
             "view": "tap_web/panels/chart.html",
             "config": {
               "option": {
@@ -902,7 +918,7 @@
           "node": {
             "name": "Final Disposition",
             "slug": "vdr-vdt-chart-disposition",
-            "description": "Records by final disposition; Active where the report gives none.",
+            "description": "",
             "view": "tap_web/panels/chart.html",
             "config": {
               "option": {
@@ -959,7 +975,7 @@
           "node": {
             "name": "Reachability And Exploitability",
             "slug": "vdr-vdt-chart-exposure",
-            "description": "Records by internet reachability, split by likely exploitability; not stated where the report leaves it out.",
+            "description": "",
             "view": "tap_web/panels/chart.html",
             "config": {
               "option": {
@@ -1019,7 +1035,7 @@
           "node": {
             "name": "Detected By Month",
             "slug": "vdr-vdt-chart-detected-month",
-            "description": "Records by the calendar month (UTC) of their detection.",
+            "description": "",
             "view": "tap_web/panels/chart.html",
             "config": {
               "option": {
@@ -1076,12 +1092,11 @@
           "node": {
             "name": "Records",
             "slug": "vdr-vdt-records",
-            "description": "Every record of the kept document, in its order. Click a tracking ID for the record in full.",
+            "description": "",
             "view": "tap_web/panels/table_panel.html",
             "config": {
               "quick_filter": true,
               "default_page_size": 25,
-              "show_all_rows": false,
               "striped": true,
               "empty_text": "The report has no records here.",
               "columns": [
@@ -1142,6 +1157,150 @@
         },
         {
           "entity": {
+            "entity_id": "01a299c3-a04d-7366-a5c1-6fc1d4afe19f",
+            "entity_type": "panel",
+            "name": "Overdue Records",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Overdue Records",
+            "slug": "vdr-vdt-records-overdue",
+            "description": "",
+            "view": "tap_web/panels/table_panel.html",
+            "config": {
+              "quick_filter": true,
+              "default_page_size": 25,
+              "striped": true,
+              "empty_text": "None.",
+              "columns": [
+                {
+                  "field": "tracking_id",
+                  "title": "Provider Tracking ID",
+                  "width": 220,
+                  "formatter": "link",
+                  "formatter_params": {
+                    "href_field": "record_url",
+                    "external": false
+                  }
+                },
+                {
+                  "field": "description",
+                  "title": "Description",
+                  "widthGrow": 4,
+                  "wrap": true
+                },
+                {
+                  "field": "rating",
+                  "title": "Rating",
+                  "width": 100
+                },
+                {
+                  "field": "overdue",
+                  "title": "Overdue",
+                  "width": 130,
+                  "formatter": "toneBadge",
+                  "formatter_params": {
+                    "tones": {
+                      "overdue": "bad"
+                    }
+                  },
+                  "empty_text": "not stated"
+                },
+                {
+                  "field": "disposition",
+                  "title": "Disposition",
+                  "width": 170,
+                  "formatter": "toneBadge",
+                  "formatter_params": {
+                    "tones": {
+                      "Remediated": "good",
+                      "Fully Mitigated": "good"
+                    }
+                  }
+                },
+                {
+                  "field": "detected_at",
+                  "title": "Detected",
+                  "width": 190,
+                  "formatter": "datetime"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a299c3-a17e-724c-a824-60a64a918806",
+            "entity_type": "panel",
+            "name": "Not Evaluated Records",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Not Evaluated Records",
+            "slug": "vdr-vdt-records-not-evaluated",
+            "description": "",
+            "view": "tap_web/panels/table_panel.html",
+            "config": {
+              "quick_filter": true,
+              "default_page_size": 25,
+              "striped": true,
+              "empty_text": "None.",
+              "columns": [
+                {
+                  "field": "tracking_id",
+                  "title": "Provider Tracking ID",
+                  "width": 220,
+                  "formatter": "link",
+                  "formatter_params": {
+                    "href_field": "record_url",
+                    "external": false
+                  }
+                },
+                {
+                  "field": "description",
+                  "title": "Description",
+                  "widthGrow": 4,
+                  "wrap": true
+                },
+                {
+                  "field": "rating",
+                  "title": "Rating",
+                  "width": 100
+                },
+                {
+                  "field": "evaluated_at",
+                  "title": "Evaluated",
+                  "width": 130,
+                  "empty_text": "not evaluated"
+                },
+                {
+                  "field": "disposition",
+                  "title": "Disposition",
+                  "width": 170,
+                  "formatter": "toneBadge",
+                  "formatter_params": {
+                    "tones": {
+                      "Remediated": "good",
+                      "Fully Mitigated": "good"
+                    }
+                  }
+                },
+                {
+                  "field": "detected_at",
+                  "title": "Detected",
+                  "width": 190,
+                  "formatter": "datetime"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
             "entity_id": "01a28a33-03de-7c11-b235-2d8891f09cf2",
             "entity_type": "panel",
             "name": "Report",
@@ -1152,7 +1311,7 @@
           "node": {
             "name": "Report",
             "slug": "vdr-avi-header",
-            "description": "The kept report this page shows: what it covers, for which offering, and against which schema.",
+            "description": "",
             "view": "tap_web/panels/stat_card_panel.html",
             "config": {
               "title_field": "title",
@@ -1166,10 +1325,6 @@
                 {
                   "field": "kind_label",
                   "placement": "header"
-                },
-                {
-                  "label": "State",
-                  "field": "state"
                 },
                 {
                   "label": "Scheme",
@@ -1206,14 +1361,6 @@
                 {
                   "label": "Schema version",
                   "field": "schema_version"
-                },
-                {
-                  "label": "Run",
-                  "field": "run_id"
-                },
-                {
-                  "label": "Configuration",
-                  "field": "run_configuration"
                 }
               ],
               "null_text": "not stated",
@@ -1240,7 +1387,7 @@
           "node": {
             "name": "Links",
             "slug": "vdr-avi-links",
-            "description": "The kept file as issued, the reports before and after this one in its chain, and the list.",
+            "description": "",
             "view": "tap_web/panels/table_panel.html",
             "config": {
               "chrome": "minimal",
@@ -1275,6 +1422,28 @@
                   "formatter_params": {
                     "href_field": "next_url",
                     "text": "Next report",
+                    "external": false
+                  },
+                  "empty_text": "none"
+                },
+                {
+                  "field": "run",
+                  "title": "Run",
+                  "widthGrow": 2,
+                  "formatter": "link",
+                  "formatter_params": {
+                    "href_field": "run_url",
+                    "external": false
+                  },
+                  "empty_text": "none"
+                },
+                {
+                  "field": "run_configuration",
+                  "title": "Configuration",
+                  "widthGrow": 2,
+                  "formatter": "link",
+                  "formatter_params": {
+                    "href_field": "run_configuration_url",
                     "external": false
                   },
                   "empty_text": "none"
@@ -1317,7 +1486,7 @@
           "node": {
             "name": "Summary",
             "slug": "vdr-avi-cards",
-            "description": "Counted from the kept document's records, not from the grid as it is now.",
+            "description": "",
             "view": "tap_web/panels/stat_card_panel.html",
             "config": {
               "title_field": "card",
@@ -1359,7 +1528,7 @@
           "node": {
             "name": "Current Rating",
             "slug": "vdr-avi-chart-rating",
-            "description": "Records by their current Potential Agency Impact rating; not rated where the report gives none.",
+            "description": "",
             "view": "tap_web/panels/chart.html",
             "config": {
               "option": {
@@ -1416,7 +1585,7 @@
           "node": {
             "name": "Final Disposition",
             "slug": "vdr-avi-chart-disposition",
-            "description": "Records by final disposition; Active where the report gives none.",
+            "description": "",
             "view": "tap_web/panels/chart.html",
             "config": {
               "option": {
@@ -1473,12 +1642,11 @@
           "node": {
             "name": "Records",
             "slug": "vdr-avi-records",
-            "description": "Every record of the kept document, in its order. Click a tracking ID for the record in full.",
+            "description": "",
             "view": "tap_web/panels/table_panel.html",
             "config": {
               "quick_filter": true,
               "default_page_size": 25,
-              "show_all_rows": false,
               "striped": true,
               "empty_text": "The report has no records here.",
               "columns": [
@@ -1533,6 +1701,150 @@
         },
         {
           "entity": {
+            "entity_id": "01a299c3-a2a6-7c1e-bc8a-5cf03baaa562",
+            "entity_type": "panel",
+            "name": "Overdue Records",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Overdue Records",
+            "slug": "vdr-avi-records-overdue",
+            "description": "",
+            "view": "tap_web/panels/table_panel.html",
+            "config": {
+              "quick_filter": true,
+              "default_page_size": 25,
+              "striped": true,
+              "empty_text": "None.",
+              "columns": [
+                {
+                  "field": "tracking_id",
+                  "title": "Provider Tracking ID",
+                  "width": 220,
+                  "formatter": "link",
+                  "formatter_params": {
+                    "href_field": "record_url",
+                    "external": false
+                  }
+                },
+                {
+                  "field": "description",
+                  "title": "Description",
+                  "widthGrow": 4,
+                  "wrap": true
+                },
+                {
+                  "field": "rating",
+                  "title": "Rating",
+                  "width": 100
+                },
+                {
+                  "field": "overdue",
+                  "title": "Overdue",
+                  "width": 130,
+                  "formatter": "toneBadge",
+                  "formatter_params": {
+                    "tones": {
+                      "overdue": "bad"
+                    }
+                  },
+                  "empty_text": "not stated"
+                },
+                {
+                  "field": "disposition",
+                  "title": "Disposition",
+                  "width": 170,
+                  "formatter": "toneBadge",
+                  "formatter_params": {
+                    "tones": {
+                      "Remediated": "good",
+                      "Fully Mitigated": "good"
+                    }
+                  }
+                },
+                {
+                  "field": "detected_at",
+                  "title": "Detected",
+                  "width": 190,
+                  "formatter": "datetime"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a299c3-a3c2-7fd9-ad53-da49cea79ba8",
+            "entity_type": "panel",
+            "name": "Not Evaluated Records",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Not Evaluated Records",
+            "slug": "vdr-avi-records-not-evaluated",
+            "description": "",
+            "view": "tap_web/panels/table_panel.html",
+            "config": {
+              "quick_filter": true,
+              "default_page_size": 25,
+              "striped": true,
+              "empty_text": "None.",
+              "columns": [
+                {
+                  "field": "tracking_id",
+                  "title": "Provider Tracking ID",
+                  "width": 220,
+                  "formatter": "link",
+                  "formatter_params": {
+                    "href_field": "record_url",
+                    "external": false
+                  }
+                },
+                {
+                  "field": "description",
+                  "title": "Description",
+                  "widthGrow": 4,
+                  "wrap": true
+                },
+                {
+                  "field": "rating",
+                  "title": "Rating",
+                  "width": 100
+                },
+                {
+                  "field": "evaluated_at",
+                  "title": "Evaluated",
+                  "width": 130,
+                  "empty_text": "not evaluated"
+                },
+                {
+                  "field": "disposition",
+                  "title": "Disposition",
+                  "width": 170,
+                  "formatter": "toneBadge",
+                  "formatter_params": {
+                    "tones": {
+                      "Remediated": "good",
+                      "Fully Mitigated": "good"
+                    }
+                  }
+                },
+                {
+                  "field": "detected_at",
+                  "title": "Detected",
+                  "width": 190,
+                  "formatter": "datetime"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
             "entity_id": "01a28a33-03de-763a-8d2a-1e010b85894c",
             "entity_type": "panel",
             "name": "Report",
@@ -1543,7 +1855,7 @@
           "node": {
             "name": "Report",
             "slug": "vdr-mrh-header",
-            "description": "The kept report this page shows: what it covers, for which offering, and against which schema.",
+            "description": "",
             "view": "tap_web/panels/stat_card_panel.html",
             "config": {
               "title_field": "title",
@@ -1557,10 +1869,6 @@
                 {
                   "field": "kind_label",
                   "placement": "header"
-                },
-                {
-                  "label": "State",
-                  "field": "state"
                 },
                 {
                   "label": "Scheme",
@@ -1597,14 +1905,6 @@
                 {
                   "label": "Schema version",
                   "field": "schema_version"
-                },
-                {
-                  "label": "Run",
-                  "field": "run_id"
-                },
-                {
-                  "label": "Configuration",
-                  "field": "run_configuration"
                 }
               ],
               "null_text": "not stated",
@@ -1631,7 +1931,7 @@
           "node": {
             "name": "Links",
             "slug": "vdr-mrh-links",
-            "description": "The kept file as issued, the reports before and after this one in its chain, and the list.",
+            "description": "",
             "view": "tap_web/panels/table_panel.html",
             "config": {
               "chrome": "minimal",
@@ -1666,6 +1966,28 @@
                   "formatter_params": {
                     "href_field": "next_url",
                     "text": "Next report",
+                    "external": false
+                  },
+                  "empty_text": "none"
+                },
+                {
+                  "field": "run",
+                  "title": "Run",
+                  "widthGrow": 2,
+                  "formatter": "link",
+                  "formatter_params": {
+                    "href_field": "run_url",
+                    "external": false
+                  },
+                  "empty_text": "none"
+                },
+                {
+                  "field": "run_configuration",
+                  "title": "Configuration",
+                  "widthGrow": 2,
+                  "formatter": "link",
+                  "formatter_params": {
+                    "href_field": "run_configuration_url",
                     "external": false
                   },
                   "empty_text": "none"
@@ -1708,7 +2030,7 @@
           "node": {
             "name": "Summary",
             "slug": "vdr-mrh-cards",
-            "description": "Counted from the kept document's records, not from the grid as it is now.",
+            "description": "",
             "view": "tap_web/panels/stat_card_panel.html",
             "config": {
               "title_field": "card",
@@ -1750,7 +2072,7 @@
           "node": {
             "name": "Current Rating",
             "slug": "vdr-mrh-chart-rating",
-            "description": "Records by their current Potential Agency Impact rating; not rated where the report gives none.",
+            "description": "",
             "view": "tap_web/panels/chart.html",
             "config": {
               "option": {
@@ -1810,7 +2132,7 @@
           "node": {
             "name": "Final Disposition",
             "slug": "vdr-mrh-chart-disposition",
-            "description": "Records by final disposition; Active where the report gives none.",
+            "description": "",
             "view": "tap_web/panels/chart.html",
             "config": {
               "option": {
@@ -1870,7 +2192,7 @@
           "node": {
             "name": "Detected By Month",
             "slug": "vdr-mrh-chart-detected-month",
-            "description": "Records by the calendar month (UTC) of their detection.",
+            "description": "",
             "view": "tap_web/panels/chart.html",
             "config": {
               "option": {
@@ -1930,12 +2252,11 @@
           "node": {
             "name": "Active Records",
             "slug": "vdr-mrh-records-active",
-            "description": "Every record of the kept document, in its order. Click a tracking ID for the record in full.",
+            "description": "",
             "view": "tap_web/panels/table_panel.html",
             "config": {
               "quick_filter": true,
               "default_page_size": 25,
-              "show_all_rows": false,
               "striped": true,
               "empty_text": "The report has no records here.",
               "columns": [
@@ -2006,12 +2327,11 @@
           "node": {
             "name": "Accepted Records",
             "slug": "vdr-mrh-records-accepted",
-            "description": "Every record of the kept document, in its order. Click a tracking ID for the record in full.",
+            "description": "",
             "view": "tap_web/panels/table_panel.html",
             "config": {
               "quick_filter": true,
               "default_page_size": 25,
-              "show_all_rows": false,
               "striped": true,
               "empty_text": "The report has no records here.",
               "columns": [
@@ -2066,6 +2386,81 @@
         },
         {
           "entity": {
+            "entity_id": "01a299c3-a4ec-7d2f-b28d-aab0a30bc81a",
+            "entity_type": "panel",
+            "name": "Overdue Records",
+            "dimensions": {
+              "tap.graph": "web"
+            }
+          },
+          "node": {
+            "name": "Overdue Records",
+            "slug": "vdr-mrh-records-overdue",
+            "description": "",
+            "view": "tap_web/panels/table_panel.html",
+            "config": {
+              "quick_filter": true,
+              "default_page_size": 25,
+              "striped": true,
+              "empty_text": "None.",
+              "columns": [
+                {
+                  "field": "tracking_id",
+                  "title": "Provider Tracking ID",
+                  "width": 220,
+                  "formatter": "link",
+                  "formatter_params": {
+                    "href_field": "record_url",
+                    "external": false
+                  }
+                },
+                {
+                  "field": "description",
+                  "title": "Description",
+                  "widthGrow": 4,
+                  "wrap": true
+                },
+                {
+                  "field": "rating",
+                  "title": "Rating",
+                  "width": 100
+                },
+                {
+                  "field": "overdue",
+                  "title": "Overdue",
+                  "width": 130,
+                  "formatter": "toneBadge",
+                  "formatter_params": {
+                    "tones": {
+                      "overdue": "bad"
+                    }
+                  },
+                  "empty_text": "not stated"
+                },
+                {
+                  "field": "disposition",
+                  "title": "Disposition",
+                  "width": 170,
+                  "formatter": "toneBadge",
+                  "formatter_params": {
+                    "tones": {
+                      "Remediated": "good",
+                      "Fully Mitigated": "good"
+                    }
+                  }
+                },
+                {
+                  "field": "detected_at",
+                  "title": "Detected",
+                  "width": 190,
+                  "formatter": "datetime"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "entity": {
             "entity_id": "01a28a33-03de-7f19-bef8-e22c3a8d7d36",
             "entity_type": "page",
             "name": "VDR Reports",
@@ -2077,7 +2472,7 @@
             "name": "VDR Reports",
             "slug": "/fedramp-20x-vdr/reports",
             "discoverable": true,
-            "description": "Every kept FedRAMP 20x VDR report, newest first, and any gap, overlap or fork in their periods. Click a report to read it as issued.",
+            "description": "",
             "layout": {
               "columns": {
                 "col-1": {
@@ -2117,21 +2512,11 @@
             "name": "Vulnerability Detail Report (VER-RPT-VDT)",
             "slug": "/fedramp-20x-vdr/reports/vdt",
             "discoverable": false,
-            "description": "One issued Vulnerability Detail Report: how many non-accepted vulnerabilities had activity in its period, how severe and how overdue they are, then every record. Open it from the list of kept reports.",
+            "description": "",
             "layout": {
               "columns": {
                 "col-1": {
-                  "width": "8fr",
-                  "band": 1,
-                  "rows": {
-                    "row-1": {
-                      "panel-id": "vdr-vdt-header",
-                      "height": "auto"
-                    }
-                  }
-                },
-                "col-2": {
-                  "width": "4fr",
+                  "width": "12fr",
                   "band": 1,
                   "rows": {
                     "row-1": {
@@ -2140,9 +2525,19 @@
                     }
                   }
                 },
-                "col-3": {
+                "col-2": {
                   "width": "12fr",
                   "band": 2,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "vdr-vdt-header",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-3": {
+                  "width": "12fr",
+                  "band": 3,
                   "rows": {
                     "row-1": {
                       "panel-id": "vdr-vdt-cards",
@@ -2151,8 +2546,28 @@
                   }
                 },
                 "col-4": {
+                  "width": "12fr",
+                  "band": 4,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "vdr-vdt-overdue",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-5": {
+                  "width": "12fr",
+                  "band": 5,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "vdr-vdt-not-evaluated",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-6": {
                   "width": "6fr",
-                  "band": 3,
+                  "band": 6,
                   "rows": {
                     "row-1": {
                       "panel-id": "vdr-vdt-chart-rating",
@@ -2160,9 +2575,9 @@
                     }
                   }
                 },
-                "col-5": {
+                "col-7": {
                   "width": "6fr",
-                  "band": 3,
+                  "band": 6,
                   "rows": {
                     "row-1": {
                       "panel-id": "vdr-vdt-chart-disposition",
@@ -2170,9 +2585,9 @@
                     }
                   }
                 },
-                "col-6": {
+                "col-8": {
                   "width": "6fr",
-                  "band": 4,
+                  "band": 7,
                   "rows": {
                     "row-1": {
                       "panel-id": "vdr-vdt-chart-exposure",
@@ -2180,9 +2595,9 @@
                     }
                   }
                 },
-                "col-7": {
+                "col-9": {
                   "width": "6fr",
-                  "band": 4,
+                  "band": 7,
                   "rows": {
                     "row-1": {
                       "panel-id": "vdr-vdt-chart-detected-month",
@@ -2190,9 +2605,9 @@
                     }
                   }
                 },
-                "col-8": {
+                "col-10": {
                   "width": "12fr",
-                  "band": 5,
+                  "band": 8,
                   "rows": {
                     "row-1": {
                       "panel-id": "vdr-vdt-records",
@@ -2217,21 +2632,11 @@
             "name": "Accepted Vulnerability Info (VER-RPT-AVI)",
             "slug": "/fedramp-20x-vdr/reports/avi",
             "discoverable": false,
-            "description": "One issued Accepted Vulnerability Info report: the accepted vulnerabilities with activity in its period, how severe they are and why each was accepted. Open it from the list of kept reports.",
+            "description": "",
             "layout": {
               "columns": {
                 "col-1": {
-                  "width": "8fr",
-                  "band": 1,
-                  "rows": {
-                    "row-1": {
-                      "panel-id": "vdr-avi-header",
-                      "height": "auto"
-                    }
-                  }
-                },
-                "col-2": {
-                  "width": "4fr",
+                  "width": "12fr",
                   "band": 1,
                   "rows": {
                     "row-1": {
@@ -2240,9 +2645,19 @@
                     }
                   }
                 },
-                "col-3": {
+                "col-2": {
                   "width": "12fr",
                   "band": 2,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "vdr-avi-header",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-3": {
+                  "width": "12fr",
+                  "band": 3,
                   "rows": {
                     "row-1": {
                       "panel-id": "vdr-avi-cards",
@@ -2251,8 +2666,28 @@
                   }
                 },
                 "col-4": {
+                  "width": "12fr",
+                  "band": 4,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "vdr-avi-overdue",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-5": {
+                  "width": "12fr",
+                  "band": 5,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "vdr-avi-not-evaluated",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-6": {
                   "width": "6fr",
-                  "band": 3,
+                  "band": 6,
                   "rows": {
                     "row-1": {
                       "panel-id": "vdr-avi-chart-rating",
@@ -2260,9 +2695,9 @@
                     }
                   }
                 },
-                "col-5": {
+                "col-7": {
                   "width": "6fr",
-                  "band": 3,
+                  "band": 6,
                   "rows": {
                     "row-1": {
                       "panel-id": "vdr-avi-chart-disposition",
@@ -2270,9 +2705,9 @@
                     }
                   }
                 },
-                "col-6": {
+                "col-8": {
                   "width": "12fr",
-                  "band": 4,
+                  "band": 7,
                   "rows": {
                     "row-1": {
                       "panel-id": "vdr-avi-records",
@@ -2297,21 +2732,11 @@
             "name": "Historical VER Activity (VER-TFR-MRH)",
             "slug": "/fedramp-20x-vdr/reports/mrh",
             "discoverable": false,
-            "description": "One issued Historical VER Activity snapshot: every active and accepted vulnerability since reporting began, how they resolved and when they arrived. Open it from the list of kept reports.",
+            "description": "",
             "layout": {
               "columns": {
                 "col-1": {
-                  "width": "8fr",
-                  "band": 1,
-                  "rows": {
-                    "row-1": {
-                      "panel-id": "vdr-mrh-header",
-                      "height": "auto"
-                    }
-                  }
-                },
-                "col-2": {
-                  "width": "4fr",
+                  "width": "12fr",
                   "band": 1,
                   "rows": {
                     "row-1": {
@@ -2320,9 +2745,19 @@
                     }
                   }
                 },
-                "col-3": {
+                "col-2": {
                   "width": "12fr",
                   "band": 2,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "vdr-mrh-header",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-3": {
+                  "width": "12fr",
+                  "band": 3,
                   "rows": {
                     "row-1": {
                       "panel-id": "vdr-mrh-cards",
@@ -2331,8 +2766,18 @@
                   }
                 },
                 "col-4": {
+                  "width": "12fr",
+                  "band": 4,
+                  "rows": {
+                    "row-1": {
+                      "panel-id": "vdr-mrh-overdue",
+                      "height": "auto"
+                    }
+                  }
+                },
+                "col-5": {
                   "width": "6fr",
-                  "band": 3,
+                  "band": 5,
                   "rows": {
                     "row-1": {
                       "panel-id": "vdr-mrh-chart-rating",
@@ -2340,9 +2785,9 @@
                     }
                   }
                 },
-                "col-5": {
+                "col-6": {
                   "width": "6fr",
-                  "band": 3,
+                  "band": 5,
                   "rows": {
                     "row-1": {
                       "panel-id": "vdr-mrh-chart-disposition",
@@ -2350,9 +2795,9 @@
                     }
                   }
                 },
-                "col-6": {
+                "col-7": {
                   "width": "6fr",
-                  "band": 4,
+                  "band": 6,
                   "rows": {
                     "row-1": {
                       "panel-id": "vdr-mrh-chart-detected-month",
@@ -2360,9 +2805,9 @@
                     }
                   }
                 },
-                "col-7": {
+                "col-8": {
                   "width": "12fr",
-                  "band": 5,
+                  "band": 7,
                   "rows": {
                     "row-1": {
                       "panel-id": "vdr-mrh-active",
@@ -2370,9 +2815,9 @@
                     }
                   }
                 },
-                "col-8": {
+                "col-9": {
                   "width": "12fr",
-                  "band": 6,
+                  "band": 8,
                   "rows": {
                     "row-1": {
                       "panel-id": "vdr-mrh-accepted",
@@ -2397,7 +2842,7 @@
             "name": "VDR Report Record",
             "slug": "/fedramp-20x-vdr/reports/record",
             "discoverable": false,
-            "description": "One record of a kept VDR report in full, as issued. Open it from a report's records.",
+            "description": "",
             "layout": {
               "columns": {
                 "col-1": {
@@ -2620,6 +3065,34 @@
         },
         {
           "entity": {
+            "entity_id": "01a299c3-a0c0-7d44-9b07-e961eab66236",
+            "entity_type": "edge",
+            "name": "Overdue Records USES_SEARCH",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a299c3-a04d-7366-a5c1-6fc1d4afe19f",
+            "to_entity_id": "01a28a33-03de-75a1-982c-3ecf7d60d2e5",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a299c3-a1db-7c02-b5c1-25b83fb729c4",
+            "entity_type": "edge",
+            "name": "Not Evaluated Records USES_SEARCH",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a299c3-a17e-724c-a824-60a64a918806",
+            "to_entity_id": "01a28a33-03de-75a1-982c-3ecf7d60d2e5",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
             "entity_id": "01a28a33-03de-7743-8641-2a702d203ab5",
             "entity_type": "edge",
             "name": "Report USES_SEARCH",
@@ -2697,6 +3170,34 @@
           },
           "edge": {
             "from_entity_id": "01a28a33-03de-7ae5-b02d-f0945bbde2fb",
+            "to_entity_id": "01a28a33-03de-75a1-982c-3ecf7d60d2e5",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a299c3-a302-7eae-b059-d86aa7e349fd",
+            "entity_type": "edge",
+            "name": "Overdue Records USES_SEARCH",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a299c3-a2a6-7c1e-bc8a-5cf03baaa562",
+            "to_entity_id": "01a28a33-03de-75a1-982c-3ecf7d60d2e5",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a299c3-a41f-7873-8e41-c7562e3ef467",
+            "entity_type": "edge",
+            "name": "Not Evaluated Records USES_SEARCH",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a299c3-a3c2-7fd9-ad53-da49cea79ba8",
             "to_entity_id": "01a28a33-03de-75a1-982c-3ecf7d60d2e5",
             "edge_type": "USES_SEARCH",
             "properties": {}
@@ -2816,6 +3317,20 @@
         },
         {
           "entity": {
+            "entity_id": "01a299c3-a553-7a51-bdad-f0e9a296d09e",
+            "entity_type": "edge",
+            "name": "Overdue Records USES_SEARCH",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a299c3-a4ec-7d2f-b28d-aab0a30bc81a",
+            "to_entity_id": "01a28a33-03de-75a1-982c-3ecf7d60d2e5",
+            "edge_type": "USES_SEARCH",
+            "properties": {}
+          }
+        },
+        {
+          "entity": {
             "entity_id": "01a28a33-03de-7431-abb5-a65ba2b19d9b",
             "entity_type": "edge",
             "name": "VDR Reports USES_PANEL vdr-reports-list",
@@ -2856,29 +3371,6 @@
         },
         {
           "entity": {
-            "entity_id": "01a28a33-03de-74e6-be81-83fc888749f6",
-            "entity_type": "edge",
-            "name": "Vulnerability Detail Report (VER-RPT-VDT) USES_PANEL vdr-vdt-header",
-            "dimensions": {}
-          },
-          "edge": {
-            "from_entity_id": "01a28a33-03de-735c-8155-7c306c2675ec",
-            "to_entity_id": "01a28a33-03de-75b3-8184-c9d47953f8ba",
-            "edge_type": "USES_PANEL",
-            "properties": {
-              "hotlink": {
-                "model": "page",
-                "spec": "page-panels",
-                "value": "vdr-vdt-header"
-              },
-              "inputs": {
-                "kind": "vdt"
-              }
-            }
-          }
-        },
-        {
-          "entity": {
             "entity_id": "01a28a33-03de-7815-8d64-f1d32fbbd5da",
             "entity_type": "edge",
             "name": "Vulnerability Detail Report (VER-RPT-VDT) USES_PANEL vdr-vdt-links",
@@ -2893,6 +3385,29 @@
                 "model": "page",
                 "spec": "page-panels",
                 "value": "vdr-vdt-links"
+              },
+              "inputs": {
+                "kind": "vdt"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28a33-03de-74e6-be81-83fc888749f6",
+            "entity_type": "edge",
+            "name": "Vulnerability Detail Report (VER-RPT-VDT) USES_PANEL vdr-vdt-header",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a28a33-03de-735c-8155-7c306c2675ec",
+            "to_entity_id": "01a28a33-03de-75b3-8184-c9d47953f8ba",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "vdr-vdt-header"
               },
               "inputs": {
                 "kind": "vdt"
@@ -2919,6 +3434,54 @@
               },
               "inputs": {
                 "kind": "vdt"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a299c3-a11e-755a-a5ca-5029520296c1",
+            "entity_type": "edge",
+            "name": "Vulnerability Detail Report (VER-RPT-VDT) USES_PANEL vdr-vdt-overdue",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a28a33-03de-735c-8155-7c306c2675ec",
+            "to_entity_id": "01a299c3-a04d-7366-a5c1-6fc1d4afe19f",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "vdr-vdt-overdue"
+              },
+              "inputs": {
+                "kind": "vdt",
+                "only": "overdue"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a299c3-a23f-7c12-80f7-933b58fb1ef7",
+            "entity_type": "edge",
+            "name": "Vulnerability Detail Report (VER-RPT-VDT) USES_PANEL vdr-vdt-not-evaluated",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a28a33-03de-735c-8155-7c306c2675ec",
+            "to_entity_id": "01a299c3-a17e-724c-a824-60a64a918806",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "vdr-vdt-not-evaluated"
+              },
+              "inputs": {
+                "kind": "vdt",
+                "only": "not_evaluated"
               }
             }
           }
@@ -3044,29 +3607,6 @@
         },
         {
           "entity": {
-            "entity_id": "01a28a33-03de-7b7c-bb04-bd5352807225",
-            "entity_type": "edge",
-            "name": "Accepted Vulnerability Info (VER-RPT-AVI) USES_PANEL vdr-avi-header",
-            "dimensions": {}
-          },
-          "edge": {
-            "from_entity_id": "01a28a33-03de-72fe-a945-eee9d1605428",
-            "to_entity_id": "01a28a33-03de-7c11-b235-2d8891f09cf2",
-            "edge_type": "USES_PANEL",
-            "properties": {
-              "hotlink": {
-                "model": "page",
-                "spec": "page-panels",
-                "value": "vdr-avi-header"
-              },
-              "inputs": {
-                "kind": "avi"
-              }
-            }
-          }
-        },
-        {
-          "entity": {
             "entity_id": "01a28a33-03de-723a-80b0-949932e60fc5",
             "entity_type": "edge",
             "name": "Accepted Vulnerability Info (VER-RPT-AVI) USES_PANEL vdr-avi-links",
@@ -3081,6 +3621,29 @@
                 "model": "page",
                 "spec": "page-panels",
                 "value": "vdr-avi-links"
+              },
+              "inputs": {
+                "kind": "avi"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28a33-03de-7b7c-bb04-bd5352807225",
+            "entity_type": "edge",
+            "name": "Accepted Vulnerability Info (VER-RPT-AVI) USES_PANEL vdr-avi-header",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a28a33-03de-72fe-a945-eee9d1605428",
+            "to_entity_id": "01a28a33-03de-7c11-b235-2d8891f09cf2",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "vdr-avi-header"
               },
               "inputs": {
                 "kind": "avi"
@@ -3107,6 +3670,54 @@
               },
               "inputs": {
                 "kind": "avi"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a299c3-a363-703e-ad42-63eb2070cd8f",
+            "entity_type": "edge",
+            "name": "Accepted Vulnerability Info (VER-RPT-AVI) USES_PANEL vdr-avi-overdue",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a28a33-03de-72fe-a945-eee9d1605428",
+            "to_entity_id": "01a299c3-a2a6-7c1e-bc8a-5cf03baaa562",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "vdr-avi-overdue"
+              },
+              "inputs": {
+                "kind": "avi",
+                "only": "overdue"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a299c3-a486-74dd-8a39-7ae60db942f0",
+            "entity_type": "edge",
+            "name": "Accepted Vulnerability Info (VER-RPT-AVI) USES_PANEL vdr-avi-not-evaluated",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a28a33-03de-72fe-a945-eee9d1605428",
+            "to_entity_id": "01a299c3-a3c2-7fd9-ad53-da49cea79ba8",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "vdr-avi-not-evaluated"
+              },
+              "inputs": {
+                "kind": "avi",
+                "only": "not_evaluated"
               }
             }
           }
@@ -3184,29 +3795,6 @@
         },
         {
           "entity": {
-            "entity_id": "01a28a33-03de-7af7-b41f-19ec5366f750",
-            "entity_type": "edge",
-            "name": "Historical VER Activity (VER-TFR-MRH) USES_PANEL vdr-mrh-header",
-            "dimensions": {}
-          },
-          "edge": {
-            "from_entity_id": "01a28a33-03de-7c2e-8123-10bd3e7a855e",
-            "to_entity_id": "01a28a33-03de-763a-8d2a-1e010b85894c",
-            "edge_type": "USES_PANEL",
-            "properties": {
-              "hotlink": {
-                "model": "page",
-                "spec": "page-panels",
-                "value": "vdr-mrh-header"
-              },
-              "inputs": {
-                "kind": "mrh"
-              }
-            }
-          }
-        },
-        {
-          "entity": {
             "entity_id": "01a28a33-03de-72f0-a70c-b108b163c214",
             "entity_type": "edge",
             "name": "Historical VER Activity (VER-TFR-MRH) USES_PANEL vdr-mrh-links",
@@ -3221,6 +3809,29 @@
                 "model": "page",
                 "spec": "page-panels",
                 "value": "vdr-mrh-links"
+              },
+              "inputs": {
+                "kind": "mrh"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28a33-03de-7af7-b41f-19ec5366f750",
+            "entity_type": "edge",
+            "name": "Historical VER Activity (VER-TFR-MRH) USES_PANEL vdr-mrh-header",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a28a33-03de-7c2e-8123-10bd3e7a855e",
+            "to_entity_id": "01a28a33-03de-763a-8d2a-1e010b85894c",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "vdr-mrh-header"
               },
               "inputs": {
                 "kind": "mrh"
@@ -3247,6 +3858,30 @@
               },
               "inputs": {
                 "kind": "mrh"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a299c3-a5bd-72f8-833e-a21c3175f43a",
+            "entity_type": "edge",
+            "name": "Historical VER Activity (VER-TFR-MRH) USES_PANEL vdr-mrh-overdue",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a28a33-03de-7c2e-8123-10bd3e7a855e",
+            "to_entity_id": "01a299c3-a4ec-7d2f-b28d-aab0a30bc81a",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "vdr-mrh-overdue"
+              },
+              "inputs": {
+                "kind": "mrh",
+                "only": "overdue"
               }
             }
           }

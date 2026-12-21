@@ -27,7 +27,7 @@ from .deadlines import CLASS_INPUTS
 from .evaluations import PAIN_ORDER
 from .searches.pages import DEVIATIONS, EXCEPTIONS_PAGE, FINDINGS_PAGE, SEVERITY_PAGE
 
-VERSION = "v0.1.0"
+VERSION = "v0.2.0"
 #: The two bundles: file stem, batch name, what the batch says it is.
 BUNDLES: dict[str, dict[str, str]] = {
     "pages": {
@@ -130,7 +130,7 @@ def _severity_chart() -> dict[str, Any]:
         },
         "types": {"age_days": "number", "band_start_days": "number", "band_span_days": "number", "state_n": "number"},
         "aria_label": "Open exposures by age in days and PAIN level, with each level's deadline band",
-        "empty_text": "Nothing to plot. The line at the top of the page says what is chosen; the cards say what was counted.",
+        "empty_text": "Nothing to plot.",
         "height": 440,
         "hide_header": False,
     }
@@ -154,7 +154,7 @@ def _findings_chart() -> dict[str, Any]:
         "sort": {"field": "total", "order": "desc"},
         "limit": CHART_TOP,
         "aria_label": f"Open exposures by component and PAIN level, the {CHART_TOP} components with the most",
-        "empty_text": "Nothing to chart. The line at the top of the page says what is chosen.",
+        "empty_text": "Nothing to chart.",
         "height": 380,
         "hide_header": False,
         "click": {"row_url_template": COMPONENT_URL},
@@ -163,16 +163,15 @@ def _findings_chart() -> dict[str, Any]:
 
 def panels() -> dict[str, dict[str, Any]]:
     """Every panel by key: its node fields, and the key of the Search it reads (none for a text panel)."""
-    card = {"title_field": "label", "value_field": "value", "value_formatter": "integer", "lines": [{"field": "detail"}], "zero_tone": "muted", "hide_header": True, "max_cards": 6}
+    card = {"title_field": "label", "value_field": "value", "value_formatter": "integer", "zero_tone": "muted", "hide_header": True, "max_cards": 6}
     tone = {"field": "key", "map": {"past-deadline": "bad", "not-rated": "warn", "no-detection-time": "muted"}, "default": "neutral"}
-    mode = "The scheme, the FedRAMP class and whether exposures covered by an exception are shown. Each is chosen by a link, and the choice stays in the page address."
     return {
-        "panel.severity.mode": {"search": "search.mode.severity", "name": "View", "slug": "vdr-severity-age-mode", "description": mode, "view": HTML, "config": _MODE_HTML},
+        "panel.severity.mode": {"search": "search.mode.severity", "name": "View", "slug": "vdr-severity-age-mode", "description": "", "view": HTML, "config": _MODE_HTML},
         "panel.severity.about": {
             "search": None,
             "name": "How To Read This Page",
             "slug": "vdr-severity-age-about",
-            "description": "What a point, a band and a colour mean on the Severity By Age chart.",
+            "description": "",
             "view": TEXT,
             "config": {
                 "hide_header": True,
@@ -183,24 +182,24 @@ def panels() -> dict[str, dict[str, Any]]:
             "search": "search.ages.summary",
             "name": "Open Exposures",
             "slug": "vdr-severity-age-cards",
-            "description": "What the chart below counts: every open exposure, how many are drawn, how many are past their own deadline, and why any are missing.",
+            "description": "",
             "view": STAT_CARDS,
-            "config": {**card, "tone": tone, "empty_text": "Choose a scheme and a FedRAMP class above to count the open exposures."},
+            "config": {**card, "tone": tone, "empty_text": "Nothing counted."},
         },
         "panel.severity.chart": {
             "search": "search.ages.chart",
             "name": "Severity By Age",
             "slug": "vdr-severity-age-chart",
-            "description": "Open exposures by age in days and PAIN level, with each level's deadline band for the chosen class.",
+            "description": "",
             "view": CHART,
             "config": _severity_chart(),
         },
-        "panel.findings.mode": {"search": "search.mode.findings", "name": "View", "slug": "vdr-open-findings-mode", "description": mode, "view": HTML, "config": _MODE_HTML},
+        "panel.findings.mode": {"search": "search.mode.findings", "name": "View", "slug": "vdr-open-findings-mode", "description": "", "view": HTML, "config": _MODE_HTML},
         "panel.findings.about": {
             "search": None,
             "name": "How To Read This Page",
             "slug": "vdr-open-findings-about",
-            "description": "What a bar and a row mean on the Most Open Findings page.",
+            "description": "",
             "view": TEXT,
             "config": {
                 "hide_header": True,
@@ -211,7 +210,7 @@ def panels() -> dict[str, dict[str, Any]]:
             "search": "search.components.chart",
             "name": "Most Open Findings",
             "slug": "vdr-open-findings-chart",
-            "description": f"The {CHART_TOP} components with the most open exposures, stacked by PAIN level.",
+            "description": "",
             "view": CHART,
             "config": _findings_chart(),
         },
@@ -219,7 +218,7 @@ def panels() -> dict[str, dict[str, Any]]:
             "search": "search.components.table",
             "name": "Every Component",
             "slug": "vdr-open-findings-table",
-            "description": "Every component with an open exposure, by owner kind, counted by PAIN level.",
+            "description": "",
             "view": TABLE,
             "config": {
                 "striped": True,
@@ -246,7 +245,7 @@ def exception_panels() -> dict[str, dict[str, Any]]:
             "search": "search.mode.exceptions",
             "name": "View",
             "slug": "vdr-exceptions-mode",
-            "description": "The scheme whose evaluations decide which exposures are open, chosen by a link, and links to the other VDR pages.",
+            "description": "",
             "view": HTML,
             "config": _MODE_HTML,
         },
@@ -254,7 +253,7 @@ def exception_panels() -> dict[str, dict[str, Any]]:
             "search": None,
             "name": "How To Read This Page",
             "slug": "vdr-exceptions-about",
-            "description": "What counted as accepted means on the Exceptions In The VDR Report page.",
+            "description": "",
             "view": TEXT,
             "config": {
                 "hide_header": True,
@@ -265,7 +264,7 @@ def exception_panels() -> dict[str, dict[str, Any]]:
             "search": "search.exceptions.accepted",
             "name": "Exceptions That Cover An Open Exposure",
             "slug": "vdr-exceptions-accepted",
-            "description": "Each exception that covers an open exposure whole, whether the report counts it as an accepted vulnerability, and how many exposures it covers.",
+            "description": "",
             "view": TABLE,
             "config": {
                 "striped": True,
@@ -291,7 +290,7 @@ def exception_pages() -> list[dict[str, Any]]:
             "key": "page.exceptions",
             "name": "Exceptions In The VDR Report",
             "slug": EXCEPTIONS_PAGE,
-            "description": "The exceptions that cover an open VDR exposure, and which of them the VDR report counts as accepted vulnerabilities.",
+            "description": "",
             "nav_weight": 72,
             "panels": ["panel.exceptions.mode", "panel.exceptions.about", "panel.exceptions.accepted", "compliance-exceptions-by-status", "compliance-exceptions-attention"],
         }
@@ -305,7 +304,7 @@ def pages() -> list[dict[str, Any]]:
             "key": "page.severity",
             "name": "Severity By Age",
             "slug": SEVERITY_PAGE,
-            "description": "Open VDR exposures by how long ago they were detected and the PAIN level a scheme gave them, against each level's FedRAMP deadline.",
+            "description": "",
             "nav_weight": 70,
             "panels": ["panel.severity.mode", "panel.severity.about", "panel.severity.cards", "panel.severity.chart"],
         },
@@ -313,7 +312,7 @@ def pages() -> list[dict[str, Any]]:
             "key": "page.findings",
             "name": "Most Open Findings",
             "slug": FINDINGS_PAGE,
-            "description": "The components with the most open VDR exposures, by PAIN level and owner kind.",
+            "description": "",
             "nav_weight": 71,
             "panels": ["panel.findings.mode", "panel.findings.about", "panel.findings.chart", "panel.findings.table"],
         },

@@ -23,7 +23,7 @@ from .report.summary import KIND_LABELS, NOT_STATED
 
 BUNDLE = "grift/vdr-reports-page.grift.json"
 IDS = "grift/vdr-reports-page.ids.json"
-VERSION = "v0.1.0"
+VERSION = "v0.2.0"
 BATCH_NAME = f"fedramp_20x_vdr reports pages {VERSION}"
 INDEX = "/fedramp-20x-vdr/reports"
 RUNNER = "tap_plugin.fedramp_20x_vdr.searches.report_view"
@@ -148,6 +148,11 @@ SEARCHES: dict[str, dict[str, Any]] = {
                 "enum": ["active", "accepted"],
                 "description": "Which records of a Historical VER Activity report, fixed per table.",
             },
+            "only": {
+                "type": "string",
+                "enum": ["overdue", "not_evaluated"],
+                "description": "Only the records a summary card counts under this name, fixed per table.",
+            },
         },
         ["report_id", "kind"],
     ),
@@ -178,6 +183,18 @@ SEARCHES: dict[str, dict[str, Any]] = {
 # -- Panels ---------------------------------------------------------------------------------------------------------
 
 
+def _named_link(field: str, title: str) -> dict[str, Any]:
+    """A link whose text is the row's own value: a name where the entity has one, else its id."""
+    return {
+        "field": field,
+        "title": title,
+        "widthGrow": 2,
+        "formatter": "link",
+        "formatter_params": {"href_field": f"{field}_url", "external": False},
+        "empty_text": "none",
+    }
+
+
 def _link(field: str, title: str, text: str) -> dict[str, Any]:
     return {
         "field": field,
@@ -192,7 +209,7 @@ def _header_panel() -> dict[str, Any]:
     datetime_line = {"formatter": "datetime"}
     return {
         "name": "Report",
-        "description": "The kept report this page shows: what it covers, for which offering, and against which schema.",
+        "description": "",
         "view": STAT_CARDS,
         "config": {
             "title_field": "title",
@@ -204,7 +221,6 @@ def _header_panel() -> dict[str, Any]:
             "hide_header": True,
             "lines": [
                 {"field": "kind_label", "placement": "header"},
-                {"label": "State", "field": "state"},
                 {"label": "Scheme", "field": "scheme"},
                 {"label": "Class", "field": "fedramp_class"},
                 {"label": "Period from", "field": "period_from", **datetime_line},
@@ -213,8 +229,6 @@ def _header_panel() -> dict[str, Any]:
                 {"label": "Reporting start", "field": "reporting_start", **datetime_line},
                 {"label": "Schema", "field": "schema_id"},
                 {"label": "Schema version", "field": "schema_version"},
-                {"label": "Run", "field": "run_id"},
-                {"label": "Configuration", "field": "run_configuration"},
             ],
             "null_text": NOT_STATED,
             "missing_text": "not available",
@@ -226,7 +240,7 @@ def _header_panel() -> dict[str, Any]:
 def _links_panel() -> dict[str, Any]:
     return {
         "name": "Links",
-        "description": "The kept file as issued, the reports before and after this one in its chain, and the list.",
+        "description": "",
         "view": TABLE,
         "config": {
             "chrome": "minimal",
@@ -235,6 +249,8 @@ def _links_panel() -> dict[str, Any]:
                 _link("download_url", "File", "Download the JSON"),
                 _link("previous_url", "Previous", "Previous report"),
                 _link("next_url", "Next", "Next report"),
+                _named_link("run", "Run"),
+                _named_link("run_configuration", "Configuration"),
                 _link("other_url", "Its own page", "Open on its page"),
                 _link("index_url", "All", "All kept reports"),
             ],
@@ -245,7 +261,7 @@ def _links_panel() -> dict[str, Any]:
 def _cards_panel() -> dict[str, Any]:
     return {
         "name": "Summary",
-        "description": "Counted from the kept document's records, not from the grid as it is now.",
+        "description": "",
         "view": STAT_CARDS,
         "config": {
             "title_field": "card",
@@ -261,22 +277,16 @@ def _cards_panel() -> dict[str, Any]:
     }
 
 
-CHART_TEXT = {
-    "rating": (
-        "Current Rating",
-        "Records by their current Potential Agency Impact rating; not rated where the report gives none.",
-    ),
-    "disposition": ("Final Disposition", "Records by final disposition; Active where the report gives none."),
-    "exposure": (
-        "Reachability And Exploitability",
-        "Records by internet reachability, split by likely exploitability; not stated where the report leaves it out.",
-    ),
-    "detected_month": ("Detected By Month", "Records by the calendar month (UTC) of their detection."),
+CHART_TITLES = {
+    "rating": "Current Rating",
+    "disposition": "Final Disposition",
+    "exposure": "Reachability And Exploitability",
+    "detected_month": "Detected By Month",
 }
 
 
 def _chart_panel(by: str, stacked_sides: bool) -> dict[str, Any]:
-    title, description = CHART_TEXT[by]
+    title = CHART_TITLES[by]
     option: dict[str, Any] = {
         "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"}},
         "grid": {"left": 48, "right": 16, "top": 32, "bottom": 56},
@@ -288,7 +298,7 @@ def _chart_panel(by: str, stacked_sides: bool) -> dict[str, Any]:
         option["legend"] = {"top": 0}
     return {
         "name": title,
-        "description": description,
+        "description": "",
         "view": CHART,
         "config": {
             "option": option,
@@ -300,7 +310,12 @@ def _chart_panel(by: str, stacked_sides: bool) -> dict[str, Any]:
     }
 
 
-def _records_panel(kind: str, side: str | None) -> dict[str, Any]:
+ONLY_NAMES = {"overdue": "Overdue Records", "not_evaluated": "Not Evaluated Records"}
+#: The dedicated tables per kind: one for each of these summary cards the kind has.
+ONLY_TABLES = {"vdt": ("overdue", "not_evaluated"), "avi": ("overdue", "not_evaluated"), "mrh": ("overdue",)}
+
+
+def _records_panel(kind: str, side: str | None, only: str | None = None) -> dict[str, Any]:
     columns: list[dict[str, Any]] = [
         {
             "field": "tracking_id",
@@ -312,7 +327,9 @@ def _records_panel(kind: str, side: str | None) -> dict[str, Any]:
         {"field": "description", "title": "Description", "widthGrow": 4, "wrap": True},
         {"field": "rating", "title": "Rating", "width": 100},
     ]
-    if side == "accepted" or kind == "avi":
+    if only == "not_evaluated":
+        columns.append({"field": "evaluated_at", "title": "Evaluated", "width": 130, "empty_text": "not evaluated"})
+    elif (side == "accepted" or kind == "avi") and only is None:
         columns.append({"field": "rationale", "title": "Acceptance Rationale", "widthGrow": 3, "wrap": True})
     else:
         columns.append({"field": "overdue", "title": "Overdue", "width": 130, **_OVERDUE})
@@ -320,17 +337,16 @@ def _records_panel(kind: str, side: str | None) -> dict[str, Any]:
         {"field": "disposition", "title": "Disposition", "width": 170, **_DISPOSITION},
         {"field": "detected_at", "title": "Detected", "width": 190, "formatter": "datetime"},
     ]
-    name = {"active": "Active Records", "accepted": "Accepted Records", None: "Records"}[side]
+    name = ONLY_NAMES[only] if only else {"active": "Active Records", "accepted": "Accepted Records", None: "Records"}[side]
     return {
         "name": name,
-        "description": "Every record of the kept document, in its order. Click a tracking ID for the record in full.",
+        "description": "",
         "view": TABLE,
         "config": {
             "quick_filter": True,
             "default_page_size": 25,
-            "show_all_rows": False,
             "striped": True,
-            "empty_text": "The report has no records here.",
+            "empty_text": "None." if only else "The report has no records here.",
             "columns": columns,
         },
     }
@@ -338,20 +354,6 @@ def _records_panel(kind: str, side: str | None) -> dict[str, Any]:
 
 # -- Pages ----------------------------------------------------------------------------------------------------------
 
-PAGE_TEXT = {
-    "vdt": (
-        "One issued Vulnerability Detail Report: how many non-accepted vulnerabilities had activity in its period, how "
-        "severe and how overdue they are, then every record. Open it from the list of kept reports."
-    ),
-    "avi": (
-        "One issued Accepted Vulnerability Info report: the accepted vulnerabilities with activity in its period, how "
-        "severe they are and why each was accepted. Open it from the list of kept reports."
-    ),
-    "mrh": (
-        "One issued Historical VER Activity snapshot: every active and accepted vulnerability since reporting began, "
-        "how they resolved and when they arrived. Open it from the list of kept reports."
-    ),
-}
 CHARTS = {"vdt": ("rating", "disposition", "exposure", "detected_month"), "avi": ("rating", "disposition"),
           "mrh": ("rating", "disposition", "detected_month")}  # fmt: skip
 
@@ -368,10 +370,7 @@ def pages() -> list[dict[str, Any]]:
             "name": "VDR Reports",
             "slug": INDEX,
             "discoverable": True,
-            "description": (
-                "Every kept FedRAMP 20x VDR report, newest first, and any gap, overlap or fork in their periods. "
-                "Click a report to read it as issued."
-            ),
+            "description": "",
             "bands": [
                 [("12fr", [_slot("vdr-reports-list", "panel.index", "search.index")])],
                 [("12fr", [_slot("vdr-reports-chain", "panel.chain", "search.chain")])],
@@ -396,10 +395,15 @@ def pages() -> list[dict[str, Any]]:
             if mrh
             else [_slot(f"vdr-{kind}-records", f"panel.{kind}.records", "search.records", k)]
         )  # fmt: skip
+        only_tables = [
+            _slot(f"vdr-{kind}-{only.replace('_', '-')}", f"panel.{kind}.records.{only}", "search.records", {**k, "only": only})
+            for only in ONLY_TABLES[kind]
+        ]  # fmt: skip
         bands: list[list[tuple[str, list[dict[str, Any]]]]] = [
-            [("8fr", [_slot(f"vdr-{kind}-header", f"panel.{kind}.header", "search.header", k)]),
-             ("4fr", [_slot(f"vdr-{kind}-links", f"panel.{kind}.links", "search.header", k)])],
+            [("12fr", [_slot(f"vdr-{kind}-links", f"panel.{kind}.links", "search.header", k)])],
+            [("12fr", [_slot(f"vdr-{kind}-header", f"panel.{kind}.header", "search.header", k)])],
             [("12fr", [_slot(f"vdr-{kind}-cards", f"panel.{kind}.cards", "search.cards", k)])],
+            *([("12fr", [t])] for t in only_tables),
         ]  # fmt: skip
         for i in range(0, len(charts), 2):
             bands.append([("6fr", [c]) for c in charts[i : i + 2]])
@@ -410,7 +414,7 @@ def pages() -> list[dict[str, Any]]:
                 "name": KIND_LABELS[kind],
                 "slug": f"{INDEX}/{kind}",
                 "discoverable": False,
-                "description": PAGE_TEXT[kind],
+                "description": "",
                 "bands": bands,
             }
         )
@@ -420,7 +424,7 @@ def pages() -> list[dict[str, Any]]:
             "name": "VDR Report Record",
             "slug": f"{INDEX}/record",
             "discoverable": False,
-            "description": "One record of a kept VDR report in full, as issued. Open it from a report's records.",
+            "description": "",
             "bands": [
                 [("12fr", [_slot("vdr-record-header", "panel.record.header", "search.record_header")])],
                 [
@@ -437,12 +441,11 @@ def panels() -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {
         "panel.index": {
             "name": "Kept Reports",
-            "description": "Each kept report, newest first. Click a row to read it as issued.",
+            "description": "",
             "view": TABLE,
             "config": {
                 "quick_filter": True,
                 "default_page_size": 25,
-                "show_all_rows": False,
                 "striped": True,
                 "row_url_template": f"{INDEX}/{{kind}}?report_id={{id}}",
                 "empty_text": "No report has been kept yet.",
@@ -469,14 +472,10 @@ def panels() -> dict[str, dict[str, Any]]:
         },
         "panel.chain": {
             "name": "Period Chain Issues",
-            "description": (
-                "Each report should start where the last of its FedRAMP ID, scheme and kind ended (VER-RPT-PER). A gap "
-                "is time nobody reported, an overlap time reported twice, a fork two reports claiming one predecessor."
-            ),
+            "description": "",
             "view": TABLE,
             "config": {
                 "default_page_size": 25,
-                "show_all_rows": False,
                 "empty_text": "No gap, overlap or fork: every chain joins end to start.",
                 "columns": [
                     {
@@ -506,7 +505,7 @@ def panels() -> dict[str, dict[str, Any]]:
         },
         "panel.record.header": {
             "name": "Record",
-            "description": "The record and the report it is in.",
+            "description": "",
             "view": TABLE,
             "config": {
                 "chrome": "minimal",
@@ -528,7 +527,7 @@ def panels() -> dict[str, dict[str, Any]]:
         },
         "panel.record.facts": {
             "name": "As Issued",
-            "description": "Every FedRAMP field of the record, in the schema's order; not stated where the report leaves it out.",
+            "description": "",
             "view": TABLE,
             "config": {
                 "chrome": "minimal",
@@ -541,7 +540,7 @@ def panels() -> dict[str, dict[str, Any]]:
         },
         "panel.record.reductions": {
             "name": "PAIN Reductions",
-            "description": "Each completed reduction of the record's rating, oldest first.",
+            "description": "",
             "view": TABLE,
             "config": {
                 "chrome": "minimal",
@@ -565,6 +564,8 @@ def panels() -> dict[str, dict[str, Any]]:
             out[f"panel.{kind}.records.accepted"] = _records_panel(kind, "accepted")
         else:
             out[f"panel.{kind}.records"] = _records_panel(kind, None)
+        for only in ONLY_TABLES[kind]:
+            out[f"panel.{kind}.records.{only}"] = _records_panel(kind, None, only)
     return out
 
 

@@ -15,14 +15,14 @@
   "batches": [
     {
       "batch_entity": {
-        "entity_id": "01a28a99-d5e1-7d3b-87d9-2d6fd40131f1",
+        "entity_id": "01a299c7-5748-7c25-a706-4e3bce7a048f",
         "entity_type": "batch",
-        "name": "fedramp_20x_vdr exposure pages v0.1.0",
+        "name": "fedramp_20x_vdr exposure pages v0.2.0",
         "dimensions": {}
       },
       "batch_node": {
         "source": "tap_plugin.fedramp_20x_vdr.grift.vdr-pages",
-        "name": "fedramp_20x_vdr exposure pages v0.1.0",
+        "name": "fedramp_20x_vdr exposure pages v0.2.0",
         "description": "The Severity By Age page at /vdr/severity-by-age and the Most Open Findings page at /vdr/most-open-findings: two pages, eight panels and the six Searches that feed them, read through the runners in searches/pages.py. Produced by vdr_pages.py."
       },
       "nodes": [
@@ -368,7 +368,7 @@
           "node": {
             "name": "View",
             "slug": "vdr-severity-age-mode",
-            "description": "The scheme, the FedRAMP class and whether exposures covered by an exception are shown. Each is chosen by a link, and the choice stays in the page address.",
+            "description": "",
             "view": "tap_web/panels/html.html",
             "editor_view": "",
             "config": {
@@ -399,7 +399,7 @@
           "node": {
             "name": "How To Read This Page",
             "slug": "vdr-severity-age-about",
-            "description": "What a point, a band and a colour mean on the Severity By Age chart.",
+            "description": "",
             "view": "tap_web/panels/text_panel.html",
             "editor_view": "",
             "config": {
@@ -420,18 +420,13 @@
           "node": {
             "name": "Open Exposures",
             "slug": "vdr-severity-age-cards",
-            "description": "What the chart below counts: every open exposure, how many are drawn, how many are past their own deadline, and why any are missing.",
+            "description": "",
             "view": "tap_web/panels/stat_card_panel.html",
             "editor_view": "",
             "config": {
               "title_field": "label",
               "value_field": "value",
               "value_formatter": "integer",
-              "lines": [
-                {
-                  "field": "detail"
-                }
-              ],
               "zero_tone": "muted",
               "hide_header": true,
               "max_cards": 6,
@@ -444,7 +439,7 @@
                 },
                 "default": "neutral"
               },
-              "empty_text": "Choose a scheme and a FedRAMP class above to count the open exposures."
+              "empty_text": "Nothing counted."
             }
           }
         },
@@ -460,7 +455,7 @@
           "node": {
             "name": "Severity By Age",
             "slug": "vdr-severity-age-chart",
-            "description": "Open exposures by age in days and PAIN level, with each level's deadline band for the chosen class.",
+            "description": "",
             "view": "tap_web/panels/chart.html",
             "editor_view": "",
             "config": {
@@ -585,7 +580,7 @@
                 "state_n": "number"
               },
               "aria_label": "Open exposures by age in days and PAIN level, with each level's deadline band",
-              "empty_text": "Nothing to plot. The line at the top of the page says what is chosen; the cards say what was counted.",
+              "empty_text": "Nothing to plot.",
               "height": 440,
               "hide_header": false
             }
@@ -603,7 +598,7 @@
           "node": {
             "name": "View",
             "slug": "vdr-open-findings-mode",
-            "description": "The scheme, the FedRAMP class and whether exposures covered by an exception are shown. Each is chosen by a link, and the choice stays in the page address.",
+            "description": "",
             "view": "tap_web/panels/html.html",
             "editor_view": "",
             "config": {
@@ -634,7 +629,7 @@
           "node": {
             "name": "How To Read This Page",
             "slug": "vdr-open-findings-about",
-            "description": "What a bar and a row mean on the Most Open Findings page.",
+            "description": "",
             "view": "tap_web/panels/text_panel.html",
             "editor_view": "",
             "config": {
@@ -655,7 +650,7 @@
           "node": {
             "name": "Most Open Findings",
             "slug": "vdr-open-findings-chart",
-            "description": "The 10 components with the most open exposures, stacked by PAIN level.",
+            "description": "",
             "view": "tap_web/panels/chart.html",
             "editor_view": "",
             "config": {
@@ -793,7 +788,7 @@
               },
               "limit": 10,
               "aria_label": "Open exposures by component and PAIN level, the 10 components with the most",
-              "empty_text": "Nothing to chart. The line at the top of the page says what is chosen.",
+              "empty_text": "Nothing to chart.",
               "height": 380,
               "hide_header": false,
               "click": {
@@ -814,7 +809,7 @@
           "node": {
             "name": "Every Component",
             "slug": "vdr-open-findings-table",
-            "description": "Every component with an open exposure, by owner kind, counted by PAIN level.",
+            "description": "",
             "view": "tap_web/panels/table_panel.html",
             "editor_view": "",
             "config": {
@@ -908,7 +903,7 @@
           "node": {
             "name": "Severity By Age",
             "slug": "/vdr/severity-by-age",
-            "description": "Open VDR exposures by how long ago they were detected and the PAIN level a scheme gave them, against each level's FedRAMP deadline.",
+            "description": "",
             "layout": {
               "columns": {
                 "col-1": {
@@ -968,7 +963,7 @@
           "node": {
             "name": "Most Open Findings",
             "slug": "/vdr/most-open-findings",
-            "description": "The components with the most open VDR exposures, by PAIN level and owner kind.",
+            "description": "",
             "layout": {
               "columns": {
                 "col-1": {
