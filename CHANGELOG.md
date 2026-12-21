@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.1](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.7.0...v0.7.1) (2026-12-21)
+
+
+### Features
+
+* **pages:** links first with run and configuration, dedicated overdue tables, every table shows all rows ([b170ae7](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/b170ae7ca4e7187380b02be88dafd6eca2f585e3))
+* **pages:** links first with run and configuration, dedicated overdue tables, every table shows all rows ([e1f26c0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/e1f26c05b6f1fd4859e87a1c86213a4e0f1fc56b))
+
 ## [0.7.0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.6.4...v0.7.0) (2026-12-20)
 
 
