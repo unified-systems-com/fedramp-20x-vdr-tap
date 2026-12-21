@@ -351,3 +351,67 @@ def test_the_chain_table_reads_the_existing_check(kept: dict[str, Any]) -> None:
     assert _rows("report chain issues") == []
     assert summary.KIND_CODES["vdt"] == "VER-RPT-VDT"
     assert Entity.objects.filter(entity_type="page").count() >= 5
+
+
+@pytestmark_db
+@pytest.mark.spec("req-fedramp-20x-vdr-page-report-vdt-2")
+@pytest.mark.parametrize("kind", ["vdt", "avi", "mrh"])
+def test_the_header_links_the_run_and_its_configuration_by_name(kept: dict[str, Any], kind: str) -> None:
+    """Each is a link to core's page for the entity, shown by its name when it has one and by its id when not."""
+    from tap_grid.models import Entity
+
+    report = kept["first"][kind]
+    [header] = _rows("report header", report_id=str(report.entity_id), kind=kind)
+    for field, entity_id, entity_type in (
+        ("run", report.run_id, "action_job"),
+        ("run_configuration", report.run_configuration_id, "run_configuration"),
+    ):
+        name = (Entity.objects.get(pk=entity_id).name or "").strip()
+        shown = name if name and name != str(entity_id) else str(entity_id)
+        assert header[field].startswith(shown)
+        assert header[f"{field}_url"] == f"/object/{entity_type}/entity--{entity_id}/"
+    assert header["run_configuration"].endswith(f"revision {report.run_configuration_version}")
+
+
+@pytestmark_db
+@pytest.mark.spec("req-fedramp-20x-vdr-page-report-vdt-3")
+@pytest.mark.parametrize("kind", ["vdt", "avi", "mrh"])
+def test_a_dedicated_table_holds_exactly_the_records_its_card_counts(kept: dict[str, Any], kind: str) -> None:
+    from tap_plugin.fedramp_20x_vdr.report_pages import ONLY_TABLES
+
+    rid = str(kept["second"][kind].entity_id)
+    cards = {row["card"]: row["n"] for row in _rows("report cards", report_id=rid, kind=kind)}
+    every = {
+        row["tracking_id"]: row
+        for side in (("active", "accepted") if kind == "mrh" else (None,))
+        for row in _rows("report records", report_id=rid, kind=kind, **({"side": side} if side else {}))
+    }
+    for only, card in (("overdue", "Overdue"), ("not_evaluated", "Not evaluated")):
+        if only not in ONLY_TABLES[kind]:
+            continue
+        rows = _rows("report records", report_id=rid, kind=kind, only=only)
+        assert len(rows) == cards[card]
+        wanted = {
+            tid
+            for tid, row in every.items()
+            if (row["overdue"] == "overdue" if only == "overdue" else row["evaluated_at"] is None)
+        }
+        assert {row["tracking_id"] for row in rows} == wanted
+
+
+@pytest.mark.spec("req-fedramp-20x-vdr-page-report-vdt-4")
+def test_every_table_offers_all_rows_and_the_links_lead_each_report_page() -> None:
+    """No table switches off the Rows selector's All entry, and the links table is the first, full-width band."""
+    from tap_plugin.fedramp_20x_vdr import report_pages, vdr_pages
+
+    for bundle in (report_pages.build(), vdr_pages.build("pages"), vdr_pages.build("exceptions")):
+        for item in bundle["batches"][0]["nodes"]:
+            if item["entity"]["entity_type"] == "panel":
+                assert "show_all_rows" not in item["node"]["config"], item["node"]["name"]
+    for page in report_pages.pages():
+        if page["key"] in ("page.vdt", "page.avi", "page.mrh"):
+            [(width, [first])] = page["bands"][0]
+            assert width == "12fr" and first["panel"].endswith(".links")
+    for panel in report_pages.panels().values():
+        labels = [line.get("label") for line in panel["config"].get("lines", [])]
+        assert "State" not in labels and "Run" not in labels

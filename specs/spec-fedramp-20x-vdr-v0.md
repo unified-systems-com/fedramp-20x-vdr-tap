@@ -1431,14 +1431,14 @@ One profile page per kind at `/fedramp-20x-vdr/reports/<kind>?report_id=<id>` (t
 
 #### Implementation
 
-Core panels only (stat cards, table, chart); no plugin panel type, template or stylesheet. Each slot's `USES_PANEL` edge fixes `kind` (and `by` for a chart, `side` for an mrh table). The runners, all in `searches/report_view.py` and registered in the manifest:
+Core panels only (stat cards, table, chart); no plugin panel type, template or stylesheet. Each slot's `USES_PANEL` edge fixes `kind` (and `by` for a chart, `side` for an mrh table, `only` for a dedicated table). The runners, all in `searches/report_view.py` and registered in the manifest:
 
 | Runner | Rows | Used by |
 | --- | --- | --- |
-| `vdr-report-header` | one: the node's facts, the state, download, previous, next and list links | header card, links table |
+| `vdr-report-header` | one: the node's facts, the state, download, previous, next and list links, and the run and the run configuration each with its name and its page on core's object viewer | header card, links table |
 | `vdr-report-cards` | one per card | summary cards |
 | `vdr-report-breakdown` | `{label, series, n}` for `rating`, `disposition`, `exposure` or `detected_month` | charts |
-| `vdr-report-records` | one per record, in document order | records tables |
+| `vdr-report-records` | one per record, in document order; with `only`, the records one summary card counts (`overdue`, `not_evaluated`), by that card's own test | records tables, dedicated tables |
 | `vdr-report-record-header`, `vdr-report-record`, `vdr-report-reductions` | the record's report, its fields, its PAIN reductions | record page |
 
 The header is a module Search because previous and next need ordering over the chain, which Gryphon does not have on a joined pattern (tap#298). Previous and next are the reports of the same FedRAMP ID, scheme and kind just before and after this one by period.
@@ -1448,21 +1448,26 @@ Per kind:
 - **VER-RPT-VDT.** Cards: records, still open, overdue, not evaluated, not rated, remediated or fully mitigated. Charts: current rating (N0 to N5, not rated), final disposition (Active and FedRAMP's four), internet reachability by likely exploitability (each with not stated), detections by calendar month. Table: tracking ID (to the record page), description, rating, overdue, disposition, detected.
 - **VER-RPT-AVI.** Cards: accepted records, still open, overdue, not evaluated, not rated. Charts: rating, disposition. Table: tracking ID, description, rating, acceptance rationale, disposition, detected.
 - **VER-TFR-MRH.** Cards: active, accepted, still open, overdue, not rated, remediated or fully mitigated. Charts, stacked by active and accepted: rating, disposition, detections by month. Two tables: active records, accepted records.
+- **Dedicated tables.** Each kind page has an Overdue Records table, and the VDT and AVI pages a Not Evaluated Records table, directly under the cards: the same columns as the records table (the not evaluated table shows the evaluation time in place of overdue), holding only the records that card counts. An mrh dedicated table takes both sides.
 - **Record.** The record and its report (linked back); every FedRAMP field in the schema's order, not stated where absent; its PAIN reductions.
 
 #### Design
 
 - Jobs. VDT: an ISSO or assessor opens one issued VDT to see how many non-accepted vulnerabilities had activity in its period, how severe and how overdue, then opens a record. AVI: which accepted vulnerabilities had activity, how severe, and why each was accepted. MRH: the whole history since reporting began, as of one moment: how many active and accepted, how they resolved, when they arrived. Record: one record exactly as issued.
-- Profiles: header (FedRAMP ID as title, the kind as the kind line, the record count as the figure, the state line, then scheme, class, period, generated, reporting start, schema and version, run, configuration), links beside it, cards, charts in pairs, the records last and widest.
+- Profiles: the links table first and full width (the file, previous, next, the run, the run configuration, all kept reports), then the header (FedRAMP ID as title, the kind as the kind line, the record count as the figure, then scheme, class, period, generated, reporting start, schema and version), cards, the dedicated tables, charts in pairs, the records last. The run and the configuration are shown by name where the entity has one, else by id, and link to core's object viewer. The header shows no state line (owner's list, 2026-12-21, Issue# 144); the runner still returns `state`.
+- No panel or page carries a description, and every table offers the Rows selector's All entry (owner's list, 2026-12-21). The links table still shows its panel name as a heading: core's table panel has no setting to hide it.
 - Vocabulary, shared with the method pages: "not stated" for a field the report leaves out; ratings N0 to N5 and "not rated"; FedRAMP's own disposition text, and "Active" where there is none. Tones: bad is overdue, good is remediated or fully mitigated, warn is not evaluated or not rated, muted is not stated or context; a rating is never toned. The one loud element is the overdue card.
-- Every count is of the kept document's records and the panel descriptions say so. Provider texts (descriptions, rationales) are shown as escaped text, `[removed: <pattern>]` marking a screen cut (`req-fedramp-20x-vdr-mapping-11`).
-- Checklist on a screenshot: not run. `scripts/drive-browser drive` timed out on every page of the session stack, the public login page included, and the server logged no request from the browser; the pages were checked by fetching each page and every panel fragment instead (2026-12-18).
+- Every count is of the kept document's records. Provider texts (descriptions, rationales) are shown as escaped text, `[removed: <pattern>]` marking a screen cut (`req-fedramp-20x-vdr-mapping-11`).
+- Checked in a browser with `scripts/drive-browser drive` on 2026-12-21, on a grid with two kept runs: each kind page, the list and the three exposure pages render with no console error, the links table leads each kind page, and each dedicated table holds the rows its card counts.
 
 #### Acceptance Criteria
 
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
 | req-fedramp-20x-vdr-page-report-vdt-1 | Each Kind Reads Its File | Implemented | For each kind, the header names the report and its next report, the tables hold exactly `record_count` rows, each linking to the record page, and each chart's counts sum to `record_count`; every slot fixes its kind and no card or column tones a rating. | Parametrized over the three kinds. |
+| req-fedramp-20x-vdr-page-report-vdt-2 | Run And Configuration Linked By Name | Implemented | The header row gives the run and the run configuration each as a name (the id when the entity has none) and the address of its page on core's object viewer; the configuration's text ends with its revision. | Parametrized over the three kinds. |
+| req-fedramp-20x-vdr-page-report-vdt-3 | Dedicated Tables Match Their Cards | Implemented | For each kind, the rows `vdr-report-records` returns with `only` are exactly the records the card of that name counts. | Parametrized over the three kinds. |
+| req-fedramp-20x-vdr-page-report-vdt-4 | Links First, All Rows, No State Line | Implemented | The links table is the first, full-width band of each kind page; no panel of the plugin switches off the Rows selector's All entry; no header line is labelled State or Run. | |
 
 ### Accepted Vulnerability Info Page
 ----
