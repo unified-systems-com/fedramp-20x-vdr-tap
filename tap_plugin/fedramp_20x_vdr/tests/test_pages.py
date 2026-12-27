@@ -140,7 +140,8 @@ def by_key(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 
 
 def components(view: str = "chart", **inputs: Any) -> list[dict[str, Any]]:
-    return pages.vdr_open_by_component(Search(), {**CHOSEN, "view": view, **inputs}, db_alias="default")["rows"]
+    given = {k: v for k, v in CHOSEN.items() if k != "fedramp_class"}  # Most Open Findings takes no class
+    return pages.vdr_open_by_component(Search(), {**given, "view": view, **inputs}, db_alias="default")["rows"]
 
 
 def mode(**inputs: Any) -> dict[str, Any]:
@@ -182,13 +183,43 @@ class TestSelectors:
             assert get_search_runner(f"{KEY}:{key}") is runner
 
     @pytest.mark.spec("req-fedramp-20x-vdr-page-view-mode-2")
-    @pytest.mark.parametrize("missing", [("scheme",), ("fedramp_class",), ("scheme", "fedramp_class")])
-    @pytest.mark.parametrize("runner", [pages.vdr_exposure_ages, pages.vdr_open_by_component])
-    def test_with_either_selector_missing_there_is_nothing_to_draw(self, runner: Any, missing: tuple[str, ...]) -> None:
+    @pytest.mark.parametrize("absent", [{}, {"fedramp_class": ""}])
+    def test_with_no_class_severity_by_age_draws_nothing(self, absent: dict[str, str]) -> None:
         make("a", component=package("openssl"))
-        given = {k: v for k, v in CHOSEN.items() if k not in missing}
-        assert runner(Search(), given, db_alias="default")["rows"] == []
-        assert runner(Search(), {**given, **dict.fromkeys(missing, "")}, db_alias="default")["rows"] == []
+        assert pages.vdr_exposure_ages(Search(), {"scheme": "algo", **absent}, db_alias="default")["rows"] == []
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-page-view-mode-2")
+    @pytest.mark.parametrize("absent", [{}, {"scheme": ""}])
+    def test_with_no_scheme_given_the_first_by_name_is_read(self, absent: dict[str, str]) -> None:
+        make("a", component=package("openssl"))
+        make("b", scheme="zeta", component=package("zlib"))
+        fixed = {"fedramp_class": "c", "view": "summary", "now": NOW.isoformat()}
+        ages = pages.vdr_exposure_ages(Search(), {**fixed, **absent}, db_alias="default")["rows"]
+        assert ages == pages.vdr_exposure_ages(Search(), {**fixed, "scheme": "algo"}, db_alias="default")["rows"]
+        assert ages != pages.vdr_exposure_ages(Search(), {**fixed, "scheme": "zeta"}, db_alias="default")["rows"]
+        components = pages.vdr_open_by_component(Search(), dict(absent), db_alias="default")["rows"]
+        # Under algo, the first by name, the exposure zeta rated is the one not rated.
+        assert {row["component"]: row["not_rated"] for row in components} == {"openssl 1.0": 0, "zlib 1.0": 1}
+        assert components == pages.vdr_open_by_component(Search(), {"scheme": "algo"}, db_alias="default")["rows"]
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-page-view-mode-2")
+    def test_a_grid_with_no_scheme_draws_nothing(self) -> None:
+        assert pages.vdr_exposure_ages(Search(), {"fedramp_class": "c"}, db_alias="default")["rows"] == []
+        assert pages.vdr_open_by_component(Search(), {}, db_alias="default")["rows"] == []
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-page-open-findings-1")
+    def test_most_open_findings_takes_no_class(self) -> None:
+        with pytest.raises(ValueError, match="unknown input fedramp_class"):
+            pages.vdr_open_by_component(Search(), {"scheme": "algo", "fedramp_class": "c"}, db_alias="default")
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-page-view-mode-6")
+    def test_every_row_is_returned_unless_a_limit_is_given(self) -> None:
+        for n in range(3):
+            make(f"e{n}", component=package(f"pkg{n}"))
+        assert len(pages.vdr_open_by_component(Search(), {}, db_alias="default")["rows"]) == 3
+        capped = pages.vdr_open_by_component(Search(), {"max_results": 2}, db_alias="default")
+        assert len(capped["rows"]) == 2 and "1 of 3 rows were left out" in capped["warnings"]["rows_omitted"][0]
+        assert len(pages.vdr_open_by_component(Search(), {"max_results": 100_000}, db_alias="default")["rows"]) == 3
 
     @pytest.mark.spec("req-fedramp-20x-vdr-page-view-mode-2")
     @pytest.mark.parametrize(
@@ -210,12 +241,14 @@ class TestSelectors:
         make("a")
         make("b", scheme="other")
         row = mode()
-        assert (row["scheme"], row["fedramp_class"], row["deviations"], row["schemes"]) == (None, None, "show", ["algo", "other"])
-        assert "Choose a scheme and a FedRAMP class" in row["html"] and "Neither has a default" in row["html"]
+        assert (row["scheme"], row["scheme_defaulted"], row["fedramp_class"], row["deviations"], row["schemes"]) == ("algo", True, None, "show", ["algo", "other"])
+        assert "Choose a FedRAMP class to see this page." in row["html"] and "scheme to see" not in row["html"]
+        assert '<strong class="tap-html-badge">algo</strong>' in row["html"]  # the scheme in force is shown, not linked
         offered = links(row["html"])
         assert {link["path"] for link in every_link(row["html"])} == set(pages.PAGES)
-        assert [link["scheme"] for link in offered if "scheme" in link and "fedramp_class" not in link and link["deviations"] == "show"] == ["algo", "other"]
+        assert [link["scheme"] for link in offered if "fedramp_class" not in link and link["deviations"] == "show"] == ["other"]
         assert sorted(link["fedramp_class"] for link in offered if "fedramp_class" in link and link["deviations"] == "show") == ["a", "b", "c", "d"]
+        assert {link["scheme"] for link in offered if "fedramp_class" in link} == {"algo"}  # a choice keeps the scheme in force
 
     @pytest.mark.spec("req-fedramp-20x-vdr-page-view-mode-3")
     def test_a_choice_keeps_the_other_choices_and_the_current_one_is_not_a_link(self) -> None:
@@ -237,18 +270,19 @@ class TestSelectors:
         make("a")
         row = mode(scheme="algo", fedramp_class="c", deviations="hide")
         away = [link for link in every_link(row["html"]) if link["path"] != pages.SEVERITY_PAGE]
-        assert {"path": pages.FINDINGS_PAGE, "scheme": "algo", "fedramp_class": "c", "deviations": "hide"} in away
+        assert {"path": pages.FINDINGS_PAGE, "scheme": "algo", "deviations": "hide"} in away
         assert {"path": pages.EXCEPTIONS_PAGE, "scheme": "algo"} in away and len(away) == 2
         (bare,) = pages.vdr_view_mode(Search(), {"page": pages.FINDINGS_PAGE}, db_alias="default")["rows"]
-        assert {"path": pages.EXCEPTIONS_PAGE} in every_link(bare["html"])
+        assert {"path": pages.EXCEPTIONS_PAGE, "scheme": "algo"} in every_link(bare["html"])
+        assert "FedRAMP class" not in bare["html"] and "Choose" not in bare["html"]  # Most Open Findings takes no class
 
     @pytest.mark.spec("req-fedramp-20x-vdr-page-view-mode-5")
-    def test_the_exceptions_page_asks_for_a_scheme_only(self) -> None:
+    def test_the_exceptions_page_reads_a_scheme_only_and_asks_for_nothing(self) -> None:
         make("a")
         (row,) = pages.vdr_view_mode(Search(), {"page": pages.EXCEPTIONS_PAGE}, db_alias="default")["rows"]
-        assert "Choose a scheme to see this page. It has no default" in row["html"]
+        assert "Choose" not in row["html"] and row["scheme"] == "algo" and row["scheme_defaulted"] is True
         assert "FedRAMP class" not in row["html"] and "Deviations" not in row["html"]
-        assert links(row["html"], pages.EXCEPTIONS_PAGE) == [{"path": pages.EXCEPTIONS_PAGE, "scheme": "algo"}]
+        assert links(row["html"], pages.EXCEPTIONS_PAGE) == []
         (chosen,) = pages.vdr_view_mode(Search(), {"page": pages.EXCEPTIONS_PAGE, "scheme": "algo"}, db_alias="default")["rows"]
         assert "Choose" not in chosen["html"] and links(chosen["html"], pages.EXCEPTIONS_PAGE) == []
 
@@ -442,7 +476,7 @@ class TestExceptionAcceptance:
         (row,) = self.accepted(exception_id=str(idle.pk))
         assert (row["counted"], row["exposures_covered"]) == ("yes", 0)
         (unscoped,) = pages.vdr_exception_acceptance(Search(), {"exception_id": str(idle.pk)}, db_alias="default")["rows"]
-        assert (unscoped["counted"], unscoped["exposures_covered"], unscoped["scheme"]) == ("yes", None, None)
+        assert (unscoped["counted"], unscoped["exposures_covered"], unscoped["scheme"]) == ("yes", 0, "algo")  # the first scheme by name
         for unknown in ("01a2686d-eabb-70a1-9000-5ec4beb863e0", "not-an-id"):
             assert self.accepted(exception_id=unknown) == []
 
@@ -513,6 +547,18 @@ class TestBundle:
         ids = json.loads(path.with_name(path.name.replace(".grift.json", ".ids.json")).read_text(encoding="utf-8"))
         assert sorted(ids) == sorted(vdr_pages.keys(bundle)) and len(set(ids.values())) == len(ids)
 
+    @pytest.mark.spec("req-fedramp-20x-vdr-page-view-mode-7")
+    @pytest.mark.parametrize(("path", "count"), [(BUNDLE, 2), (EXCEPTIONS_BUNDLE, 1)])
+    def test_the_how_to_read_panels_hold_no_text_and_no_header_and_come_last(self, path: Path, count: int) -> None:
+        (batch,) = json.loads(path.read_text(encoding="utf-8"))["batches"]
+        assert "deletes" not in batch  # the boot actor cannot delete, so a bundle that retired a panel would not seed
+        texts = [n["node"] for n in batch["nodes"] if n["node"].get("view") == "tap_web/panels/text_panel.html"]
+        assert len(texts) == count and all(t["config"] == {"hide_header": True, "text": ""} and t["description"] == "" for t in texts)
+        emptied = {t["slug"] for t in texts}
+        for page in (n["node"] for n in batch["nodes"] if n["entity"]["entity_type"] == "page"):
+            slots = [row["panel-id"] for col in sorted(page["layout"]["columns"].values(), key=lambda c: c["band"]) for row in col["rows"].values()]
+            assert slots[-1] in emptied and not emptied & set(slots[:-1])
+
     @pytest.mark.spec("req-fedramp-20x-vdr-page-severity-age-6")
     def test_the_bundle_imports_twice_and_every_field_a_panel_names_is_one_its_search_returns(self) -> None:
         openssl = package("openssl")
@@ -567,7 +613,7 @@ class TestExceptionsPage:
         }
         mounted = [e["edge"] for e in batch["edges"] if e["edge"]["edge_type"] == "USES_PANEL"]
         slots = [row["panel-id"] for col in sorted(page["node"]["layout"]["columns"].values(), key=lambda c: c["band"]) for row in col["rows"].values()]
-        assert slots == ["vdr-exceptions-mode", "vdr-exceptions-about", "vdr-exceptions-accepted", "compliance-exceptions-by-status", "compliance-exceptions-attention"]
+        assert slots == ["vdr-exceptions-mode", "vdr-exceptions-accepted", "compliance-exceptions-by-status", "compliance-exceptions-attention", "vdr-exceptions-about"]
         assert sorted(e["properties"]["hotlink"]["value"] for e in mounted) == sorted(slots)
         for edge in mounted:
             slug = edge["properties"]["hotlink"]["value"]
@@ -596,6 +642,6 @@ class TestExceptionsPage:
         searches = {n["node"]["definition"]["runner_key"].split(":")[1]: n["entity"]["entity_id"] for n in batch["nodes"] if n["entity"]["entity_type"] == "search"}
         rows = execute_search(Search.objects.get(entity_id=searches["vdr-exception-acceptance"]), {"scheme": SCHEME})["rows"]
         assert [(r["name"], r["counted"], r["exposures_covered"]) for r in rows] == [("GRC-1", "yes", 1)]
-        assert execute_search(Search.objects.get(entity_id=searches["vdr-exception-acceptance"]), {})["rows"] == []
+        assert execute_search(Search.objects.get(entity_id=searches["vdr-exception-acceptance"]), {})["rows"] == rows  # the first scheme by name
         (mode_row,) = execute_search(Search.objects.get(entity_id=searches["vdr-view-mode"]), {})["rows"]
-        assert mode_row["page"] == pages.EXCEPTIONS_PAGE and "Choose a scheme" in mode_row["html"]
+        assert mode_row["page"] == pages.EXCEPTIONS_PAGE and mode_row["scheme"] == SCHEME and "Choose" not in mode_row["html"]

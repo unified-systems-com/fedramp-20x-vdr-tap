@@ -15,14 +15,14 @@
   "batches": [
     {
       "batch_entity": {
-        "entity_id": "01a299c7-5748-7c25-a706-4e3bce7a048f",
+        "entity_id": "01a2b84d-6beb-741c-b3b9-1db74ccbddc2",
         "entity_type": "batch",
-        "name": "fedramp_20x_vdr exposure pages v0.2.0",
+        "name": "fedramp_20x_vdr exposure pages v0.3.0",
         "dimensions": {}
       },
       "batch_node": {
         "source": "tap_plugin.fedramp_20x_vdr.grift.vdr-pages",
-        "name": "fedramp_20x_vdr exposure pages v0.2.0",
+        "name": "fedramp_20x_vdr exposure pages v0.3.0",
         "description": "The Severity By Age page at /vdr/severity-by-age and the Most Open Findings page at /vdr/most-open-findings: two pages, eight panels and the six Searches that feed them, read through the runners in searches/pages.py. Produced by vdr_pages.py."
       },
       "nodes": [
@@ -46,7 +46,7 @@
               "properties": {
                 "scheme": {
                   "type": "string",
-                  "description": "The evaluation scheme whose PAIN is read, from the page address. No default: absent, the page asks for one."
+                  "description": "The evaluation scheme whose PAIN is read, from the page address. Absent, the first scheme by name on the grid."
                 },
                 "fedramp_class": {
                   "type": "string",
@@ -90,7 +90,7 @@
           },
           "node": {
             "name": "vdr — view mode, most open findings",
-            "description": "The scheme, class and deviations mode in force on the Most Open Findings page, with a link to every other choice.",
+            "description": "The scheme and deviations mode in force on the Most Open Findings page, with a link to every other choice.",
             "search_type": "module",
             "root": "node",
             "definition": {
@@ -101,22 +101,7 @@
               "properties": {
                 "scheme": {
                   "type": "string",
-                  "description": "The evaluation scheme whose PAIN is read, from the page address. No default: absent, the page asks for one."
-                },
-                "fedramp_class": {
-                  "type": "string",
-                  "enum": [
-                    "",
-                    "a",
-                    "b",
-                    "c",
-                    "d",
-                    "A",
-                    "B",
-                    "C",
-                    "D"
-                  ],
-                  "description": "The FedRAMP class the deadlines are read for, a to d, from the page address. No default: absent, the page asks for one."
+                  "description": "The evaluation scheme whose PAIN is read, from the page address. Absent, the first scheme by name on the grid."
                 },
                 "deviations": {
                   "type": "string",
@@ -156,7 +141,7 @@
               "properties": {
                 "scheme": {
                   "type": "string",
-                  "description": "The evaluation scheme whose PAIN is read, from the page address. No default: absent, the page asks for one."
+                  "description": "The evaluation scheme whose PAIN is read, from the page address. Absent, the first scheme by name on the grid."
                 },
                 "fedramp_class": {
                   "type": "string",
@@ -211,7 +196,7 @@
               "properties": {
                 "scheme": {
                   "type": "string",
-                  "description": "The evaluation scheme whose PAIN is read, from the page address. No default: absent, the page asks for one."
+                  "description": "The evaluation scheme whose PAIN is read, from the page address. Absent, the first scheme by name on the grid."
                 },
                 "fedramp_class": {
                   "type": "string",
@@ -266,22 +251,7 @@
               "properties": {
                 "scheme": {
                   "type": "string",
-                  "description": "The evaluation scheme whose PAIN is read, from the page address. No default: absent, the page asks for one."
-                },
-                "fedramp_class": {
-                  "type": "string",
-                  "enum": [
-                    "",
-                    "a",
-                    "b",
-                    "c",
-                    "d",
-                    "A",
-                    "B",
-                    "C",
-                    "D"
-                  ],
-                  "description": "The FedRAMP class the deadlines are read for, a to d, from the page address. No default: absent, the page asks for one."
+                  "description": "The evaluation scheme whose PAIN is read, from the page address. Absent, the first scheme by name on the grid."
                 },
                 "deviations": {
                   "type": "string",
@@ -321,22 +291,7 @@
               "properties": {
                 "scheme": {
                   "type": "string",
-                  "description": "The evaluation scheme whose PAIN is read, from the page address. No default: absent, the page asks for one."
-                },
-                "fedramp_class": {
-                  "type": "string",
-                  "enum": [
-                    "",
-                    "a",
-                    "b",
-                    "c",
-                    "d",
-                    "A",
-                    "B",
-                    "C",
-                    "D"
-                  ],
-                  "description": "The FedRAMP class the deadlines are read for, a to d, from the page address. No default: absent, the page asks for one."
+                  "description": "The evaluation scheme whose PAIN is read, from the page address. Absent, the first scheme by name on the grid."
                 },
                 "deviations": {
                   "type": "string",
@@ -404,7 +359,7 @@
             "editor_view": "",
             "config": {
               "hide_header": true,
-              "text": "Each point is one open exposure: how many days ago its finding was first detected, against the PAIN level the chosen scheme gave it. An exposure the scheme has not rated is drawn at N5, the worst case, and counted as not rated.\nThe shaded band on a level runs from the shortest to the longest remediation deadline FedRAMP publishes for that level and the chosen class. Which deadline applies to one exposure depends on whether it is likely exploitable and internet-reachable; where that has not been analysed, the shortest applies. N0 and N1 have no deadline and no band.\nA red point is past its own deadline, a green point is inside it, and a grey point has no deadline. A point to the right of its band is always red; a point inside the band can be either.\nEverything is read from the grid when the page loads. An exposure with no detection time has no age: it is counted in the cards and not drawn."
+              "text": ""
             }
           }
         },
@@ -634,7 +589,7 @@
             "editor_view": "",
             "config": {
               "hide_header": true,
-              "text": "Components ranked by how many open exposures name them, counted by the PAIN level the chosen scheme gave each exposure. An exposure the scheme has not rated counts at N5, the worst case. An exposure that names two components counts once under each.\nThe chart shows the 10 components with the most; the table lists every one, with a row for each kind of owner the exposure has: a host, a container, a program, or none. A component's name opens that component.\nEverything is read from the grid when the page loads."
+              "text": ""
             }
           }
         },
@@ -921,7 +876,7 @@
                   "band": 2,
                   "rows": {
                     "row-1": {
-                      "panel-id": "vdr-severity-age-about",
+                      "panel-id": "vdr-severity-age-cards",
                       "height": "auto"
                     }
                   }
@@ -931,7 +886,7 @@
                   "band": 3,
                   "rows": {
                     "row-1": {
-                      "panel-id": "vdr-severity-age-cards",
+                      "panel-id": "vdr-severity-age-chart",
                       "height": "auto"
                     }
                   }
@@ -941,7 +896,7 @@
                   "band": 4,
                   "rows": {
                     "row-1": {
-                      "panel-id": "vdr-severity-age-chart",
+                      "panel-id": "vdr-severity-age-about",
                       "height": "auto"
                     }
                   }
@@ -981,7 +936,7 @@
                   "band": 2,
                   "rows": {
                     "row-1": {
-                      "panel-id": "vdr-open-findings-about",
+                      "panel-id": "vdr-open-findings-chart",
                       "height": "auto"
                     }
                   }
@@ -991,7 +946,7 @@
                   "band": 3,
                   "rows": {
                     "row-1": {
-                      "panel-id": "vdr-open-findings-chart",
+                      "panel-id": "vdr-open-findings-table",
                       "height": "auto"
                     }
                   }
@@ -1001,7 +956,7 @@
                   "band": 4,
                   "rows": {
                     "row-1": {
-                      "panel-id": "vdr-open-findings-table",
+                      "panel-id": "vdr-open-findings-about",
                       "height": "auto"
                     }
                   }
@@ -1119,26 +1074,6 @@
         },
         {
           "entity": {
-            "entity_id": "01a28a99-dd0d-74cc-a1d1-b7c67b42a253",
-            "entity_type": "edge",
-            "name": "Severity By Age USES_PANEL vdr-severity-age-about",
-            "dimensions": {}
-          },
-          "edge": {
-            "from_entity_id": "01a28a99-dc6c-72b8-ab20-d89b03d071d7",
-            "to_entity_id": "01a28a99-d8ad-7ade-b0e7-df4c5c812a86",
-            "edge_type": "USES_PANEL",
-            "properties": {
-              "hotlink": {
-                "model": "page",
-                "spec": "page-panels",
-                "value": "vdr-severity-age-about"
-              }
-            }
-          }
-        },
-        {
-          "entity": {
             "entity_id": "01a28a99-dd5c-711b-b006-3256f1f8fd5c",
             "entity_type": "edge",
             "name": "Severity By Age USES_PANEL vdr-severity-age-cards",
@@ -1179,6 +1114,26 @@
         },
         {
           "entity": {
+            "entity_id": "01a28a99-dd0d-74cc-a1d1-b7c67b42a253",
+            "entity_type": "edge",
+            "name": "Severity By Age USES_PANEL vdr-severity-age-about",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a28a99-dc6c-72b8-ab20-d89b03d071d7",
+            "to_entity_id": "01a28a99-d8ad-7ade-b0e7-df4c5c812a86",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "vdr-severity-age-about"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
             "entity_id": "01a28a99-de4d-7987-bb91-9fca39b9d6bc",
             "entity_type": "edge",
             "name": "Most Open Findings USES_PANEL vdr-open-findings-mode",
@@ -1193,26 +1148,6 @@
                 "model": "page",
                 "spec": "page-panels",
                 "value": "vdr-open-findings-mode"
-              }
-            }
-          }
-        },
-        {
-          "entity": {
-            "entity_id": "01a28a99-de9b-7219-9c97-61a174f02e60",
-            "entity_type": "edge",
-            "name": "Most Open Findings USES_PANEL vdr-open-findings-about",
-            "dimensions": {}
-          },
-          "edge": {
-            "from_entity_id": "01a28a99-ddfc-79b2-a48e-1e14722ba405",
-            "to_entity_id": "01a28a99-dadd-7bc9-993d-625672dabceb",
-            "edge_type": "USES_PANEL",
-            "properties": {
-              "hotlink": {
-                "model": "page",
-                "spec": "page-panels",
-                "value": "vdr-open-findings-about"
               }
             }
           }
@@ -1253,6 +1188,26 @@
                 "model": "page",
                 "spec": "page-panels",
                 "value": "vdr-open-findings-table"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28a99-de9b-7219-9c97-61a174f02e60",
+            "entity_type": "edge",
+            "name": "Most Open Findings USES_PANEL vdr-open-findings-about",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a28a99-ddfc-79b2-a48e-1e14722ba405",
+            "to_entity_id": "01a28a99-dadd-7bc9-993d-625672dabceb",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "vdr-open-findings-about"
               }
             }
           }

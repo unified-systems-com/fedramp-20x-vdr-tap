@@ -7,7 +7,10 @@ state except the report node, its file node and, for the header, the other repor
 Inputs: `report_id` comes from the page URL; `kind` is fixed on each page's `USES_PANEL` edge, so a report of another
 kind is refused with the name of its own (`req-fedramp-20x-vdr-report-read-3`). A refusal raises: the panel shows the
 reason as a stated error, never an empty table. The header alone answers bad input with a row, so the page always says
-what it is looking at and links back to the index.
+what it is looking at and links back to the index; where the report cannot be shown, the row's `title` is the reason.
+
+`vdr-report-runs` is the list of kept reports, one row per run: a run keeps at most one report of each kind (the
+report's natural key is the run and the kind), so the row carries each kind's page and record count side by side.
 
 A runner returns every row; the table panel pages them with a true total (`req-web-stdpanel-table-rows-3`). Each request
 re-reads the file, checks its digest and size, and re-parses it; the schema is not re-run (Q255 a) and there is no cache
@@ -101,6 +104,51 @@ def page_url(kind: str, report_id: str) -> str:
     return f"{INDEX}/{kind}?{urlencode({'report_id': report_id})}"
 
 
+# -- the list: one row per run ----------------------------------------------------------------------------------------
+
+RUNS_INPUTS: dict[str, Any] = {"type": "object", "properties": {}, "additionalProperties": False}
+
+
+def run_rows(*, db_alias: str) -> list[dict[str, Any]]:
+    """Every run that kept a report, newest first. Per kind: `<kind>` (the record count as text), `<kind>_records`,
+    `<kind>_id` and `<kind>_url`, each None where the run kept no report of that kind. The run's own facts
+    (`fedramp_id`, `scheme`, `period_from`, `period_to`) are read from its first report in kind order;
+    `generated_at` is the latest among its reports."""
+    from tap_grid.gryphon import read_scope
+
+    from ..models.vdr_report import Fedramp20xVdrReport
+
+    by_run: dict[str, dict[str, Any]] = {}
+    for report in read_scope.node_relation(read_scope.DEFAULT_SCOPE, Fedramp20xVdrReport, db_alias=db_alias):
+        by_run.setdefault(str(report.run_id), {})[str(report.kind)] = report
+    rows = []
+    for run_id, reports in by_run.items():
+        first = next(reports[kind] for kind in (*KINDS, *sorted(reports)) if kind in reports)
+        row: dict[str, Any] = {
+            "run_id": run_id,
+            "generated_at": _iso(max(r.generated_at for r in reports.values())),
+            "fedramp_id": first.fedramp_id,
+            "scheme": first.scheme,
+            "period_from": _iso(first.period_from),
+            "period_to": _iso(first.period_to),
+        }
+        for kind in KINDS:
+            report = reports.get(kind)
+            row[kind] = None if report is None else f"{report.record_count:,} records"
+            row[f"{kind}_records"] = None if report is None else report.record_count
+            row[f"{kind}_id"] = None if report is None else str(report.entity_id)
+            row[f"{kind}_url"] = None if report is None else page_url(kind, str(report.entity_id))
+        rows.append(row)
+    rows.sort(key=lambda r: (r["generated_at"], r["run_id"]), reverse=True)
+    return rows
+
+
+def vdr_report_runs(search: Search, inputs: dict[str, Any], *, db_alias: str, layer: str = "full") -> dict[str, Any]:
+    """`vdr-report-runs`: the kept reports, one row per run (`req-fedramp-20x-vdr-page-reports`)."""
+    _unknown(inputs, RUNS_INPUTS)
+    return _envelope(run_rows(db_alias=db_alias))
+
+
 # -- header ---------------------------------------------------------------------------------------------------------
 
 
@@ -136,7 +184,8 @@ def _named(entity_ids: list[str], *, db_alias: str) -> dict[str, tuple[str, str]
 
 
 def header_row(report_id: str | None, kind: str, *, db_alias: str) -> dict[str, Any]:
-    """The page's header facts, or, for bad input, a row whose `state` says why and links back to the index."""
+    """The page's header facts, or, for bad input, a row that says why and links back to the index. `title` is the
+    FedRAMP ID of a report that can be shown, and otherwise the reason it cannot (`state` repeats it)."""
     base: dict[str, Any] = {"kind_label": summary.KIND_LABELS[kind], "index_url": INDEX}
     if not report_id:
         return {**base, "title": "No report chosen", "state": "Open a report from the list of kept reports."}
@@ -146,7 +195,7 @@ def header_row(report_id: str | None, kind: str, *, db_alias: str) -> dict[str, 
             own = str(report.kind)
             return {
                 **base,
-                "title": "A different kind of report",
+                "title": f"This report is a {summary.KIND_CODES.get(own, own)}; open it on its own page.",
                 "state": f"This report is a {summary.KIND_CODES.get(own, own)}; open it on its own page.",
                 "other_url": page_url(own, report_id) if own in KINDS else None,
             }
@@ -162,7 +211,7 @@ def header_row(report_id: str | None, kind: str, *, db_alias: str) -> dict[str, 
         file_id = str(file_row.entity_id)
     except summary.ReportUnreadable as exc:
         if exc.reason in ("bad_id", "not_found"):
-            return {**base, "title": "No such report", "state": str(exc)}
+            return {**base, "title": str(exc), "state": str(exc)}
         report = summary.report_node(report_id, db_alias=db_alias)
         state, file_id = f"Cannot be shown as issued: {exc}", None
     before, after = _neighbours(report, db_alias=db_alias)
@@ -172,7 +221,7 @@ def header_row(report_id: str | None, kind: str, *, db_alias: str) -> dict[str, 
     configuration_name, configuration_url = named.get(configuration_id, ("", None))
     return {
         **base,
-        "title": report.fedramp_id,
+        "title": report.fedramp_id if file_id else state,
         "state": state,
         "scheme": report.scheme,
         "fedramp_class": report.fedramp_class,

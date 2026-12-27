@@ -19,11 +19,11 @@ from pathlib import Path
 from typing import Any
 
 from .models.vdr_report import KINDS
-from .report.summary import KIND_LABELS, NOT_STATED
+from .report.summary import KIND_CODES, KIND_LABELS, NOT_STATED
 
 BUNDLE = "grift/vdr-reports-page.grift.json"
 IDS = "grift/vdr-reports-page.ids.json"
-VERSION = "v0.2.0"
+VERSION = "v0.3.0"
 BATCH_NAME = f"fedramp_20x_vdr reports pages {VERSION}"
 INDEX = "/fedramp-20x-vdr/reports"
 RUNNER = "tap_plugin.fedramp_20x_vdr.searches.report_view"
@@ -72,20 +72,14 @@ SEARCHES: dict[str, dict[str, Any]] = {
     "search.index": {
         "name": "fedramp_20x_vdr — kept reports",
         "description": (
-            "Every kept VDR report, newest first: its kind, FedRAMP ID, scheme, period, record count and when it was "
-            "generated. Read from the vdr_report nodes, not from the files."
+            "Every run that kept a VDR report, newest first, one row per run: its FedRAMP ID, scheme, period, when it "
+            "was generated, and each kind's page and record count. Read from the vdr_report nodes, not from the files. "
+            "A module Search because Gryphon cannot turn a run's reports into columns."
         ),
-        "search_type": "gryphon",
+        "search_type": "module",
         "root": "node",
-        "definition": {
-            "query": [
-                "MATCH (r:fedramp_20x_vdr__vdr_report)",
-                "RETURN r.entity_id AS id, r.data.kind AS kind, r.data.fedramp_id AS fedramp_id, "
-                "r.data.scheme AS scheme, r.data.period_from AS period_from, r.data.period_to AS period_to, "
-                "r.data.generated_at AS generated_at, r.data.record_count AS records",
-                "ORDER BY generated_at DESC",
-            ]
-        },
+        "definition": {"runner_key": f"{RUNNER}:vdr-report-runs"},
+        "input_schema": {"type": "object", "properties": {}, "additionalProperties": False, "description": "No inputs."},
     },
     "search.chain": {
         "name": "fedramp_20x_vdr — report chain issues",
@@ -447,26 +441,24 @@ def panels() -> dict[str, dict[str, Any]]:
                 "quick_filter": True,
                 "default_page_size": 25,
                 "striped": True,
-                "row_url_template": f"{INDEX}/{{kind}}?report_id={{id}}",
                 "empty_text": "No report has been kept yet.",
                 "columns": [
                     {"field": "generated_at", "title": "Generated", "width": 200, "formatter": "datetime"},
-                    {
-                        "field": "kind",
-                        "title": "Kind",
-                        "width": 150,
-                        "formatter": "toneBadge",
-                        "formatter_params": {
-                            "tones": dict.fromkeys(KINDS, "muted"),
-                            "labels": {"vdt": "VER-RPT-VDT", "avi": "VER-RPT-AVI", "mrh": "VER-TFR-MRH"},
-                        },
-                        "header_tooltip": "VER-RPT-VDT: Vulnerability Detail Report. VER-RPT-AVI: Accepted "
-                        "Vulnerability Info. VER-TFR-MRH: Historical VER Activity.",
-                    },
                     {"field": "fedramp_id", "title": "FedRAMP ID", "widthGrow": 2},
                     {"field": "scheme", "title": "Scheme", "widthGrow": 1},
                     {"field": "period_from", "title": "Period From", "width": 200, "formatter": "datetime"},
-                    {"field": "records", "title": "Records", "width": 100, "align": "right"},
+                    *(
+                        {
+                            "field": kind,
+                            "title": code,
+                            "width": 170,
+                            "formatter": "link",
+                            "formatter_params": {"href_field": f"{kind}_url", "external": False},
+                            "empty_text": "none",
+                            "header_tooltip": KIND_LABELS[kind],
+                        }
+                        for kind, code in KIND_CODES.items()
+                    ),
                 ],
             },
         },

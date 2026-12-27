@@ -77,6 +77,7 @@ vdr-method-inputs-check = "tap_plugin.fedramp_20x_vdr.methods.vdr_method_inputs_
 vdr-report-chain = "tap_plugin.fedramp_20x_vdr.searches.report_chain.vdr_report_chain"
 vdr-analysis-check = "tap_plugin.fedramp_20x_vdr.analysis.vdr_analysis_check"
 # The report pages read one kept report's file as issued (req-fedramp-20x-vdr-report-read).
+vdr-report-runs = "tap_plugin.fedramp_20x_vdr.searches.report_view.vdr_report_runs"
 vdr-report-header = "tap_plugin.fedramp_20x_vdr.searches.report_view.vdr_report_header"
 vdr-report-cards = "tap_plugin.fedramp_20x_vdr.searches.report_view.vdr_report_cards"
 vdr-report-breakdown = "tap_plugin.fedramp_20x_vdr.searches.report_view.vdr_report_breakdown"
