@@ -2,8 +2,7 @@
 
 Everything is read through `tap_grid.gryphon.read_scope` with the caller's `db_alias`, on the run's own thread
 (`req-tap-cares-collector-parallel` rule 14). Every history read goes through `grid_histories`, the plugin's only
-caller of `tap_grid.history.timeline` (`req-fedramp-20x-vdr-report-action-6`), so a bulk read later replaces one
-function.
+caller of `tap_grid.history.timelines` (`req-fedramp-20x-vdr-report-action-6`): one many-subject read per call.
 """
 
 from __future__ import annotations
@@ -125,16 +124,20 @@ def grid_histories(
     `generated_at` (Issue# 84 - fedramp-20x-vdr-tap): a write committed after the clock read but before this read cannot
     move a record out of the report it belongs to.
 
-    The one caller of `timeline` (`req-fedramp-20x-vdr-report-action-6`). A subject whose history is not complete
-    fails the read, naming every such subject: a partial history would under-report a reduction or drop a record
-    that closed inside the period.
+    The one caller of core's history read (`req-fedramp-20x-vdr-report-action-6`): every subject is read in one
+    `timelines` call, which is one statement per history table however many subjects there are. A subject whose
+    history is not complete fails the read, naming every such subject: a partial history would under-report a
+    reduction or drop a record that closed inside the period. A subject with no entity row, or of a type that keeps
+    no history, raises what the single-subject read raises for it.
     """
-    from tap_grid.history import timeline
+    from tap_grid.history import timelines
 
+    wanted = sorted(set(subjects))
+    found = timelines(wanted, fields=list(fields))
     out: dict[str, list[tuple[datetime, dict[str, Any]]]] = {}
     incomplete: list[str] = []
-    for subject in sorted(set(subjects)):
-        line = timeline(subject, fields=list(fields))
+    for subject in wanted:
+        line = found.timeline(subject)
         if not line.complete:
             incomplete.append(subject)
             continue
