@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.2](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.7.1...v0.7.2) (2026-12-28)
+
+
+### Features
+
+* **pages:** one row per run in the reports list, scheme chosen by default, every row, no how-to-read text ([ac41292](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/ac4129254f4bfed6cfeb5f710aadd7251ddc40c4))
+* **pages:** one row per run in the reports list, scheme chosen by default, every row, no how-to-read text ([273d39f](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/273d39f9bf015d1fff6eaa94039f85c1423f5451))
+
 ## [0.7.1](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.7.0...v0.7.1) (2026-12-21)
 
 
