@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.3](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.7.2...v0.7.3) (2026-12-28)
+
+
+### Bug Fixes
+
+* **report:** read every subject's history in one many-subject read ([#152](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/issues/152)) ([db77fd0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/db77fd051155afd463e8ee1215892697eb2dbb7b))
+
 ## [0.7.2](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.7.1...v0.7.2) (2026-12-28)
 
 
