@@ -560,6 +560,13 @@ def test_one_history_read_costs_the_same_statements_for_one_subject_as_for_many(
     assert set(every) == set(exposures) and every[exposures[0]] == single[exposures[0]]
 
 
+@pytest.mark.spec("req-fedramp-20x-vdr-report-action-6")
+def test_a_history_read_of_no_subjects_returns_nothing(seeded: Any) -> None:
+    from tap_plugin.fedramp_20x_vdr.report.grid import EXPOSURE_FIELDS, grid_histories
+
+    assert grid_histories([], EXPOSURE_FIELDS) == {}
+
+
 @pytest.mark.spec("req-fedramp-20x-vdr-mapping-15")
 def test_a_close_after_the_clock_read_is_not_in_this_report_but_in_the_next(seeded: Any, monkeypatch: Any) -> None:
     """Issue# 84: an exposure open at generated_at that closes before the history read is reported open in this run,
