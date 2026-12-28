@@ -15,14 +15,14 @@
   "batches": [
     {
       "batch_entity": {
-        "entity_id": "01a299c7-57ae-7b58-8009-bfde0993fcf4",
+        "entity_id": "01a2b84d-6c6a-7676-bb4c-313161501159",
         "entity_type": "batch",
-        "name": "fedramp_20x_vdr exceptions page v0.2.0",
+        "name": "fedramp_20x_vdr exceptions page v0.3.0",
         "dimensions": {}
       },
       "batch_node": {
         "source": "tap_plugin.fedramp_20x_vdr.grift.vdr-exceptions-page",
-        "name": "fedramp_20x_vdr exceptions page v0.2.0",
+        "name": "fedramp_20x_vdr exceptions page v0.3.0",
         "description": "The Exceptions In The VDR Report page at /vdr/exceptions: one page, three panels of its own and two Searches, plus two count panels that compliance_core's exception_pages bundle seeds, mounted by their ids. Produced by vdr_pages.py."
       },
       "nodes": [
@@ -46,7 +46,7 @@
               "properties": {
                 "scheme": {
                   "type": "string",
-                  "description": "The evaluation scheme whose PAIN is read, from the page address. No default: absent, the page asks for one."
+                  "description": "The evaluation scheme whose PAIN is read, from the page address. Absent, the first scheme by name on the grid."
                 },
                 "page": {
                   "type": "string",
@@ -77,7 +77,7 @@
               "properties": {
                 "scheme": {
                   "type": "string",
-                  "description": "The evaluation scheme whose PAIN is read, from the page address. No default: absent, the page asks for one."
+                  "description": "The evaluation scheme whose PAIN is read, from the page address. Absent, the first scheme by name on the grid."
                 }
               }
             }
@@ -131,7 +131,7 @@
             "editor_view": "",
             "config": {
               "hide_header": true,
-              "text": "An exception is a recorded decision not to fix a finding. The VDR report counts an open exposure as an accepted vulnerability when an exception of kind accepted-risk or operational-requirement covers every finding still open in it. An exception of another kind (a false positive, not affected, mitigated) changes how the report describes the exposure and does not make it accepted.\nThe table lists every exception that covers at least one open exposure whole today, under the chosen scheme: its kind, whether the report counts that kind as accepted, and how many open exposures it covers. An exception's name opens its own page in the exception register.\nThe two rows of cards are the exception register's own, for every exception on the grid and not only those in the table: how many are in each status, and how many need a look.\nEverything is read from the grid when the page loads."
+              "text": ""
             }
           }
         },
@@ -194,7 +194,7 @@
                   "title": "Open exposures covered",
                   "align": "right",
                   "width": 200,
-                  "empty_text": "choose a scheme"
+                  "empty_text": "no scheme"
                 }
               ]
             }
@@ -230,7 +230,7 @@
                   "band": 2,
                   "rows": {
                     "row-1": {
-                      "panel-id": "vdr-exceptions-about",
+                      "panel-id": "vdr-exceptions-accepted",
                       "height": "auto"
                     }
                   }
@@ -240,7 +240,7 @@
                   "band": 3,
                   "rows": {
                     "row-1": {
-                      "panel-id": "vdr-exceptions-accepted",
+                      "panel-id": "compliance-exceptions-by-status",
                       "height": "auto"
                     }
                   }
@@ -250,7 +250,7 @@
                   "band": 4,
                   "rows": {
                     "row-1": {
-                      "panel-id": "compliance-exceptions-by-status",
+                      "panel-id": "compliance-exceptions-attention",
                       "height": "auto"
                     }
                   }
@@ -260,7 +260,7 @@
                   "band": 5,
                   "rows": {
                     "row-1": {
-                      "panel-id": "compliance-exceptions-attention",
+                      "panel-id": "vdr-exceptions-about",
                       "height": "auto"
                     }
                   }
@@ -322,26 +322,6 @@
         },
         {
           "entity": {
-            "entity_id": "01a28ad1-4598-707b-a543-5bdb02dc891c",
-            "entity_type": "edge",
-            "name": "Exceptions In The VDR Report USES_PANEL vdr-exceptions-about",
-            "dimensions": {}
-          },
-          "edge": {
-            "from_entity_id": "01a28ad1-44fb-7e44-8455-c1b6b9fb3efd",
-            "to_entity_id": "01a28ad1-4405-77b9-a164-1063a2a71789",
-            "edge_type": "USES_PANEL",
-            "properties": {
-              "hotlink": {
-                "model": "page",
-                "spec": "page-panels",
-                "value": "vdr-exceptions-about"
-              }
-            }
-          }
-        },
-        {
-          "entity": {
             "entity_id": "01a28ad1-45e6-7d9b-8005-7a1d69d3910f",
             "entity_type": "edge",
             "name": "Exceptions In The VDR Report USES_PANEL vdr-exceptions-accepted",
@@ -396,6 +376,26 @@
                 "model": "page",
                 "spec": "page-panels",
                 "value": "compliance-exceptions-attention"
+              }
+            }
+          }
+        },
+        {
+          "entity": {
+            "entity_id": "01a28ad1-4598-707b-a543-5bdb02dc891c",
+            "entity_type": "edge",
+            "name": "Exceptions In The VDR Report USES_PANEL vdr-exceptions-about",
+            "dimensions": {}
+          },
+          "edge": {
+            "from_entity_id": "01a28ad1-44fb-7e44-8455-c1b6b9fb3efd",
+            "to_entity_id": "01a28ad1-4405-77b9-a164-1063a2a71789",
+            "edge_type": "USES_PANEL",
+            "properties": {
+              "hotlink": {
+                "model": "page",
+                "spec": "page-panels",
+                "value": "vdr-exceptions-about"
               }
             }
           }

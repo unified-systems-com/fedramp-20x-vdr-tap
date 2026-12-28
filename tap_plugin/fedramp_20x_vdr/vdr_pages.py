@@ -27,7 +27,7 @@ from .deadlines import CLASS_INPUTS
 from .evaluations import PAIN_ORDER
 from .searches.pages import DEVIATIONS, EXCEPTIONS_PAGE, FINDINGS_PAGE, SEVERITY_PAGE
 
-VERSION = "v0.2.0"
+VERSION = "v0.3.0"
 #: The two bundles: file stem, batch name, what the batch says it is.
 BUNDLES: dict[str, dict[str, str]] = {
     "pages": {
@@ -70,10 +70,12 @@ BAND_COLOUR = "#d9a400"
 CLEAR = "rgba(0,0,0,0)"
 
 _SELECTORS: dict[str, Any] = {
-    "scheme": {"type": "string", "description": "The evaluation scheme whose PAIN is read, from the page address. No default: absent, the page asks for one."},
+    "scheme": {"type": "string", "description": "The evaluation scheme whose PAIN is read, from the page address. Absent, the first scheme by name on the grid."},
     "fedramp_class": {"type": "string", "enum": ["", *CLASS_INPUTS], "description": "The FedRAMP class the deadlines are read for, a to d, from the page address. No default: absent, the page asks for one."},
     "deviations": {"type": "string", "enum": ["", *DEVIATIONS], "description": "show (the default) or hide: whether exposures covered by an exception are left out."},
 }
+#: Most Open Findings reads no deadline, so it takes no class.
+_FINDINGS_SELECTORS = ("scheme", "deviations")
 
 
 def _search(name: str, description: str, runner: str, selectors: tuple[str, ...] | None = None, **fixed: Any) -> dict[str, Any]:
@@ -90,11 +92,11 @@ def _search(name: str, description: str, runner: str, selectors: tuple[str, ...]
 
 SEARCHES: dict[str, dict[str, Any]] = {
     "search.mode.severity": _search("vdr — view mode, severity by age", "The scheme, class and deviations mode in force on the Severity By Age page, with a link to every other choice.", "vdr-view-mode", page=SEVERITY_PAGE),
-    "search.mode.findings": _search("vdr — view mode, most open findings", "The scheme, class and deviations mode in force on the Most Open Findings page, with a link to every other choice.", "vdr-view-mode", page=FINDINGS_PAGE),
+    "search.mode.findings": _search("vdr — view mode, most open findings", "The scheme and deviations mode in force on the Most Open Findings page, with a link to every other choice.", "vdr-view-mode", _FINDINGS_SELECTORS, page=FINDINGS_PAGE),
     "search.ages.chart": _search("vdr — exposure ages", "Each level's deadline band, then every open exposure with an age: its level, its age in days and its own deadline.", "vdr-exposure-ages", view="chart"),
     "search.ages.summary": _search("vdr — exposure ages, counted", "Open exposures counted: plotted, past their deadline, not rated, with no detection time, and covered by an exception.", "vdr-exposure-ages", view="summary"),
-    "search.components.chart": _search("vdr — open exposures by component", "Components by their open exposures, counted by PAIN level.", "vdr-open-by-component", view="chart"),
-    "search.components.table": _search("vdr — open exposures by component and owner kind", "Components by their open exposures, one row per owner kind, counted by PAIN level.", "vdr-open-by-component", view="table"),
+    "search.components.chart": _search("vdr — open exposures by component", "Components by their open exposures, counted by PAIN level.", "vdr-open-by-component", _FINDINGS_SELECTORS, view="chart"),
+    "search.components.table": _search("vdr — open exposures by component and owner kind", "Components by their open exposures, one row per owner kind, counted by PAIN level.", "vdr-open-by-component", _FINDINGS_SELECTORS, view="table"),
 }
 
 EXCEPTION_SEARCHES: dict[str, dict[str, Any]] = {
@@ -161,23 +163,24 @@ def _findings_chart() -> dict[str, Any]:
     }
 
 
+def _emptied(slug: str) -> dict[str, Any]:
+    """A "How To Read This Page" panel with its text removed (owner's list, 2026-12-21, Issue# 144).
+
+    WORKAROUND(unified-systems-com/tap#2131): the panel should not exist. A seeded bundle cannot take a panel off a
+    page it seeded earlier: leaving the panel out fails the page's exact `page-panels` check against the edge already
+    on the grid, and a `deletes` section is refused because the boot actor holds no `grid.delete`. So the panel stays
+    mounted, last on its page, with no text and no header.
+    """
+    return {"search": None, "name": "How To Read This Page", "slug": slug, "description": "", "view": TEXT, "config": {"hide_header": True, "text": ""}}
+
+
 def panels() -> dict[str, dict[str, Any]]:
     """Every panel by key: its node fields, and the key of the Search it reads (none for a text panel)."""
     card = {"title_field": "label", "value_field": "value", "value_formatter": "integer", "zero_tone": "muted", "hide_header": True, "max_cards": 6}
     tone = {"field": "key", "map": {"past-deadline": "bad", "not-rated": "warn", "no-detection-time": "muted"}, "default": "neutral"}
     return {
         "panel.severity.mode": {"search": "search.mode.severity", "name": "View", "slug": "vdr-severity-age-mode", "description": "", "view": HTML, "config": _MODE_HTML},
-        "panel.severity.about": {
-            "search": None,
-            "name": "How To Read This Page",
-            "slug": "vdr-severity-age-about",
-            "description": "",
-            "view": TEXT,
-            "config": {
-                "hide_header": True,
-                "text": "Each point is one open exposure: how many days ago its finding was first detected, against the PAIN level the chosen scheme gave it. An exposure the scheme has not rated is drawn at N5, the worst case, and counted as not rated.\nThe shaded band on a level runs from the shortest to the longest remediation deadline FedRAMP publishes for that level and the chosen class. Which deadline applies to one exposure depends on whether it is likely exploitable and internet-reachable; where that has not been analysed, the shortest applies. N0 and N1 have no deadline and no band.\nA red point is past its own deadline, a green point is inside it, and a grey point has no deadline. A point to the right of its band is always red; a point inside the band can be either.\nEverything is read from the grid when the page loads. An exposure with no detection time has no age: it is counted in the cards and not drawn.",
-            },
-        },
+        "panel.severity.about": _emptied("vdr-severity-age-about"),
         "panel.severity.cards": {
             "search": "search.ages.summary",
             "name": "Open Exposures",
@@ -195,17 +198,7 @@ def panels() -> dict[str, dict[str, Any]]:
             "config": _severity_chart(),
         },
         "panel.findings.mode": {"search": "search.mode.findings", "name": "View", "slug": "vdr-open-findings-mode", "description": "", "view": HTML, "config": _MODE_HTML},
-        "panel.findings.about": {
-            "search": None,
-            "name": "How To Read This Page",
-            "slug": "vdr-open-findings-about",
-            "description": "",
-            "view": TEXT,
-            "config": {
-                "hide_header": True,
-                "text": f"Components ranked by how many open exposures name them, counted by the PAIN level the chosen scheme gave each exposure. An exposure the scheme has not rated counts at N5, the worst case. An exposure that names two components counts once under each.\nThe chart shows the {CHART_TOP} components with the most; the table lists every one, with a row for each kind of owner the exposure has: a host, a container, a program, or none. A component's name opens that component.\nEverything is read from the grid when the page loads.",
-            },
-        },
+        "panel.findings.about": _emptied("vdr-open-findings-about"),
         "panel.findings.chart": {
             "search": "search.components.chart",
             "name": "Most Open Findings",
@@ -249,17 +242,7 @@ def exception_panels() -> dict[str, dict[str, Any]]:
             "view": HTML,
             "config": _MODE_HTML,
         },
-        "panel.exceptions.about": {
-            "search": None,
-            "name": "How To Read This Page",
-            "slug": "vdr-exceptions-about",
-            "description": "",
-            "view": TEXT,
-            "config": {
-                "hide_header": True,
-                "text": "An exception is a recorded decision not to fix a finding. The VDR report counts an open exposure as an accepted vulnerability when an exception of kind accepted-risk or operational-requirement covers every finding still open in it. An exception of another kind (a false positive, not affected, mitigated) changes how the report describes the exposure and does not make it accepted.\nThe table lists every exception that covers at least one open exposure whole today, under the chosen scheme: its kind, whether the report counts that kind as accepted, and how many open exposures it covers. An exception's name opens its own page in the exception register.\nThe two rows of cards are the exception register's own, for every exception on the grid and not only those in the table: how many are in each status, and how many need a look.\nEverything is read from the grid when the page loads.",
-            },
-        },
+        "panel.exceptions.about": _emptied("vdr-exceptions-about"),
         "panel.exceptions.accepted": {
             "search": "search.exceptions.accepted",
             "name": "Exceptions That Cover An Open Exposure",
@@ -276,7 +259,7 @@ def exception_panels() -> dict[str, dict[str, Any]]:
                     {"field": "name", "title": "Exception", "widthGrow": 3, "formatter": "link", "formatter_params": {"href_template": EXCEPTION_HREF, "external": False}},
                     {"field": "kind", "title": "Kind", "width": 210, "empty_text": "not stated"},
                     {"field": "counted", "title": "Counted as accepted", "width": 190, "formatter": "toneBadge", "formatter_params": {"tones": {"no": "muted"}}},
-                    {"field": "exposures_covered", "title": "Open exposures covered", "align": "right", "width": 200, "empty_text": "choose a scheme"},
+                    {"field": "exposures_covered", "title": "Open exposures covered", "align": "right", "width": 200, "empty_text": "no scheme"},
                 ],
             },
         },
@@ -292,7 +275,7 @@ def exception_pages() -> list[dict[str, Any]]:
             "slug": EXCEPTIONS_PAGE,
             "description": "",
             "nav_weight": 72,
-            "panels": ["panel.exceptions.mode", "panel.exceptions.about", "panel.exceptions.accepted", "compliance-exceptions-by-status", "compliance-exceptions-attention"],
+            "panels": ["panel.exceptions.mode", "panel.exceptions.accepted", "compliance-exceptions-by-status", "compliance-exceptions-attention", "panel.exceptions.about"],
         }
     ]
 
@@ -306,7 +289,7 @@ def pages() -> list[dict[str, Any]]:
             "slug": SEVERITY_PAGE,
             "description": "",
             "nav_weight": 70,
-            "panels": ["panel.severity.mode", "panel.severity.about", "panel.severity.cards", "panel.severity.chart"],
+            "panels": ["panel.severity.mode", "panel.severity.cards", "panel.severity.chart", "panel.severity.about"],
         },
         {
             "key": "page.findings",
@@ -314,7 +297,7 @@ def pages() -> list[dict[str, Any]]:
             "slug": FINDINGS_PAGE,
             "description": "",
             "nav_weight": 71,
-            "panels": ["panel.findings.mode", "panel.findings.about", "panel.findings.chart", "panel.findings.table"],
+            "panels": ["panel.findings.mode", "panel.findings.chart", "panel.findings.table", "panel.findings.about"],
         },
     ]
 

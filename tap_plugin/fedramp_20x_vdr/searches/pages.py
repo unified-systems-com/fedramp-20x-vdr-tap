@@ -5,9 +5,14 @@ All four read what the other Searches of this plugin read (`clocks._open_exposur
 `deadline_hours`) and the report's own exception test (`report.grid.covering_exceptions`); none writes, and no rule is
 restated here.
 
-**The selectors.** ``scheme`` and ``fedramp_class`` have no default (owner ruling 2026-12-18): a page is opened with
-neither, and until both are given every data view returns no rows and `vdr-view-mode` says what to choose. A PAIN
-level belongs to one scheme's evaluation and a deadline to one class, so there is nothing honest to draw without them.
+**The selectors.** ``scheme``, when absent, is the first scheme by name among those with an evaluation on the grid
+(owner ruling 2026-12-27, which replaces the no-default ruling of 2026-12-18 for the scheme), and `vdr-view-mode`
+shows which one is in force. ``fedramp_class`` has no default: Severity By Age, the one page that reads a deadline,
+returns no rows until a class is given and `vdr-view-mode` says to choose one. Most Open Findings and the exceptions
+page read no deadline and take no class.
+
+**Every row.** ``max_results`` has no default and no ceiling: absent, a runner returns every row (owner ruling
+2026-12-27). Given, it is a positive integer and the envelope says how many rows it left out.
 
 **Deviations.** ``deviations`` is ``show`` (the default) or ``hide``. An open exposure is a deviation when at least one
 exception covers every finding still open in it, by compliance_core's coverage rule unchanged: the exception is
@@ -32,13 +37,13 @@ N1 have no deadline. An exposure with no detection time has no age and is counte
   ``no deadline``) and ``state_n`` (2, 1, 0), ``deviation``.
 - ``summary``: the cards. ``key``, ``label``, ``value``, ``detail``.
 
-``vdr-open-by-component`` inputs: the same, with ``view`` ``chart`` (default; one row per component: ``component_id``,
+``vdr-open-by-component`` inputs: the same without ``fedramp_class``, with ``view`` ``chart`` (default; one row per component: ``component_id``,
 ``component_type``, ``component``, ``n0`` to ``n5``, ``total``, ``not_rated``) or ``table`` (one row per component and owner kind,
 with ``owner_kind`` added). An exposure that names several components counts once under each.
 
 ``vdr-view-mode`` inputs: ``page`` (one of the three page addresses), ``scheme``, ``fedramp_class``, ``deviations``. One
-row whose ``html`` states the selectors that page reads (all three on the two chart pages, the scheme alone on the
-exceptions page), links to every other choice, and links to the other VDR pages with the choices carried over; the
+row whose ``html`` states the selectors that page reads (all three on Severity By Age, the scheme and deviations on
+Most Open Findings, the scheme alone on the exceptions page), links to every other choice, and links to the other VDR pages with the choices carried over; the
 html panel cleans it. The schemes offered are those with at least one evaluation on the grid.
 
 ``vdr-exception-acceptance`` inputs: ``exception_id`` (optional), ``scheme``, ``now``, ``max_results``. One row per
@@ -69,15 +74,16 @@ from ..levels import COLUMNS, LEVELS, exposure_column
 from ..models.vdr_evaluation import VdrEvaluation
 from ..report.grid import covering_exceptions
 from ..report.records import _ACCEPTING_KINDS
-from .clocks import DEFAULT_MAX_RESULTS, MAX_RESULTS, WORST_PAIN, _envelope, _now, _open_exposures
+from .clocks import WORST_PAIN, _envelope, _now, _open_exposures
 
 SEVERITY_PAGE = "/vdr/severity-by-age"
 FINDINGS_PAGE = "/vdr/most-open-findings"
 EXCEPTIONS_PAGE = "/vdr/exceptions"
-#: Each page, its name in a link, and the selectors it reads: the exceptions page needs no class and hides nothing.
+#: Each page, its name in a link, and the selectors it reads: only Severity By Age reads a deadline, so only it
+#: takes a class; the exceptions page hides nothing.
 PAGE_SELECTORS: dict[str, tuple[str, tuple[str, ...]]] = {
     SEVERITY_PAGE: ("Severity by age", ("scheme", "fedramp_class", "deviations")),
-    FINDINGS_PAGE: ("Most open findings", ("scheme", "fedramp_class", "deviations")),
+    FINDINGS_PAGE: ("Most open findings", ("scheme", "deviations")),
     EXCEPTIONS_PAGE: ("Exceptions in the VDR report", ("scheme",)),
 }
 PAGES = tuple(PAGE_SELECTORS)
@@ -87,6 +93,7 @@ COMPONENT_VIEWS = ("chart", "table")
 STATES = ("no deadline", "within deadline", "past deadline")  # state_n is the index
 _SELECTORS = frozenset({"scheme", "fedramp_class", "deviations"})
 _DATA_INPUTS = _SELECTORS | {"view", "now", "max_results"}
+_COMPONENT_INPUTS = _DATA_INPUTS - {"fedramp_class"}
 
 
 def _known(inputs: dict[str, Any], allowed: frozenset[str]) -> None:
@@ -96,7 +103,8 @@ def _known(inputs: dict[str, Any], allowed: frozenset[str]) -> None:
 
 
 def _selectors(inputs: dict[str, Any]) -> tuple[str | None, str | None, str]:
-    """``(scheme, fedramp_class, deviations)``. An absent or empty selector is None: not chosen yet, never defaulted."""
+    """``(scheme, fedramp_class, deviations)`` as given. An absent or empty scheme or class is None; `_scheme` then
+    names the scheme in force, and a class is never defaulted."""
     scheme = inputs.get("scheme") or None
     if scheme is not None and not isinstance(scheme, str):
         raise ValueError("scheme must be a string: the evaluation scheme to read")
@@ -117,11 +125,32 @@ def _view(inputs: dict[str, Any], allowed: tuple[str, ...]) -> str:
     return view
 
 
-def _limit(inputs: dict[str, Any]) -> int:
-    limit = inputs.get("max_results", DEFAULT_MAX_RESULTS)
-    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_RESULTS:
-        raise ValueError(f"max_results must be an integer from 1 to {MAX_RESULTS}")
+def _limit(inputs: dict[str, Any]) -> int | None:
+    """The most rows to return, or None for every row: ``max_results`` has no default and no ceiling."""
+    limit = inputs.get("max_results")
+    if limit is None:
+        return None
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("max_results must be a positive integer; leave it out for every row")
     return limit
+
+
+def _rows(everything: list[dict[str, Any]], limit: int | None) -> dict[str, Any]:
+    return _envelope(everything, len(everything) if limit is None else limit)
+
+
+def _schemes(*, db_alias: str) -> list[str]:
+    """The schemes with at least one evaluation on the grid, by name."""
+    relation = read_scope.node_relation(read_scope.DEFAULT_SCOPE, VdrEvaluation, db_alias=db_alias)
+    return sorted({s for s in relation.values_list("scheme", flat=True) if s})
+
+
+def _scheme(chosen: str | None, *, db_alias: str) -> str | None:
+    """The scheme in force: the one chosen, else the first by name on the grid, else None when the grid has none."""
+    if chosen is not None:
+        return chosen
+    schemes = _schemes(db_alias=db_alias)
+    return schemes[0] if schemes else None
 
 
 def _exposures(scheme: str, fedramp_class: str | None, now: datetime, *, db_alias: str) -> list[dict[str, Any]]:
@@ -227,8 +256,9 @@ def vdr_exposure_ages(search: Search, inputs: dict[str, Any], *, db_alias: str, 
     _known(inputs, _DATA_INPUTS)
     scheme, fedramp_class, deviations = _selectors(inputs)
     view, limit, now = _view(inputs, AGE_VIEWS), _limit(inputs), _now(inputs.get("now"))
+    scheme = _scheme(scheme, db_alias=db_alias)
     if scheme is None or fedramp_class is None:
-        return _envelope([], limit)
+        return _rows([], limit)
     exposures = _exposures(scheme, fedramp_class, now, db_alias=db_alias)
     shown = _shown(exposures, deviations)
     plotted = [x for x in shown if x["age_days"] is not None]
@@ -237,11 +267,11 @@ def vdr_exposure_ages(search: Search, inputs: dict[str, Any], *, db_alias: str, 
             {"kind": "point", **{k: v for k, v in x.items() if k not in ("components", "first_detected_at", "covered_by")}}
             for x in sorted(plotted, key=lambda x: (-x["state_n"], -x["age_days"], x["exposure_id"]))
         ]
-        return _envelope([*_bands(fedramp_class, db_alias=db_alias), *points], limit)
+        return _rows([*_bands(fedramp_class, db_alias=db_alias), *points], limit)
     deviation_count = sum(1 for x in exposures if x["deviation"])
     undetected = sum(1 for x in shown if x["age_days"] is None)
     unrated = sum(1 for x in plotted if not x["rated"])
-    return _envelope(
+    return _rows(
         [
             {"key": "open", "label": "Open exposures", "value": len(exposures), "detail": f"every open exposure, under scheme {scheme}"},
             {"key": "plotted", "label": "Plotted", "value": len(plotted), "detail": "one point each, by age and level"},
@@ -279,13 +309,14 @@ def vdr_open_by_component(search: Search, inputs: dict[str, Any], *, db_alias: s
 
     req-fedramp-20x-vdr-page-open-findings
     """
-    _known(inputs, _DATA_INPUTS)
-    scheme, fedramp_class, deviations = _selectors(inputs)
+    _known(inputs, _COMPONENT_INPUTS)
+    scheme, _class, deviations = _selectors(inputs)
     view, limit, now = _view(inputs, COMPONENT_VIEWS), _limit(inputs), _now(inputs.get("now"))
-    if scheme is None or fedramp_class is None:
-        return _envelope([], limit)
+    scheme = _scheme(scheme, db_alias=db_alias)
+    if scheme is None:
+        return _rows([], limit)
     counts: dict[tuple[str, ...], dict[str, Any]] = {}
-    for x in _shown(_exposures(scheme, fedramp_class, now, db_alias=db_alias), deviations):
+    for x in _shown(_exposures(scheme, None, now, db_alias=db_alias), deviations):
         for component_id, name, entity_type in x["components"]:
             key = (component_id, x["owner_kind"]) if view == "table" else (component_id,)
             row = counts.setdefault(
@@ -304,12 +335,7 @@ def vdr_open_by_component(search: Search, inputs: dict[str, Any], *, db_alias: s
             row["total"] += 1
             row["not_rated"] += 0 if x["rated"] else 1
     rows = sorted(counts.values(), key=lambda r: (-r["total"], *(-r[level.lower()] for level in reversed(PAIN_ORDER)), r["component"], r["component_id"], r.get("owner_kind", "")))
-    return _envelope(rows, limit)
-
-
-def _schemes(*, db_alias: str) -> list[str]:
-    relation = read_scope.node_relation(read_scope.DEFAULT_SCOPE, VdrEvaluation, db_alias=db_alias)
-    return sorted({s for s in relation.values_list("scheme", flat=True) if s})
+    return _rows(rows, limit)
 
 
 def _choice(label: str, href: str, current: bool) -> str:
@@ -328,7 +354,9 @@ def vdr_view_mode(search: Search, inputs: dict[str, Any], *, db_alias: str, laye
     page = inputs.get("page")
     if page not in PAGES:
         raise ValueError(f"page must be one of {', '.join(PAGES)}")
-    scheme, fedramp_class, deviations = _selectors(inputs)
+    given, fedramp_class, deviations = _selectors(inputs)
+    schemes = _schemes(db_alias=db_alias)
+    scheme = given if given is not None else (schemes[0] if schemes else None)
     chosen = {"scheme": scheme, "fedramp_class": fedramp_class, "deviations": deviations}
     reads = PAGE_SELECTORS[page][1]
 
@@ -337,7 +365,6 @@ def vdr_view_mode(search: Search, inputs: dict[str, Any], *, db_alias: str, laye
         params = {key: value for key, value in {**chosen, **change}.items() if value and key in PAGE_SELECTORS[to][1]}
         return f"{to}?{urlencode(params)}" if params else to
 
-    schemes = _schemes(db_alias=db_alias)
     offered = sorted(set(schemes) | ({scheme} if scheme else set()))
     scheme_choices = " ".join(_choice(s, link(scheme=s), s == scheme) for s in offered)
     parts = []
@@ -345,12 +372,8 @@ def vdr_view_mode(search: Search, inputs: dict[str, Any], *, db_alias: str, laye
         parts.append('<p class="tap-html-callout-warning">No evaluation is on this grid yet, so there is no scheme to choose. A method plugin writes them.</p>')
     elif scheme is not None and scheme not in schemes:
         parts.append(f'<p class="tap-html-callout-warning">No evaluation on this grid has the scheme {escape(scheme)}.</p>')
-    needed = {"scheme": "a scheme", "fedramp_class": "a FedRAMP class"}
-    missing = [needed[key] for key in reads if key in needed and chosen[key] is None]
-    if missing:
-        why = "a rating belongs to one scheme and a deadline to one class" if len(needed.keys() & set(reads)) == 2 else "an exposure is counted under one scheme's evaluations"
-        none = "Neither has a default" if len(missing) == 2 else "It has no default"
-        parts.append(f'<p class="tap-html-callout-note">Choose {" and ".join(missing)} to see this page. {none}: {why}.</p>')
+    if "fedramp_class" in reads and fedramp_class is None:
+        parts.append('<p class="tap-html-callout-note">Choose a FedRAMP class to see this page.</p>')
     parts.append(f"<p>Scheme: {scheme_choices or '<span class=\"tap-html-muted\">none on this grid</span>'}</p>")
     if "fedramp_class" in reads:
         class_choices = " ".join(_choice(c.upper(), link(fedramp_class=c), c == fedramp_class) for c in CLASSES)
@@ -365,7 +388,15 @@ def vdr_view_mode(search: Search, inputs: dict[str, Any], *, db_alias: str, laye
         parts.append(f"<p>Deviations: <strong>{escape(mode)}</strong> {other}</p>")
     others = " · ".join(_choice(label, link(to), False) for to, (label, _reads) in PAGE_SELECTORS.items() if to != page)
     parts.append(f'<p class="tap-html-muted">Other VDR pages: {others}</p>')
-    row = {"page": page, "scheme": scheme, "fedramp_class": fedramp_class, "deviations": deviations, "schemes": schemes, "html": "".join(parts)}
+    row = {
+        "page": page,
+        "scheme": scheme,
+        "scheme_defaulted": given is None and scheme is not None,
+        "fedramp_class": fedramp_class,
+        "deviations": deviations,
+        "schemes": schemes,
+        "html": "".join(parts),
+    }
     return _envelope([row], 1)
 
 
@@ -377,6 +408,7 @@ def vdr_exception_acceptance(search: Search, inputs: dict[str, Any], *, db_alias
     _known(inputs, frozenset({"exception_id", "scheme", "now", "max_results"}))
     scheme, _class, _mode = _selectors({"scheme": inputs.get("scheme")})
     limit, now = _limit(inputs), _now(inputs.get("now"))
+    scheme = _scheme(scheme, db_alias=db_alias)
     only = inputs.get("exception_id") or None
     if only is not None:
         try:
@@ -384,7 +416,7 @@ def vdr_exception_acceptance(search: Search, inputs: dict[str, Any], *, db_alias
         except ValueError:
             only = ""  # not an id names no exception
         if not only:
-            return _envelope([], limit)
+            return _rows([], limit)
     covered: dict[str, int] = defaultdict(int)
     if scheme is not None:
         for x in _exposures(scheme, None, now, db_alias=db_alias):
@@ -408,4 +440,4 @@ def vdr_exception_acceptance(search: Search, inputs: dict[str, Any], *, db_alias
             }
         )
     rows.sort(key=lambda r: (-(r["exposures_covered"] or 0), r["name"], r["exception_id"]))
-    return _envelope(rows, limit)
+    return _rows(rows, limit)

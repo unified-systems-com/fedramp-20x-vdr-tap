@@ -194,12 +194,32 @@ def _rows(name: str, **inputs: Any) -> list[dict[str, Any]]:
 
 @pytestmark_db
 @pytest.mark.spec("req-fedramp-20x-vdr-page-reports-1")
-def test_the_index_lists_every_kept_report_newest_first(kept: dict[str, Any]) -> None:
+def test_the_index_lists_one_row_per_run_newest_first_with_each_kind_beside_the_others(kept: dict[str, Any]) -> None:
     rows = _rows("kept reports")
-    assert len(rows) == 6
+    assert len(rows) == 2  # two runs, three reports each
     stamps = [row["generated_at"] for row in rows]
     assert stamps == sorted(stamps, reverse=True)
-    assert {row["id"] for row in rows[:3]} == {str(r.entity_id) for r in kept["second"].values()}
+    for row, run in zip(rows, ("second", "first"), strict=True):
+        reports = kept[run]
+        assert row["run_id"] == str(reports["vdt"].run_id) and row["fedramp_id"] == SETTINGS["fedramp_id"]
+        for kind, report in reports.items():
+            assert row[f"{kind}_id"] == str(report.entity_id) and row[f"{kind}_url"] == report_view_url(kind, report)
+            assert row[f"{kind}_records"] == report.record_count and row[kind] == f"{report.record_count:,} records"
+
+
+@pytestmark_db
+@pytest.mark.spec("req-fedramp-20x-vdr-page-reports-1")
+def test_a_run_that_kept_no_report_of_a_kind_shows_none_for_it(kept: dict[str, Any]) -> None:
+    from tap_grid.services import delete_node
+
+    assert delete_node(kept["second"]["avi"].entity_id).success
+    newest = _rows("kept reports")[0]
+    assert (newest["avi"], newest["avi_url"], newest["avi_id"], newest["avi_records"]) == (None, None, None, None)
+    assert newest["vdt_url"] and newest["mrh_url"]
+    [panel] = [n["node"] for b in _bundle()["batches"] for n in b["nodes"] if n["entity"]["entity_type"] == "panel" and n["node"]["name"] == "Kept Reports"]
+    kinds = [c for c in panel["config"]["columns"] if c["field"] in ("vdt", "avi", "mrh")]
+    assert [c["title"] for c in kinds] == ["VER-RPT-VDT", "VER-RPT-AVI", "VER-TFR-MRH"]
+    assert all(c["formatter_params"]["href_field"] == f"{c['field']}_url" and c["empty_text"] == "none" for c in kinds)
 
 
 @pytestmark_db
@@ -244,9 +264,9 @@ def test_bad_input_is_a_stated_row_never_a_crash(kept: dict[str, Any]) -> None:
     [missing] = _rows("report header", kind="vdt")
     assert missing["title"] == "No report chosen" and missing["index_url"] == "/fedramp-20x-vdr/reports"
     [unknown] = _rows("report header", report_id=str(uuid.uuid4()), kind="vdt")
-    assert unknown["title"] == "No such report"
+    assert unknown["title"] == "No kept VDR report has this id."
     [other] = _rows("report header", report_id=str(kept["first"]["avi"].entity_id), kind="vdt")
-    assert "VER-RPT-AVI" in other["state"] and other["other_url"].startswith("/fedramp-20x-vdr/reports/avi?")
+    assert "VER-RPT-AVI" in other["title"] and "VER-RPT-AVI" in other["state"] and other["other_url"].startswith("/fedramp-20x-vdr/reports/avi?")
     from tap_grid.exceptions import SearchExecutionError
 
     with pytest.raises(SearchExecutionError, match="VER-RPT-AVI"):
@@ -263,6 +283,7 @@ def test_a_schema_the_plugin_never_wrote_is_refused(kept: dict[str, Any]) -> Non
     assert patch_node(report.entity_id, {"schema_version": "9.9.9"}).success
     [header] = _rows("report header", report_id=str(report.entity_id), kind="vdt")
     assert header["state"].startswith("Cannot be shown as issued") and "9.9.9" in header["state"]
+    assert header["title"] == header["state"]  # with no State line on the page, the title carries the reason
     with pytest.raises(SearchExecutionError, match="does not read"):
         _rows("report cards", report_id=str(report.entity_id), kind="vdt")
 
