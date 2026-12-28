@@ -139,7 +139,7 @@ def judge_from_history(
 
     What it cannot see, because history does not hold it: an `EXPOSES_COMPLIANCE_FINDING` edge since removed (a finding
     that later moved on to a third exposure), and whether the finding still concerned a vulnerability at that time. It
-    reads histories through `report.grid.grid_histories`, the plugin's one caller of `timeline`, and raises its
+    reads histories through `report.grid.grid_histories`, the plugin's one caller of core's history read, and raises its
     `IncompleteHistory` when a subject's history is not complete.
     """
     from tap_grid.gryphon import read_scope

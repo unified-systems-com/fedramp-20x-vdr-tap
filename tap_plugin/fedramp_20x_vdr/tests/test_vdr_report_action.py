@@ -511,13 +511,15 @@ def test_an_incomplete_history_fails_naming_the_subject_and_keeps_nothing(seeded
     from tap_files.models import TapFile
 
     _rated("k1", "CVE-2099-0001", "N5")
-    real = history.timeline
+    real = history.timelines
 
-    def partial(subject: Any, *, fields: Any = None) -> Any:
-        line = real(subject, fields=fields)
-        return type(line)(**{**line.__dict__, "complete": False})
+    def partial(subjects: Any, *, fields: Any = None) -> Any:
+        found = real(subjects, fields=fields)
+        for key, line in found.timelines.items():
+            found.timelines[key] = type(line)(**{**line.__dict__, "complete": False})
+        return found
 
-    monkeypatch.setattr(history, "timeline", partial)
+    monkeypatch.setattr(history, "timelines", partial)
     _ready_self_test(monkeypatch)
     job = _run(seeded, _configure())
     assert job.conclusion != "complete" and "history not complete" in job.failure
@@ -525,13 +527,37 @@ def test_an_incomplete_history_fails_naming_the_subject_and_keeps_nothing(seeded
 
 
 @pytest.mark.spec("req-fedramp-20x-vdr-report-action-6")
-def test_grid_histories_is_the_only_caller_of_timeline() -> None:
+def test_grid_histories_is_the_only_caller_of_the_history_read() -> None:
     callers = [
         str(path.relative_to(PACKAGE))
         for path in PACKAGE.rglob("*.py")
-        if "tests" not in path.parts and "timeline(" in path.read_text(encoding="utf-8")
+        if "tests" not in path.parts and ("timeline(" in (text := path.read_text(encoding="utf-8")) or "timelines(" in text)
     ]
     assert callers == ["report/grid.py"]
+    # The many-subject read, and never the single-subject one in a loop.
+    source = (PACKAGE / "report" / "grid.py").read_text(encoding="utf-8")
+    assert "from tap_grid.history import timelines\n" in source and "import timeline\n" not in source
+
+
+@pytest.mark.spec("req-fedramp-20x-vdr-report-action-6")
+def test_one_history_read_costs_the_same_statements_for_one_subject_as_for_many(seeded: Any) -> None:
+    """The read is one statement per history table: more subjects of one kind add rows, not statements."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from tap_plugin.fedramp_20x_vdr.report.grid import EXPOSURE_FIELDS, grid_histories
+
+    for n in range(1, 7):
+        _rated(f"k{n}", f"CVE-2099-000{n}", "N5")
+    exposures = [str(pk) for pk in Entity.objects.filter(entity_type=vdr.VdrExposure.ENTITY_TYPE).values_list("pk", flat=True)]
+    assert len(exposures) >= 6
+    grid_histories(exposures[:1], EXPOSURE_FIELDS)  # the first read also fills a per-process lookup; count after it
+    with CaptureQueriesContext(connection) as one:
+        single = grid_histories(exposures[:1], EXPOSURE_FIELDS)
+    with CaptureQueriesContext(connection) as many:
+        every = grid_histories(exposures, EXPOSURE_FIELDS)
+    assert len(many) == len(one) and len(many) <= 3, (len(one), len(many))
+    assert set(every) == set(exposures) and every[exposures[0]] == single[exposures[0]]
 
 
 @pytest.mark.spec("req-fedramp-20x-vdr-mapping-15")
