@@ -436,3 +436,26 @@ def test_every_table_offers_all_rows_and_the_links_lead_each_report_page() -> No
     for panel in report_pages.panels().values():
         labels = [line.get("label") for line in panel["config"].get("lines", [])]
         assert "State" not in labels and "Run" not in labels
+
+
+@pytest.mark.spec("req-fedramp-20x-vdr-page-report-vdt-5")
+def test_each_card_table_has_its_own_page_and_the_links_tables_show_no_heading() -> None:
+    """One page per dedicated table, holding a row of links back and that table alone; no links table shows a heading."""
+    from tap_plugin.fedramp_20x_vdr.report_pages import INDEX, ONLY_TABLES
+    from tap_plugin.fedramp_20x_vdr.searches import report_view
+
+    by_key = {page["key"]: page for page in report_pages.pages()}
+    panels = report_pages.panels()
+    for kind, onlies in ONLY_TABLES.items():
+        assert panels[f"panel.{kind}.links"]["config"]["hide_header"] is True
+        assert panels[f"panel.{kind}.back"]["config"]["hide_header"] is True
+        assert panels[f"panel.{kind}.cards"]["config"]["value_link_field"] == "url"
+        for only in onlies:
+            page = by_key[f"page.{kind}.{only}"]
+            # The address the card links to is the page's own.
+            assert report_view.only_url(kind, only, "r").split("?")[0] == page["slug"]
+            assert page["slug"].startswith(f"{INDEX}/{kind}/") and not page["discoverable"]
+            [[(_w1, [back])], [(_w2, [table])]] = page["bands"]
+            assert back["panel"] == f"panel.{kind}.back" and back["inputs"] == {"kind": kind}
+            assert table["panel"] == f"panel.{kind}.records.{only}" and table["inputs"] == {"kind": kind, "only": only}
+    assert len([key for key in by_key if key.count(".") == 2]) == sum(len(o) for o in ONLY_TABLES.values()) == 5
