@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.8.0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.7.3...v0.8.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **pages:** the plugin needs tap 0.9.1 or later. On an older core the boot refuses the plugin at its manifest floor.
+
+### Features
+
+* **pages:** a card opens its table, the links row shows no heading; core floor 0.9.1 ([f9fc539](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/f9fc5398a9475ba61f8ffcd336e5d913e3b1040b))
+
 ## [0.7.3](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.7.2...v0.7.3) (2026-12-28)
 
 
