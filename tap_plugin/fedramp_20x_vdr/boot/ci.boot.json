@@ -14,8 +14,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/compliance-core-tap",
-          "rev": "v0.9.10",
-          "commit": "2c9d58abe344577b0c50f9d4058258207943791e"
+          "rev": "v0.9.12",
+          "commit": "62dfd1c77f6d662f5ac6bf96e8d5b05cb89d35c1"
         }
       },
       {
