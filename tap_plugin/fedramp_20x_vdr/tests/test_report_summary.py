@@ -107,6 +107,22 @@ class TestRecords:
             assert set(tones.values()) <= {"neutral", "bad", "warn", "good"}
             assert not any(label[:1] == "N" and label[1:2].isdigit() for label in tones)
 
+    @pytest.mark.spec("req-fedramp-20x-vdr-page-report-vdt-5")
+    def test_a_card_with_a_dedicated_table_links_to_its_page_when_it_counts_a_record(self):
+        docs = _docs()
+        for kind in ("vdt", "avi", "mrh"):
+            counts = s.cards(kind, docs[kind])
+            rows = {row["card"]: row for row in view.card_rows(kind, docs[kind], "report-1")}
+            for label, key in (("Overdue", "overdue"), ("Not evaluated", "not_evaluated")):
+                if label not in rows:
+                    continue
+                expected = view.only_url(kind, key, "report-1") if counts[key] else None
+                assert rows[label]["url"] == expected
+            assert all(row["url"] is None for label, row in rows.items() if label not in ("Overdue", "Not evaluated"))
+            # No report in hand, no address: the figure stays plain text.
+            assert all(row["url"] is None for row in view.card_rows(kind, docs[kind]))
+        assert view.only_url("vdt", "not_evaluated", "a b") == "/fedramp-20x-vdr/reports/vdt/not-evaluated?report_id=a+b"
+
 
 @pytest.mark.spec("req-fedramp-20x-vdr-report-read-4")
 class TestBreakdown:

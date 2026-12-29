@@ -23,7 +23,7 @@ from .report.summary import KIND_CODES, KIND_LABELS, NOT_STATED
 
 BUNDLE = "grift/vdr-reports-page.grift.json"
 IDS = "grift/vdr-reports-page.ids.json"
-VERSION = "v0.3.0"
+VERSION = "v0.4.0"
 BATCH_NAME = f"fedramp_20x_vdr reports pages {VERSION}"
 INDEX = "/fedramp-20x-vdr/reports"
 RUNNER = "tap_plugin.fedramp_20x_vdr.searches.report_view"
@@ -238,6 +238,7 @@ def _links_panel() -> dict[str, Any]:
         "view": TABLE,
         "config": {
             "chrome": "minimal",
+            "hide_header": True,
             "default_page_size": 1,
             "columns": [
                 _link("download_url", "File", "Download the JSON"),
@@ -246,6 +247,25 @@ def _links_panel() -> dict[str, Any]:
                 _named_link("run", "Run"),
                 _named_link("run_configuration", "Configuration"),
                 _link("other_url", "Its own page", "Open on its page"),
+                _link("index_url", "All", "All kept reports"),
+            ],
+        },
+    }
+
+
+def _back_panel() -> dict[str, Any]:
+    """The one row that leads a per-card page: back to the whole report, its file, and the list."""
+    return {
+        "name": "Links",
+        "description": "",
+        "view": TABLE,
+        "config": {
+            "chrome": "minimal",
+            "hide_header": True,
+            "default_page_size": 1,
+            "columns": [
+                _link("report_url", "Report", "The whole report"),
+                _link("download_url", "File", "Download the JSON"),
                 _link("index_url", "All", "All kept reports"),
             ],
         },
@@ -261,6 +281,7 @@ def _cards_panel() -> dict[str, Any]:
             "title_field": "card",
             "value_field": "n",
             "value_formatter": "integer",
+            "value_link_field": "url",
             "tone": {"field": "tone", "map": {t: t for t in ("good", "warn", "bad", "neutral", "muted")}},
             "zero_tone": "muted",
             "tone_text": True,
@@ -412,6 +433,24 @@ def pages() -> list[dict[str, Any]]:
                 "bands": bands,
             }
         )
+        # One page per card that has a dedicated table: that table alone, under a row of links back. A card on the
+        # report page opens it (owner's list, 2026-12-21, Issue# 144).
+        # WORKAROUND(unified-systems-com/tap#2186): a page slot has no anchor, so a card cannot link to the table
+        # under it on the report page; with one, these pages go and the card links to the slot.
+        for only, table in zip(ONLY_TABLES[kind], only_tables, strict=True):
+            out.append(
+                {
+                    "key": f"page.{kind}.{only}",
+                    "name": f"{KIND_CODES[kind]} {ONLY_NAMES[only]}",
+                    "slug": f"{INDEX}/{kind}/{only.replace('_', '-')}",
+                    "discoverable": False,
+                    "description": "",
+                    "bands": [
+                        [("12fr", [_slot(f"vdr-{kind}-back", f"panel.{kind}.back", "search.header", k)])],
+                        [("12fr", [table])],
+                    ],
+                }
+            )
     out.append(
         {
             "key": "page.record",
@@ -548,6 +587,7 @@ def panels() -> dict[str, dict[str, Any]]:
     for kind in KINDS:
         out[f"panel.{kind}.header"] = _header_panel()
         out[f"panel.{kind}.links"] = _links_panel()
+        out[f"panel.{kind}.back"] = _back_panel()
         out[f"panel.{kind}.cards"] = _cards_panel()
         for by in CHARTS[kind]:
             out[f"panel.{kind}.chart.{by}"] = _chart_panel(by, kind == "mrh")

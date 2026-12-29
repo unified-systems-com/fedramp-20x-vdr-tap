@@ -104,6 +104,11 @@ def page_url(kind: str, report_id: str) -> str:
     return f"{INDEX}/{kind}?{urlencode({'report_id': report_id})}"
 
 
+def only_url(kind: str, only: str, report_id: str) -> str:
+    """The page that holds only the records one summary card counts (`ONLY`), for one report."""
+    return f"{INDEX}/{kind}/{only.replace('_', '-')}?{urlencode({'report_id': report_id})}"
+
+
 # -- the list: one row per run ----------------------------------------------------------------------------------------
 
 RUNS_INPUTS: dict[str, Any] = {"type": "object", "properties": {}, "additionalProperties": False}
@@ -241,6 +246,7 @@ def header_row(report_id: str | None, kind: str, *, db_alias: str) -> dict[str, 
         "certification_package_overview_uri": report.certification_package_overview_uri,
         "file_id": file_id,
         "download_url": f"/files/{file_id}/download" if file_id else None,
+        "report_url": page_url(kind, report_id),
         "previous_url": page_url(kind, str(before.entity_id)) if before else None,
         "next_url": page_url(kind, str(after.entity_id)) if after else None,
     }
@@ -283,10 +289,16 @@ CARDS: dict[str, tuple[tuple[str, str, str], ...]] = {
 }
 
 
-def card_rows(kind: str, document: dict[str, Any]) -> list[dict[str, Any]]:
+def card_rows(kind: str, document: dict[str, Any], report_id: str | None = None) -> list[dict[str, Any]]:
+    """One row per summary card. A card that has a dedicated table (`ONLY`) and counts at least one record carries
+    `url`, the page that holds only those records; every other card has none and shows its figure as plain text."""
     counts = summary.cards(kind, document)
     counts["resolved"] = counts["remediated"] + counts["fully_mitigated"]
-    return [{"card": label, "n": counts[key], "tone": tone} for label, key, tone in CARDS[kind]]
+    rows = []
+    for label, key, tone in CARDS[kind]:
+        linked = report_id is not None and key in ONLY and counts[key] > 0
+        rows.append({"card": label, "n": counts[key], "tone": tone, "url": only_url(kind, key, report_id) if linked else None})
+    return rows
 
 
 def vdr_report_cards(search: Search, inputs: dict[str, Any], *, db_alias: str, layer: str = "full") -> dict[str, Any]:
@@ -294,7 +306,7 @@ def vdr_report_cards(search: Search, inputs: dict[str, Any], *, db_alias: str, l
     _unknown(inputs, REPORT_INPUTS)
     loaded = summary.load(inputs["report_id"], db_alias=db_alias, kind=inputs["kind"])
     with summary.shaped():
-        return _envelope(card_rows(loaded.kind, loaded.document))
+        return _envelope(card_rows(loaded.kind, loaded.document, inputs["report_id"]))
 
 
 def vdr_report_breakdown(
