@@ -458,7 +458,7 @@ def test_a_run_whose_read_precedes_a_kept_report_never_keeps_an_inverted_period(
     """A reads its clock, then B keeps reports; A's periods would start after they end, so A fails, keeping nothing."""
     from tap_plugin.fedramp_20x_vdr.searches.report_chain import chain_issues
 
-    job_a, job_b = _race(seeded, monkeypatch, "_db_now")
+    job_a, job_b = _race(seeded, monkeypatch, "_report_instant")
     assert job_b.conclusion == "complete" and job_a.conclusion != "complete"
     assert "does not run forward" in job_a.failure and _reports(job_a) == {}
     assert all(r.period_from < r.period_to for r in vdr.Fedramp20xVdrReport.objects.all())
@@ -584,20 +584,20 @@ def test_a_close_after_the_clock_read_is_not_in_this_report_but_in_the_next(seed
     from tap_grid.services import patch_node
 
     _, x = _rated("k1", "CVE-2099-0084", "N3")
-    real, fired = mod._db_now, []
+    real, fired = mod._report_instant, []
 
-    def close_right_after(db_alias: str) -> Any:
-        now = real(db_alias)
+    def close_right_after() -> Any:
+        now = real()
         if not fired:
             fired.append(now)
             made = patch_node(x.pk, {"status": "closed"})
             assert made.success, made.errors
         return now
 
-    monkeypatch.setattr(mod, "_db_now", close_right_after)
+    monkeypatch.setattr(mod, "_report_instant", close_right_after)
     config = _configure()
     first = _run(seeded, config)
-    monkeypatch.setattr(mod, "_db_now", real)
+    monkeypatch.setattr(mod, "_report_instant", real)
     assert fired and (first.status, first.conclusion) == ("complete", "complete"), first.report
     [record] = _body(_reports(first)["vdt"])["vulnerabilities"]
     assert record["vulnerabilityDescription"].startswith("CVE-2099-0084")
@@ -701,6 +701,54 @@ class TestWithdrawnFinding:
             assert gone not in json.dumps(_body(reports[kind]))
         assert reports["vdt"].record_count == 1 and reports["mrh"].record_count == 1
         assert "1 withdrawn record(s) left out (ignored_at_source 1)" in json.dumps(job.report)
+
+
+class TestFindingGoneRun:
+    """Q456: a closed exposure whose finding was deleted, or is open with no vulnerability, is in no document; the run
+    counts it by reason."""
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-19")
+    @pytest.mark.spec("req-fedramp-20x-vdr-supersession-9")
+    def test_a_run_leaves_them_out_and_names_the_count_by_reason(self, seeded: Any, monkeypatch: Any) -> None:
+        from tap_plugin.fedramp_20x_vdr.report.records import tracking_id
+
+        from tap_grid.services import delete_edge_by_entity, delete_node
+
+        deleted, x_deleted = _rated("k1", "CVE-2099-0001", "N5")
+        unlinked, x_unlinked = _rated("k2", "CVE-2099-0002", "N4")
+        _, x_open = _rated("k3", "CVE-2099-0003", "N4")
+        fixed, x_fixed = _rated("k4", "CVE-2099-0004", "N4")
+        ids = {
+            name: tracking_id({k: str(getattr(vdr.VdrExposure.objects.get(entity=x), k) or "") for k in (
+                "finding_source", "finding_source_key", "component_ref", "owner_kind", "owner_ref", "container_ref")})
+            for name, x in (("deleted", x_deleted), ("unlinked", x_unlinked), ("open", x_open), ("fixed", x_fixed))
+        }  # fmt: skip
+        # What the exposure collector does when a finding is deleted, loses its vulnerability, or is fixed.
+        assert delete_node(deleted.pk).success
+        [link] = Edge.objects.filter(
+            from_entity_id=unlinked.pk, edge_type="CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core"
+        )
+        assert delete_edge_by_entity(link.entity_id).success
+        _set_status(fixed, "resolved")
+        for x in (x_deleted, x_unlinked, x_fixed):
+            _set_status(x, "closed")
+        _ready_self_test(monkeypatch)
+        job = _run(seeded, _configure())
+        assert (job.status, job.conclusion) == ("complete", "complete"), job.report
+        reports = _reports(job)
+        for kind in ("vdt", "avi", "mrh"):
+            body = json.dumps(_body(reports[kind]))
+            assert ids["deleted"] not in body and ids["unlinked"] not in body
+        # The open one and the fixed one are the only records, and only the fixed one is Remediated.
+        active = _body(reports["mrh"])["activeVulnerabilities"]
+        assert {d["providerTrackingId"]: d.get("finalDisposition") for d in active} == {
+            ids["fixed"]: "Remediated", ids["open"]: None,
+        }  # fmt: skip
+        assert reports["mrh"].record_count == 2
+        assert (
+            "2 record(s) left out, the finding gone with no fix (finding_deleted 1, finding_unlinked 1)"
+            in json.dumps(job.report)
+        )
 
 
 @pytest.mark.spec("req-fedramp-20x-vdr-deadlines-9")
@@ -898,6 +946,8 @@ class TestSupersededRun:
         from tap_plugin.fedramp_20x_vdr.supersession import SUPERSEDED_EDGE
 
         f = finding("super-1", first_detected_at="2026-11-01T00:00:00+00:00")
+        # Linked to its vulnerability: an open finding with none is `finding_unlinked`, not remediated.
+        _vuln(f, "CVE-2099-0128")
         # `old` is made closed and holds no earlier open version, so history cannot judge it: only the edge can.
         old = exposure(f, status="closed", component_ref="binary")
         new = exposure(f, component_ref="source")

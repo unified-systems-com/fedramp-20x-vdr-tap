@@ -58,7 +58,7 @@ def _docs(facts: list[r.ExposureFacts], start: datetime, end: datetime) -> r.Doc
 
 
 def _report(start: datetime) -> tuple[list[r.ExposureFacts], r.Documents]:
-    end = datetime.now(UTC) + timedelta(seconds=1)
+    end = datetime.now(UTC)
     facts = exposure_facts("algo", end, db_alias="default")
     return facts, _docs(facts, start, end)
 
@@ -500,7 +500,7 @@ class TestTheClockCarries:
         _run(collector)
         for record in Entity.objects.filter(entity_type=g.EXPLOITABILITY):
             assert delete_node(record.pk).success
-        facts = exposure_facts("algo", datetime.now(UTC) + timedelta(seconds=1), db_alias="default")
+        facts = exposure_facts("algo", datetime.now(UTC), db_alias="default")
         (found,) = [f for f in facts if f.open]
         assert found.predecessor_evaluated_at == first
 

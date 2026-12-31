@@ -107,14 +107,16 @@ def _settings(settings: dict[str, Any]) -> dict[str, Any]:
     return {**settings, "fedramp_class": fedramp_class_of(settings["fedramp_class"]), "reporting_start": start.astimezone(UTC)}
 
 
-def _db_now(db_alias: str) -> datetime:
-    """The database's clock: `generated_at` is the time of the read that follows the claim (req-...-period)."""
-    from django.db import connections
+def _report_instant() -> datetime:
+    """The report instant, `generated_at`: the application's clock, read after the claim (req-...-period).
 
-    with connections[db_alias].cursor() as cursor:
-        cursor.execute("SELECT clock_timestamp()")
-        (now,) = cursor.fetchone()
-    return now.astimezone(UTC)
+    The one place a run reads its instant. It is the application's clock (`django.utils.timezone.now()`) because the
+    grid's history is stamped with that clock and core's as-of listings are checked against it, so the history, the
+    as-of reads and the periods of a run share one clock.
+    """
+    from django.utils import timezone
+
+    return timezone.now().astimezone(UTC)
 
 
 def _chains(fedramp_id: str, scheme: str, *, db_alias: str) -> dict[str, dict[str, Any]]:
@@ -286,6 +288,12 @@ class VdrReportAction(ActionBase):
             summary += f"; {len(docs.withdrawn)} withdrawn record(s) left out (" + ", ".join(
                 f"{reason} {n}" for reason, n in sorted(by_reason.items())
             ) + ")"
+        if docs.finding_gone:
+            # Q456: left out as a withdrawn record is, and counted by reason (req-fedramp-20x-vdr-mapping-19).
+            gone_by = Counter(reason or "reason unknown" for reason in docs.finding_gone.values())
+            summary += f"; {len(docs.finding_gone)} record(s) left out, the finding gone with no fix (" + ", ".join(
+                f"{reason} {n}" for reason, n in sorted(gone_by.items())
+            ) + ")"
         if docs.superseded:
             # Q263a: left out as a withdrawn record is, and counted. Q264e: no period is re-issued; the run says how many
             # of them the last kept historical document still called Remediated, which is none from the next run on.
@@ -328,7 +336,7 @@ class VdrReportAction(ActionBase):
             )
         )
         chains = _chains(s["fedramp_id"], s["scheme"], db_alias=db_alias)
-        generated_at = _db_now(db_alias)
+        generated_at = _report_instant()
         starts = _period_starts(s["fedramp_id"], s["scheme"], s["reporting_start"], db_alias=db_alias)
 
         # 2-4. Read, build, validate; nothing is kept unless all three validate.

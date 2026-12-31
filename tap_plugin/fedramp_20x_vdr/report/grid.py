@@ -3,23 +3,33 @@
 Everything is read through `tap_grid.gryphon.read_scope` with the caller's `db_alias`, on the run's own thread
 (`req-tap-cares-collector-parallel` rule 14). Every history read goes through `grid_histories`, the plugin's only
 caller of `tap_grid.history.timelines` (`req-fedramp-20x-vdr-report-action-6`): one many-subject read per call.
+What existed at an instant and is retired now is listed by `grid_edges` and `_findings_at`, the plugin's only
+callers of core's as-of listings (`tap_grid.history.edges_as_of` and `nodes_as_of`, `req-grid-history-as-of`).
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NamedTuple
 
 from ..analysis import changed_after, resolve_exploitability, resolve_reachability
 from ..deadlines import acceptance_hours, deadline_hours, evaluation_hours
 from ..evaluations import backed_pain
-from ..supersession import Supersession, judge_from_history, read_supersession
+from ..supersession import (
+    FINDING_DELETED,
+    Supersession,
+    finding_gone,
+    held_before,
+    judge_from_history,
+    read_supersession,
+)
 from .records import ExceptionFacts, ExposureFacts, Timeframes, tracking_id
 
 EXPOSURE_TYPE = "fedramp_20x_vdr__vdr_exposure"
+FINDING_TYPE = "compliance_core__compliance_finding"
 EVALUATION_TYPE = "fedramp_20x_vdr__vdr_evaluation"
 EXPOSES = "EXPOSES_COMPLIANCE_FINDING__fedramp_20x_vdr"
 EVALUATES = "EVALUATES_EXPOSURE__fedramp_20x_vdr"
@@ -149,6 +159,118 @@ def grid_histories(
     if incomplete:
         raise IncompleteHistory(incomplete)
     return out
+
+
+class InstantAfterClock(ValueError):
+    """The instant asked about is later than the clock: a report of the future is refused, never answered as now."""
+
+    def __init__(self, as_of: datetime, clock: datetime) -> None:
+        self.as_of, self.clock = as_of, clock
+        super().__init__(
+            f"the report instant {as_of.isoformat()} is later than the clock, {clock.isoformat()}: "
+            "the grid cannot be read as of a time that has not come"
+        )
+
+
+def refuse_future_instant(as_of: datetime) -> None:
+    """Raise `InstantAfterClock`, naming both values, when `as_of` is later than the application's clock.
+
+    Core's as-of listings refuse such an instant themselves (`req-grid-history-as-of` rule 8). This refuses it first,
+    before anything is read, and in the report's own words.
+    """
+    from django.utils import timezone
+
+    clock = timezone.now()
+    if as_of > clock:
+        raise InstantAfterClock(as_of, clock)
+
+
+def grid_edges(
+    edge_types: Sequence[str],
+    as_of: datetime,
+    *,
+    sources: Iterable[str] | None = None,
+    targets: Iterable[str] | None = None,
+) -> list[Any]:
+    """The edges of `edge_types` that existed at `as_of`, as core's `EdgeAsOf` rows, in entity id order.
+
+    Unlike a live read cut at `as_of`, this lists an edge retired since: a finding deleted, or moved to another
+    exposure, after a report's instant is still in that report (`req-fedramp-20x-vdr-mapping-15`). Each row says when
+    the edge was made (`recorded_at`; these edges are never rewritten) and whether its target existed then
+    (`target_present`). `sources` and `targets` name the nodes the edges leave and arrive at; one of them is given.
+
+    The plugin's one caller of core's as-of edge listing (`tap_grid.history.edges_as_of`): one call reads the edge
+    history once, the spine once and each endpoint type's history once, however many edges there are. An edge whose
+    history is not complete fails the read, as in `grid_histories`. An `as_of` later than the clock is refused
+    (`InstantAfterClock`).
+    """
+    from tap_grid.history import edges_as_of
+
+    refuse_future_instant(as_of)
+    found = edges_as_of(
+        list(edge_types),
+        as_of=as_of,
+        sources=None if sources is None else sorted(set(sources)),
+        targets=None if targets is None else sorted(set(targets)),
+    )
+    if found.incomplete:
+        raise IncompleteHistory(found.incomplete)
+    return list(found.rows)
+
+
+def unlinked_at_close(
+    asked: Mapping[str, Iterable[datetime]], linked_since: Mapping[str, Iterable[datetime]]
+) -> set[tuple[str, datetime]]:
+    """The `(finding id, instant)` pairs of `asked` at which the finding concerned no vulnerability
+    (`req-fedramp-20x-vdr-supersession-9`).
+
+    `asked` is, for each finding that read `open` when an exposure of it closed, those closing instants.
+    `linked_since` is, for each finding, when each `CONCERNS_COMPLIANCE_VULNERABILITY` edge the caller already holds
+    was made: an edge made at or before an instant and still held was there at that instant, so the pair is linked and
+    costs nothing. The others are answered from the edges as they stood at the closing itself, since a link removed
+    after the close is not among the caller's: one as-of listing (`grid_edges`) for each distinct instant left, with
+    every finding asked about at that instant in the one call.
+    """
+    left: dict[datetime, set[str]] = defaultdict(set)
+    for finding, instants in asked.items():
+        known = list(linked_since.get(finding, ()))
+        for instant in instants:
+            if not any(since <= instant for since in known):
+                left[instant].add(finding)
+    out: set[tuple[str, datetime]] = set()
+    for instant, findings in sorted(left.items()):
+        linked = {
+            str(edge.from_entity_id)
+            for edge in grid_edges([CONCERNS], instant, sources=findings)
+            if edge.target_present is not False
+        }
+        out.update((finding, instant) for finding in findings if finding not in linked)
+    return out
+
+
+def _findings_at(ids: Iterable[str], as_of: datetime, *, db_alias: str) -> dict[str, Any]:
+    """`{finding id: row}` for the findings that existed at `as_of`: the live ones as they are, and one deleted since
+    as it stood at `as_of` (`FINDING_FIELDS` only), so a report of an instant before the deletion still holds it.
+
+    One live read; one as-of read more (`tap_grid.history.nodes_as_of`) only when a finding named is not live.
+    """
+    from tap_plugin.compliance_core.models.compliance_finding import ComplianceFinding
+
+    from tap_grid.history import nodes_as_of
+
+    wanted = sorted(set(ids))
+    found = _nodes(ComplianceFinding, wanted, db_alias=db_alias)
+    retired = [f for f in wanted if f not in found]
+    if retired:
+        refuse_future_instant(as_of)
+        listed = nodes_as_of(FINDING_TYPE, as_of=as_of, ids=retired, fields=list(FINDING_FIELDS))
+        if listed.incomplete:
+            raise IncompleteHistory(listed.incomplete)
+        for row in listed.rows:
+            found[str(row.entity_id)] = SimpleNamespace(
+                **{f: ComplianceFinding._meta.get_field(f).to_python(row.values.get(f)) for f in FINDING_FIELDS}
+            )
+    return found
 
 
 def timeframes(fedramp_class: str, *, db_alias: str) -> Timeframes:
@@ -349,6 +471,16 @@ def _vex_as_of(vex_of: dict[str, tuple[Any, ...]], as_of: datetime, *, db_alias:
     return out
 
 
+class _Holding(NamedTuple):
+    """One `EXPOSES_COMPLIANCE_FINDING` edge as it stood at the report instant."""
+
+    exposure: str
+    finding: str
+    since: datetime
+    edge: str
+    retired_since: bool
+
+
 def exposure_facts(
     scheme: str, generated_at: datetime, *, db_alias: str, host_groups: dict[str, tuple[str, str]] | None = None
 ) -> list[ExposureFacts]:
@@ -371,6 +503,7 @@ def exposure_facts(
     from ..models.vdr_evaluation import VdrEvaluation
     from ..models.vdr_exposure import VdrExposure
 
+    refuse_future_instant(generated_at)
     exposures = {
         str(row.entity_id): row
         for row in read_scope.node_relation(read_scope.DEFAULT_SCOPE, VdrExposure, db_alias=db_alias)
@@ -384,25 +517,36 @@ def exposure_facts(
     vex_of = {row["exposure_id"]: tuple(row.get("vex") or ()) for row in open_exposure_rows(db_alias)}
     vex_of = _vex_as_of(vex_of, generated_at, db_alias=db_alias)
     # A source exposure stands for several findings (req-fedramp-20x-vdr-exposure-7); any other, one.
-    # An edge added after generated_at (a finding that joined the exposure later) is not in this report's instant.
+    # The edges are listed as of generated_at: one added later (a finding that joined the exposure) is not in this
+    # report's instant, and one removed later (a finding deleted, or moved to another exposure) still is.
     findings_of: dict[str, set[str]] = defaultdict(set)
-    exposes = list(
-        read_scope.edge_relation(read_scope.DEFAULT_SCOPE, db_alias=db_alias)
-        .filter(edge_type=EXPOSES, from_entity_id__in=sorted(exposures))
-        .values_list("entity_id", "from_entity_id", "to_entity_id")
-    )
-    made = _created([str(e) for e, _x, _f in exposes], db_alias=db_alias)
-    for edge, exposure, finding in exposes:
-        if made.get(str(edge), generated_at) <= generated_at:
-            findings_of[str(exposure)].add(str(finding))
-    findings = _nodes(ComplianceFinding, {f for fs in findings_of.values() for f in fs}, db_alias=db_alias)
+    holdings: list[_Holding] = []
+    for edge in grid_edges([EXPOSES], generated_at, sources=exposures):
+        if edge.target_present is False:
+            continue  # its finding was already deleted at the instant
+        findings_of[str(edge.from_entity_id)].add(str(edge.to_entity_id))
+        holdings.append(
+            _Holding(
+                exposure=str(edge.from_entity_id),
+                finding=str(edge.to_entity_id),
+                since=edge.recorded_at,
+                edge=str(edge.entity_id),
+                retired_since=bool(edge.retired_since),
+            )
+        )
+    findings = _findings_at({f for fs in findings_of.values() for f in fs}, generated_at, db_alias=db_alias)
     created = _created(findings, db_alias=db_alias)
 
     # Every edge below is cut at generated_at, and every field the report cites is read from history as of it: a
     # vulnerability enriched, a scanner renamed or a finding rewritten later belongs to a later report (mapping-15).
+    # The vulnerability links are listed as of generated_at too, so a link removed later is still cited. When each was
+    # made is kept: a link made by the time an exposure closed shows its finding was linked at that closing.
     vulns_of: dict[str, list[str]] = defaultdict(list)
-    for finding, vuln in _pairs(CONCERNS, sources=findings, db_alias=db_alias, as_of=generated_at):
-        vulns_of[finding].append(vuln)
+    linked_since: dict[str, list[datetime]] = defaultdict(list)
+    for edge in grid_edges([CONCERNS], generated_at, sources=findings):
+        if edge.target_present is not False:
+            vulns_of[str(edge.from_entity_id)].append(str(edge.to_entity_id))
+            linked_since[str(edge.from_entity_id)].append(edge.recorded_at)
     vuln_rows = _nodes(ComplianceVulnerability, [v for vs in vulns_of.values() for v in vs], db_alias=db_alias)
     vuln_history = grid_histories(vuln_rows, VULNERABILITY_FIELDS, as_of=generated_at)
     vulns = {
@@ -462,19 +606,38 @@ def exposure_facts(
     pain_history = grid_histories(evaluation_of.values(), ["pain"], as_of=generated_at)
     groups_of = host_groups_of(exposures, host_groups or {}, generated_at, db_alias=db_alias)
 
+    # Q456: what each closed exposure's findings were at its latest closing: their status, and whether they concerned
+    # a vulnerability. Both are of the closing, so a link removed after it never turns a remediated exposure into one
+    # whose finding is gone.
+    last_closed_of: dict[str, datetime] = {}
+    status_at_close: dict[str, dict[str, Any]] = {}
+    asked: dict[str, set[datetime]] = defaultdict(set)
+    for xid, versions in exposure_history.items():
+        if not versions or _value_at(versions, "status", exposures[xid].status) != "closed":
+            continue
+        entered = _latest_into(versions, "status", {"closed"})
+        if entered is None:
+            # It reads closed, so a complete history holds the version in which it became so: its first, if it
+            # was made closed.
+            raise IncompleteHistory([xid])
+        last_closed_of[xid] = entered
+        status_at_close[xid] = {
+            f: _value_at([v for v in finding_history.get(f, []) if v[0] <= last_closed_of[xid]], "status", None)
+            for f in findings_of.get(xid, ())
+            if f in findings
+        }
+        for f, status in status_at_close[xid].items():
+            if status == "open":
+                asked[f].add(last_closed_of[xid])
+    unlinked = unlinked_at_close(asked, linked_since)
+
     built: dict[str, ExposureFacts] = {}
     closed_now: set[str] = set()  # the exposures that read `closed` at generated_at
     completed_of: dict[str, datetime] = {}  # when each exposure's evaluation was complete, as far as it can be read now
+    stood_in: set[str] = set()  # the exposures whose completion above is their `evaluated_at` standing in for it
+    gone: dict[str, str] = {}  # the closed exposures whose finding is gone, and why (Q456)
     for xid, x in exposures.items():
         fids = sorted(f for f in findings_of.get(xid, ()) if f in findings)
-        if not fids:
-            continue  # an exposure with no finding names nothing that can be reported
-        fid = fids[0]
-        finding_at = {
-            f: {field: _at(ComplianceFinding, finding_history.get(f, []), field, getattr(findings[f], field))
-                for field in FINDING_FIELDS}
-            for f in fids
-        }  # fmt: skip
         evaluation = evaluations.get(evaluation_of.get(xid, ""))
         pain, reach, exploit = pain_of.get(xid), reach_of[xid], exploit_of[xid]
         # Q201e: complete once the method backs PAIN and a record covers each flag; completed at the latest of the
@@ -485,16 +648,45 @@ def exposure_facts(
         if completed_at is not None:
             completed_of[xid] = completed_at
         elif evaluation is not None and pain is not None and evaluation.evaluated_at is not None:
-            # For a replaced exposure only (read below). An analysis record of a closed exposure may have been
-            # withdrawn since (the KEV and EPSS action withdraws its own), so its completion cannot always be read
-            # again; the time its method backed PAIN stands for it. That is never later than the completion was.
+            # For a replaced exposure, and a closed one that held a finding before another did (both read below). An
+            # analysis record of a closed exposure may have been withdrawn since (the KEV and EPSS action withdraws its
+            # own), so its completion cannot always be read again; the time its method backed PAIN stands for it. That
+            # is never later than the completion was.
             completed_of[xid] = evaluation.evaluated_at
+            stood_in.add(xid)
         if not exposure_history.get(xid):
             continue  # recorded only after generated_at: it did not exist at this report's instant
-        status_of = {f: finding_at[f]["status"] for f in fids}
         exposure_closed = _value_at(exposure_history[xid], "status", x.status) == "closed"
         if exposure_closed:
             closed_now.add(xid)
+        key = {f: str(_at(VdrExposure, exposure_history[xid], f, getattr(x, f)) or "") for f in _KEY}
+        if not fids:
+            # An exposure with no finding names nothing that can be reported. Closed, it is listed as left out: every
+            # finding it had was deleted, taking its edge with it, so nothing was fixed (Q456). Open, the exposure
+            # collector has not read the deletion yet, and it is skipped as before.
+            if exposure_closed:
+                left_at = last_closed_of[xid]
+                gone[xid] = FINDING_DELETED
+                built[xid] = ExposureFacts(
+                    key=key,
+                    open=False,
+                    detected_at=None,
+                    created_at=exposure_history[xid][0][0],
+                    detection_source="",
+                    finding_name="",
+                    evaluated=evaluation is not None,
+                    closed_at=left_at,
+                    finding_gone_at=left_at,
+                    finding_gone_reason=FINDING_DELETED,
+                )
+            continue
+        fid = fids[0]
+        finding_at = {
+            f: {field: _at(ComplianceFinding, finding_history.get(f, []), field, getattr(findings[f], field))
+                for field in FINDING_FIELDS}
+            for f in fids
+        }  # fmt: skip
+        status_of = {f: finding_at[f]["status"] for f in fids}
         # Open while any of its findings is (a source exposure's binaries share one vulnerability on one runner).
         finding_open = any(status not in ("resolved", WITHDRAWN_STATUS) for status in status_of.values())
         is_open = not exposure_closed and finding_open
@@ -512,6 +704,18 @@ def exposure_facts(
             if left_to == WITHDRAWN_STATUS and (closed is None or left_at is None or left_at <= closed):
                 withdrawn_at = left_at or generated_at
                 withdrawal_reason = finding_at[last]["withdrawal_reason"]
+        # Q456: a closed exposure with a finding that was still open when it closed and concerned no vulnerability then
+        # closed because the finding lost its vulnerability, not because of a fix.
+        gone_at = None
+        gone_reason = None
+        if exposure_closed:
+            last_closed = last_closed_of[xid]
+            gone_reason = finding_gone(
+                {f: (status_at_close[xid].get(f), (f, last_closed) not in unlinked) for f in fids}
+            )
+            if gone_reason is not None:
+                gone[xid] = gone_reason
+                gone_at = last_closed
         closed_at = None
         if not is_open:
             times = [
@@ -547,7 +751,6 @@ def exposure_facts(
         pain_versions = tuple(
             (at, vals.get("pain")) for at, vals in pain_history.get(evaluation_of.get(xid, ""), []) if "pain" in vals
         )
-        key = {f: str(_at(VdrExposure, exposure_history[xid], f, getattr(x, f)) or "") for f in _KEY}
         built[xid] = (
             ExposureFacts(
                 key=key,
@@ -567,6 +770,8 @@ def exposure_facts(
                 closed_at=closed_at,
                 withdrawn_at=withdrawn_at,
                 withdrawal_reason=withdrawal_reason,
+                finding_gone_at=gone_at,
+                finding_gone_reason=gone_reason,
                 exceptions=exc_facts,
                 cve_ids=tuple(sorted({i for v in linked for i in [v.vuln_id, *(v.aliases or [])] if str(i).startswith("CVE-")})),
                 kev=kev,
@@ -579,9 +784,115 @@ def exposure_facts(
                 host_groups=() if key["container_ref"] else groups_of.get(xid, ()),
             )
         )
+    # Q457: when an exposure that held a finding before had its evaluation complete. An open one counts only by a
+    # completion read in full: its evaluation is not complete otherwise, and it reads as unevaluated itself.
+    vuln_ids_of = {f: {str(vulns[v].vuln_id) for v in vs if v in vulns} for f, vs in vulns_of.items()}
+
+    def was_open(exposure: str, at: datetime) -> bool:
+        versions = [v for v in exposure_history.get(exposure, []) if v[0] <= at]
+        return _value_at(versions, "status", None) == "open"
+
+    earlier_of = _held_before(holdings, exposures, findings, vuln_ids_of, was_open, db_alias=db_alias)
+    carried_of = {
+        xid: {y: completed_of[y] for y in others if y in completed_of and (y not in stood_in or y in closed_now)}
+        for xid, others in earlier_of.items()
+    }
     return _with_supersession(
-        built, closed_now, completed_of, exposure_history, finding_history, generated_at, db_alias=db_alias
-    )
+        built, closed_now, completed_of, exposure_history, finding_history, generated_at,
+        gone=gone, carried_of=carried_of, db_alias=db_alias,
+    )  # fmt: skip
+
+
+def _held_before(
+    holdings: Sequence[_Holding],
+    exposures: Mapping[str, Any],
+    findings: Mapping[str, Any],
+    vuln_ids_of: Mapping[str, set[str]],
+    was_open: Callable[[str, datetime], bool],
+    *,
+    db_alias: str,
+) -> dict[str, frozenset[str]]:
+    """`{exposure id: the exposures that held one of its findings before it, and carry their clock}` at the report
+    instant (`supersession.held_before`, `req-fedramp-20x-vdr-supersession-10`). `was_open(exposure id, instant)` is
+    the exposures' status history; which earlier holder counts is `supersession.holder_carries_clock`'s to say.
+
+    An exposure that still has its edge to the finding at the instant is read from `holdings`. Edges one batch made
+    were made together, whatever their own times say: two exposures opened for one finding in one collector run did
+    not hold it one before the other. So each edge is given the earliest time among the edges its batch made.
+
+    An exposure that lost its edge is not in `holdings`: the exposure collector removes a finding's edge from a held
+    exposure when the finding moves to another open one (`edges_moved`), and only a source exposure can lose one
+    finding and stay open. So, for each finding an exposure holds, the source exposures that could have held it are
+    found by key: the finding's `source`, the `vuln_id` of a vulnerability it concerns, and the exposure's own owner
+    and container. Each is then confirmed from the edges' history: the edges are listed as they stood when the
+    receiving edge was made, which is before the collector removed the old one (it removes moved edges after every
+    other write of its run).
+
+    Reads: none when no finding has two holders and no exposure has such a candidate. Otherwise one spine read, and one
+    as-of listing (`grid_edges`) for each batch that made a receiving edge with a candidate, not for each exposure:
+    every such edge one batch made is asked about at the time the last of them was made.
+    """
+    from tap_grid.models import Entity
+
+    from ..exposures import is_source_exposure
+
+    held = {(h.exposure, h.finding) for h in holdings}
+    holders: dict[str, int] = defaultdict(int)
+    for h in holdings:
+        holders[h.finding] += 1
+    by_key: dict[tuple[str, ...], list[str]] = defaultdict(list)
+    for yid, y in exposures.items():
+        if is_source_exposure(y.component_ref):
+            by_key[(y.finding_source, y.finding_source_key, y.owner_kind, y.owner_ref, y.container_ref)].append(yid)
+    arrivals: list[tuple[_Holding, list[str]]] = []
+    for h in holdings:
+        x, finding = exposures.get(h.exposure), findings.get(h.finding)
+        if x is None or finding is None or not by_key:
+            continue
+        candidates = sorted(
+            {
+                yid
+                for vuln_id in vuln_ids_of.get(h.finding, ())
+                for yid in by_key.get((finding.source, vuln_id, x.owner_kind, x.owner_ref, x.container_ref), ())
+                if yid != h.exposure and (yid, h.finding) not in held
+            }
+        )
+        if candidates:
+            arrivals.append((h, candidates))
+    # The batch that made each edge that matters: one of a finding with two holders, or one with a candidate. An edge
+    # is never rewritten, so the batch that last changed a live one is the batch that made it. One retired since the
+    # instant was last changed by its retirement, and one made outside a batch has none: each stands alone.
+    asked = {h.edge for h in holdings if holders[h.finding] > 1 and not h.retired_since}
+    asked |= {h.edge for h, _candidates in arrivals if not h.retired_since}
+    batch_of: dict[str, str] = {}
+    if asked:
+        batch_of = {
+            str(pk): f"batch:{batch}"
+            for pk, batch in Entity.objects.using(db_alias)
+            .filter(pk__in=sorted(asked))
+            .values_list("pk", "last_changed_batch_id")
+            if batch is not None
+        }
+    made_with = {h.edge: batch_of.get(h.edge, f"edge:{h.edge}") for h in holdings}
+    earliest: dict[str, datetime] = {}
+    for h in holdings:
+        group = made_with[h.edge]
+        earliest[group] = min(earliest.get(group, h.since), h.since)
+    current = [(h.exposure, h.finding, earliest[made_with[h.edge]]) for h in holdings]
+
+    former: list[tuple[str, str, datetime]] = []
+    groups: dict[str, list[tuple[_Holding, list[str]]]] = defaultdict(list)
+    for h, candidates in arrivals:
+        groups[made_with[h.edge]].append((h, candidates))
+    for _group, members in sorted(groups.items()):
+        listed = grid_edges(
+            [EXPOSES],
+            max(h.since for h, _candidates in members),
+            sources={yid for _h, candidates in members for yid in candidates},
+            targets={h.finding for h, _candidates in members},
+        )
+        former.extend((str(e.from_entity_id), str(e.to_entity_id), e.recorded_at) for e in listed)
+    return held_before(current, former, was_open=was_open)
 
 
 def _with_supersession(
@@ -592,6 +903,8 @@ def _with_supersession(
     finding_history: dict[str, list[tuple[datetime, dict[str, Any]]]],
     generated_at: datetime,
     *,
+    gone: Mapping[str, str],
+    carried_of: Mapping[str, Mapping[str, datetime]],
     db_alias: str,
 ) -> list[ExposureFacts]:
     """The facts with supersession applied (`req-fedramp-20x-vdr-supersession`), in the order built.
@@ -601,12 +914,19 @@ def _with_supersession(
     writes an edge with the close it describes, so one made later describes a later close. A closed exposure with no edge (closed before the edge existed) is judged from the histories already read,
     cut at `generated_at`. Each exposure that is not superseded is given what it replaced: every superseded exposure
     before it in the chain.
+
+    An exposure whose finding is gone (`gone`) is not judged from history: history cannot see whether a finding still
+    concerned a vulnerability, so the first of two exposures of one unlinked finding to close would read as replaced by
+    the second. An edge the collector wrote for it stands.
+
+    Each exposure that is not superseded also takes the earliest completed evaluation among the exposures that held
+    one of its findings before it, or before an exposure it replaced (`carried_of`, Q457): a time, and nothing else.
     """
     from dataclasses import replace
 
     marks = dict(read_supersession(db_alias=db_alias, as_of=generated_at).successors)
     judged = judge_from_history(
-        (x for x in closed_now if x in built and x not in marks),
+        (x for x in closed_now if x in built and x not in marks and x not in gone),
         db_alias=db_alias, exposure_history=exposure_history, finding_history=finding_history,
     )  # fmt: skip
     marks.update({old: frozenset(new) for old, new in judged.items()})
@@ -624,6 +944,9 @@ def _with_supersession(
             )
             continue
         before = sorted(p for p in supersession.predecessors(xid) if p in superseded)
+        carried = [at for holder in (xid, *before) for at in carried_of.get(holder, {}).values()]
+        if carried:
+            facts = replace(facts, held_before_evaluated_at=min(carried))
         if not before:
             out.append(facts)
             continue

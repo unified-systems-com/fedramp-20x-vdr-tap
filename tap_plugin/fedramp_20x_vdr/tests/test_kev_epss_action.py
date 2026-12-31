@@ -322,7 +322,7 @@ class TestSuperseded:
         self, seeded: Any, method_registry: Any
     ) -> None:
         """The completion is the latest of the three times. Here the action's record is the latest, after `evaluated_at`."""
-        from datetime import UTC, datetime, timedelta
+        from datetime import UTC, datetime
 
         from tap_plugin.fedramp_20x_vdr.report.grid import exposure_facts
         from tap_plugin.fedramp_20x_vdr.tests import grid as g
@@ -343,6 +343,6 @@ class TestSuperseded:
         assert patch_node(old.pk, {"status": "closed"}).success
         create_edge(old, new, SUPERSEDED)
         _run(seeded, config)
-        facts = exposure_facts("algo", datetime.now(UTC) + timedelta(seconds=1), db_alias="default")
+        facts = exposure_facts("algo", datetime.now(UTC), db_alias="default")
         (found,) = [f for f in facts if f.open]
         assert found.predecessor_evaluated_at == completed

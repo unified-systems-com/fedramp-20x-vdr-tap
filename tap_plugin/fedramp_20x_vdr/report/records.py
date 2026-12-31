@@ -40,6 +40,11 @@ WITHDRAWN = "withdrawn"
 #: none of FedRAMP's four final dispositions is true of it. A superseded record is left out of every document, as a
 #: withdrawn one is; the finding is reported under the exposures that replaced it (George, Q263a, 2026-12-18).
 SUPERSEDED = "superseded"
+#: The exposure closed because its finding left the grid, or lost its vulnerability, with no fix: every finding it had
+#: was deleted, or one was still open when it closed and concerned no vulnerability then
+#: (`req-fedramp-20x-vdr-supersession-9`). Nothing was remediated. Such a record is left out of every document, as a
+#: withdrawn one is, and the run summary counts them by reason (George, Q456).
+FINDING_GONE = "finding-gone"
 
 _FINAL_DISPOSITION = {
     FALSE_POSITIVE: "False Positive",
@@ -90,7 +95,8 @@ class ExposureFacts:
     record for it is never written. The `predecessor_` fields and `replaces` describe the exposures this one replaced,
     through a chain of any length (`req-fedramp-20x-vdr-supersession`). `withdrawn_at` is set when the finding's withdrawal, not a remediation, ended the exposure:
     the finding is `withdrawn` at the report instant and went so no later than the exposure closed. `pain_versions` is
-    the evaluation's PAIN history, oldest first.
+    the evaluation's PAIN history, oldest first. `finding_gone_at` is set when the exposure reads closed and its finding
+    is gone with no fix (`req-fedramp-20x-vdr-supersession-9`); a record for it is never written either.
     """
 
     key: Mapping[str, str]
@@ -131,6 +137,13 @@ class ExposureFacts:
     predecessor_evaluated_at: datetime | None = None
     #: The PAIN history of each replaced exposure's evaluation, one sequence each; only their reductions are used (Q264d).
     predecessor_pain_versions: tuple[tuple[tuple[datetime, str | None], ...], ...] = ()
+    #: When the exposure closed with its finding gone (deleted, or open and unlinked at the closing), else None.
+    finding_gone_at: datetime | None = None
+    #: Why, when `finding_gone_at` is set: `supersession.FINDING_DELETED` or `supersession.FINDING_UNLINKED`.
+    finding_gone_reason: str | None = None
+    #: The earliest time an exposure that held one of this one's current findings before it did had its evaluation
+    #: complete, else None (`req-fedramp-20x-vdr-supersession-10`, Q457). A time only: nothing else of theirs is taken.
+    held_before_evaluated_at: datetime | None = None
     #: The host groups the report configuration names that the exposure's one host is a member of at the report instant,
     #: each `(host_group_type, stable_id)`. Empty when no group is named, the exposure has a container or no single host,
     #: or its host is in none. Exactly one makes the record a candidate for consolidation (`req-fedramp-20x-vdr-grouping`).
@@ -156,17 +169,19 @@ class Disposition:
 
 
 def evaluation_completed_at(facts: ExposureFacts) -> datetime | None:
-    """`evaluationCompletedAt`: when the exposure's evaluation was first complete, counting the exposures it replaced.
+    """`evaluationCompletedAt`: when the exposure's evaluation was first complete, counting the exposures it replaced
+    and the exposures that held its findings before it.
 
-    None until its own evaluation is complete: a rating, LEV or IRV is never taken from a replaced exposure (Q264c), so
-    it reads as unevaluated until a method evaluates it. Once it is, the time is the earliest of its own and its
-    predecessors', so a change of identity never moves the clocks later (Q264b).
+    None until its own evaluation is complete: a rating, LEV or IRV is never taken from another exposure (Q264c, Q457),
+    so it reads as unevaluated until a method evaluates it. Once it is, the time is the earliest of its own, its
+    predecessors' and that of any exposure that held one of its current findings before, so neither a change of
+    identity nor a finding moving between open exposures moves the clocks later (Q264b, Q457). The exposure can
+    therefore be overdue at the moment it is evaluated.
     """
     if facts.evaluated_at is None:
         return None
-    if facts.predecessor_evaluated_at is None:
-        return facts.evaluated_at
-    return min(facts.evaluated_at, facts.predecessor_evaluated_at)
+    carried = (facts.predecessor_evaluated_at, facts.held_before_evaluated_at)
+    return min([facts.evaluated_at, *(at for at in carried if at is not None)])
 
 
 def _anchor(facts: ExposureFacts) -> datetime:
@@ -184,6 +199,9 @@ def disposition(facts: ExposureFacts, generated_at: datetime, tf: Timeframes) ->
             return Disposition(FALSE_POSITIVE, since=e.in_force_since, exception=e)
     if facts.withdrawn_at is not None:
         return Disposition(WITHDRAWN, since=facts.withdrawn_at)
+    if facts.finding_gone_at is not None:
+        # Beside withdrawn, and before remediated: the exposure closed, and nothing was fixed (Q456).
+        return Disposition(FINDING_GONE, since=facts.finding_gone_at)
     if not facts.open:
         return Disposition(REMEDIATED, since=facts.closed_at)
     for e in excs:
@@ -405,6 +423,9 @@ class Documents:
     withdrawn: dict[str, str | None] = field(default_factory=dict)
     #: `{providerTrackingId: its successors' ids}` of each superseded record left out of all three documents (Q263a).
     superseded: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    #: `{providerTrackingId: finding_deleted or finding_unlinked}` of each record left out of all three documents
+    #: because its finding is gone with no fix (Q456).
+    finding_gone: dict[str, str | None] = field(default_factory=dict)
     #: What the host group pass did, None when the configuration names no group (`req-fedramp-20x-vdr-grouping-10`).
     consolidation: Any = None
 
@@ -443,6 +464,7 @@ def build_documents(
     removals: list[Removal] = []
     withdrawn: dict[str, str | None] = {}
     superseded: dict[str, tuple[str, ...]] = {}
+    finding_gone: dict[str, str | None] = {}
     for facts in exposures:
         disp = disposition(facts, generated_at, tf)
         if disp.value == SUPERSEDED:
@@ -450,6 +472,9 @@ def build_documents(
             continue
         if disp.value == WITHDRAWN:
             withdrawn[tracking_id(facts.key)] = facts.withdrawal_reason
+            continue
+        if disp.value == FINDING_GONE:
+            finding_gone[tracking_id(facts.key)] = facts.finding_gone_reason
             continue
         if plan is not None and plan.consolidates(facts):
             continue  # written once for its group, below
@@ -498,6 +523,7 @@ def build_documents(
         warnings=warnings,
         withdrawn=dict(sorted(withdrawn.items())),
         superseded=dict(sorted(superseded.items())),
+        finding_gone=dict(sorted(finding_gone.items())),
         removals=removals,
         consolidation=None if plan is None else plan.summary(),
     )
