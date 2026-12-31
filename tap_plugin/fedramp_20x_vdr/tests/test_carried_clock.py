@@ -290,6 +290,38 @@ class TestAFindingMovesWithNoClose:
             found = _fact(facts, x)
             assert found.held_before_evaluated_at is None and r.evaluation_completed_at(found) == at
 
+    @pytest.mark.spec("req-fedramp-20x-vdr-supersession-10")
+    def test_a_same_run_pair_stays_simultaneous_in_a_past_report_after_one_edge_is_removed(
+        self, isolate_collector_registry: Any, algo: Any
+    ) -> None:
+        """The batch that made an edge is read from its history, so removing the edge later changes nothing."""
+        w = World()
+        package = w.package("openssl")
+        image = w.image_with(package)
+        w.container("a", image)
+        w.container("b", image)
+        w.finding(package, "f1")
+        _run(_collector())
+        made = {str(x.entity_id): x for x in _open()}
+        edges = sorted(
+            Edge.objects.filter(edge_type=g.EXPOSES, from_entity_id__in=list(made)),
+            key=lambda e: Entity.objects.get(pk=e.entity_id).created_at,
+        )
+        assert len(edges) == 2
+        one, two = (made[str(e.from_entity_id)] for e in edges)
+        first = datetime.now(UTC)
+        _evaluate(one, "N4", first)
+        later = datetime.now(UTC)
+        _evaluate(two, "N2", later)
+        before = datetime.now(UTC)
+
+        assert delete_edge_by_entity(edges[0].entity_id).success
+
+        facts = exposure_facts("algo", before, db_alias="default")
+        for x, at in ((one, first), (two, later)):
+            found = _fact(facts, x)
+            assert found.held_before_evaluated_at is None and r.evaluation_completed_at(found) == at
+
 
 class TestAHolderClosedLongAgo:
     """A finding that reappears under a new exposure after the old one was fixed does not inherit the old anchor."""

@@ -127,7 +127,11 @@ def host_groups_of(
 
 
 def grid_histories(
-    subjects: Iterable[str], fields: Sequence[str], *, as_of: datetime | None = None
+    subjects: Iterable[str],
+    fields: Sequence[str],
+    *,
+    as_of: datetime | None = None,
+    made_by: dict[str, str] | None = None,
 ) -> dict[str, list[tuple[datetime, dict[str, Any]]]]:
     """`{subject: [(recorded_at, values), ...]}`, oldest first, for the versions that changed one of `fields`.
 
@@ -140,6 +144,10 @@ def grid_histories(
     history is not complete fails the read, naming every such subject: a partial history would under-report a
     reduction or drop a record that closed inside the period. A subject with no entity row, or of a type that keeps
     no history, raises what the single-subject read raises for it.
+
+    `made_by`, when given, is filled with `{subject: the batch that made it}` from each subject's first recorded
+    version; a subject made outside a batch is left out. It is how the batch that made an edge since retired is
+    known, whose spine row now names the batch that retired it.
     """
     from tap_grid.history import timelines
 
@@ -152,6 +160,10 @@ def grid_histories(
         if not line.complete:
             incomplete.append(subject)
             continue
+        if made_by is not None and line.entries:
+            first = min(line.entries, key=lambda e: e.version)
+            if first.batch_id is not None:
+                made_by[subject] = str(first.batch_id)
         out[subject] = [
             (e.recorded_at, dict(e.values))
             for e in line.entries
@@ -884,9 +896,12 @@ def _held_before(
             arrivals.append((h, candidates))
     # The batch that made each edge that matters: one of a finding with two holders, or one with a candidate. An edge
     # is never rewritten, so the batch that last changed a live one is the batch that made it. One retired since the
-    # instant was last changed by its retirement, and one made outside a batch has none: each stands alone.
-    asked = {h.edge for h in holdings if holders[h.finding] > 1 and not h.retired_since}
-    asked |= {h.edge for h, _candidates in arrivals if not h.retired_since}
+    # instant was last changed by its retirement, so the batch that made it is read from its history: a report of a
+    # past instant must not read a same-run pair as one before the other because one edge was removed later. An edge
+    # made outside a batch has none and stands alone.
+    matters = {h.edge: h for h in holdings if holders[h.finding] > 1}
+    matters.update({h.edge: h for h, _candidates in arrivals})
+    asked = {edge for edge, h in matters.items() if not h.retired_since}
     batch_of: dict[str, str] = {}
     if asked:
         batch_of = {
@@ -896,6 +911,11 @@ def _held_before(
             .values_list("pk", "last_changed_batch_id")
             if batch is not None
         }
+    retired = sorted(edge for edge, h in matters.items() if h.retired_since)
+    if retired:
+        made_by: dict[str, str] = {}
+        grid_histories(retired, [], made_by=made_by)
+        batch_of.update({edge: f"batch:{batch}" for edge, batch in made_by.items()})
     made_with = {h.edge: batch_of.get(h.edge, f"edge:{h.edge}") for h in holdings}
     earliest: dict[str, datetime] = {}
     for h in holdings:

@@ -120,9 +120,12 @@ def read_supersession(*, db_alias: str, as_of: datetime | None = None) -> Supers
 def superseded_exposures(*, db_alias: str) -> dict[str, frozenset[str]]:
     """`{exposure id: successor ids}` for every exposure that is `closed` now and superseded.
 
-    The one call for a reader of current state, such as an emitter: an exposure in this mapping is not remediated and is
-    sent as nothing; its finding is reported under the successors. A closed exposure with no edge is judged from history,
-    so the caller's actor needs `grid.read_history`.
+    The call for a reader of current state, such as an emitter: an exposure in this mapping is not remediated; its
+    finding is reported under the successors. A closed exposure with no edge is judged from history, so the caller's
+    actor needs `grid.read_history`.
+
+    It does not list an exposure whose finding left with no fix (`finding_gone_exposures`), which is not remediated
+    either. A reader that treats "closed and not in this mapping" as fixed must consult both.
     """
     from tap_grid.gryphon import read_scope
 
