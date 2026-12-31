@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.9.1](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.9.0...v0.9.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* a clock, a reduction and a citation stay on the runner that found the finding ([e79aca0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/e79aca01ec61821a6dd4c3dce74b7b7f4f393346))
+* a finding that left with no fix is not remediated, and a moved finding keeps its clock ([8b0acf0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/8b0acf025d9210885bd979cc50791687e3f9cb70))
+* a finding that left with no fix is not remediated, and a moved finding keeps its clock ([47c7b39](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/47c7b3938a3a56ef564b20e774f75f830a0e75d1))
+* a past-dated report still cites a vulnerability deleted since ([8ed2813](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/8ed2813ce0d6e90bbc2c600c4eefc6e4ba1b04dd))
+* a same-run pair stays simultaneous in a past-dated report after one edge is removed ([3739699](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/3739699e444c5ff593f28b60cc0cc03e26997b14))
+
 ## [0.9.0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.8.0...v0.9.0) (2026-12-31)
 
 
