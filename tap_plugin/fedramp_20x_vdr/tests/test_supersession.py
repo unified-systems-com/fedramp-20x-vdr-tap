@@ -58,7 +58,7 @@ def _docs(facts: list[r.ExposureFacts], start: datetime, end: datetime) -> r.Doc
 
 
 def _report(start: datetime) -> tuple[list[r.ExposureFacts], r.Documents]:
-    end = datetime.now(UTC) + timedelta(seconds=1)
+    end = datetime.now(UTC)
     facts = exposure_facts("algo", end, db_alias="default")
     return facts, _docs(facts, start, end)
 
@@ -427,6 +427,51 @@ class TestClosedBeforeTheEdgeExisted:
         assert "No changes" in summary_of(_run(collector)) and _marks() == {}
 
 
+class TestAStoppedContainerGivesNothingToAnother:
+    """George, Q469: the anchor, the reductions and the citation stay on the runner. The mark does not change."""
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-supersession-11")
+    def test_the_running_container_keeps_its_own_clock_and_cites_nothing(
+        self, isolate_collector_registry: Any, algo: Any
+    ) -> None:
+        start = datetime.now(UTC) - timedelta(seconds=1)
+        w = World()
+        package = w.package("openssl")
+        image = w.image_with(package)
+        w.container("a", image)
+        b = w.container("b", image)
+        w.finding(package, "f1")
+        collector = _collector()
+        _run(collector)
+        (stopping,) = [x for x in _open() if "container-b" in x.container_ref]
+        first = datetime.now(UTC)
+        evaluated = _evaluate(stopping, "N4", first)
+        assert patch_node(evaluated.pk, {"pain": "N3"}).success  # a reduction on the exposure that will stop
+
+        assert delete_edge_by_entity(
+            Edge.objects.get(edge_type="RUNS_IMAGE__computing_core", from_entity_id=b.pk).entity_id
+        ).success
+        _run(collector)
+        (kept,) = _open()
+        later = datetime.now(UTC)
+        _evaluate(kept, "N2", later)
+
+        facts, docs = _report(start)
+        # The stopped container's exposure is still superseded: marked, left out, never remediated.
+        assert _marks() == {str(stopping.entity_id): {str(kept.entity_id)}}
+        assert list(docs.superseded) == [_tid(stopping)]
+        assert _remediated(docs.mrh["activeVulnerabilities"]) == []
+        # The running container's exposure takes nothing from it.
+        (found,) = [f for f in facts if f.open]
+        assert found.replaces == () and found.predecessor_evaluated_at is None
+        assert found.held_before_evaluated_at is None and found.predecessor_pain_versions == ()
+        assert r.evaluation_completed_at(found) == later
+        (row,) = docs.vdt["vulnerabilities"]
+        assert row["providerTrackingId"] == _tid(kept) and row["evaluationCompletedAt"] == r.instant(later)
+        assert row.get("painReductionEvents", []) == []
+        assert _tid(stopping) not in row.get("supplementaryRiskInformation", "")
+
+
 class TestTheClockCarries:
     """Q264b to d: the earliest completed evaluation in the chain anchors the clocks; no rating carries; reductions do."""
 
@@ -500,7 +545,7 @@ class TestTheClockCarries:
         _run(collector)
         for record in Entity.objects.filter(entity_type=g.EXPLOITABILITY):
             assert delete_node(record.pk).success
-        facts = exposure_facts("algo", datetime.now(UTC) + timedelta(seconds=1), db_alias="default")
+        facts = exposure_facts("algo", datetime.now(UTC), db_alias="default")
         (found,) = [f for f in facts if f.open]
         assert found.predecessor_evaluated_at == first
 
@@ -608,6 +653,7 @@ class TestTheChain:
         c = g.exposure(found, opened_at=DETECTED, component_ref="three")
         create_edge(a, b, SUPERSEDED_EDGE)
         create_edge(b, c, SUPERSEDED_EDGE)
+        g.on_one_host("vm-chain-1", a, b, c)
         assert read_supersession(db_alias="default").predecessors(str(c.pk)) == frozenset({str(a.pk), str(b.pk)})
         facts, docs = _report(start)
         (last,) = [f for f in facts if f.open]

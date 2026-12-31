@@ -31,6 +31,12 @@ close without it. An exposure that is open again loses its edges. An exposure cl
 from history by the reader (``supersession.judge_from_history``): the collector's actor may not read history
 (``grid.read_history``), so it writes no mark for those.
 
+**A close with no fix and no successor is the reader's to tell** (``req-fedramp-20x-vdr-supersession-9``). An exposure
+whose finding was deleted, or lost its vulnerability, closes by the first rule above with nothing replacing it. The
+collector writes nothing more for it: the reader derives it (``supersession.finding_gone``), so it is never read as
+remediated. A finding that moves to another open exposure with no close (``edges_moved``) supersedes nothing either; the
+reader finds the exposure it left from the edges' history (``req-fedramp-20x-vdr-supersession-10``).
+
 A finding in the set with no reach row, or a second read that disagrees with the first, means the reads disagree: the run
 records ``INCONSISTENT_READ``, fails and submits nothing. A read that raises fails the run likewise. A finding that the
 set misses but the direct read finds open and linked closes nothing.
@@ -388,7 +394,7 @@ class VdrExposuresCollector(CollectorBase):
         A closing exposure's own findings are the ones it has an ``EXPOSES_COMPLIANCE_FINDING`` edge to. For each that is
         still in the open linked set, the reach's exposures for it replace this one: they are open once this run's
         openings have committed, which is before any close is sent. A close whose own findings all left the set has
-        none, and reads as remediated (or withdrawn) as before.
+        none, and reads as remediated, as withdrawn, or as closed with its finding gone (``supersession.finding_gone``).
         """
         if not close:
             return {}

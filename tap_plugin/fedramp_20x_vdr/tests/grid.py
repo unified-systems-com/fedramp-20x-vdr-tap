@@ -61,6 +61,19 @@ def exposure(found: Entity, *, status: str = "open", opened_at: str = OPENED_AT,
     return made
 
 
+def on_one_host(stable_id: str, *exposures: Entity) -> Entity:
+    """A host, and an `OWNED_BY_HOST` edge to it from each exposure, so they share a runner
+    (`req-fedramp-20x-vdr-supersession-11`). A hand-made exposure has no owner edge otherwise, so no runner."""
+    host = node(
+        "computing_core__host",
+        {"stable_id": stable_id, "kind": "virtual_machine"},
+        dimensions={"tap.computing.host_type": "assert"},
+    )
+    for made in exposures:
+        create_edge(made, host, "OWNED_BY_HOST__fedramp_20x_vdr")
+    return host
+
+
 def evaluation(of: Entity, scheme: str, *, edge: bool = True, **fields: Any) -> Entity:
     """An evaluation of the exposure under the scheme, keyed by the exposure's key, with its EVALUATES_EXPOSURE edge."""
     from tap_plugin.fedramp_20x_vdr.models import VdrExposure

@@ -11,7 +11,7 @@ end. The scenario is the one in Issue# 105 - vuln-mosaic-tap (invented): CVE-209
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -369,7 +369,7 @@ class TestAPartialReKey:
         binary = [x for x in _open() if x.entity_id != source.entity_id]
         assert [x.finding_source_key for x in binary] == ["vm-a-tools"]
         assert _targets(binary[0], exposures.AFFECTS_EDGE) == [str(tools.pk)]
-        facts = exposure_facts("algo", datetime.now(UTC) + timedelta(seconds=1), db_alias="default")
+        facts = exposure_facts("algo", datetime.now(UTC), db_alias="default")
         assert sorted(f.key["finding_source_key"] for f in facts) == sorted([CVE, "vm-a-tools"])
         assert "No changes" in summary_of(_run(collector))
 
@@ -390,23 +390,23 @@ class TestTheReport:
         f_tools = e.finding(tools, host, "t", detected="2099-01-02T00:00:00+00:00")
         e.fixed_widget()
         _run(_collector())
-        now = datetime.now(UTC) + timedelta(seconds=1)
+        now = datetime.now(UTC)
         (facts,) = exposure_facts("algo", now, db_alias="default")
         assert facts.open and facts.detected_at == datetime(2099, 1, 2, tzinfo=UTC)
         assert facts.key["finding_source_key"] == CVE and facts.key["component_ref"] == stream_ref("widget")
         assert {s["status"] for s in facts.vex} == {"fixed"}
         _except(f_widget, "accepted-risk")
-        (facts,) = exposure_facts("algo", datetime.now(UTC) + timedelta(seconds=1), db_alias="default")
+        (facts,) = exposure_facts("algo", datetime.now(UTC), db_alias="default")
         assert facts.exceptions == (), "an exception on one binary's finding does not settle the source's exposure"
         _except(f_tools, "accepted-risk")
-        (facts,) = exposure_facts("algo", datetime.now(UTC) + timedelta(seconds=1), db_alias="default")
+        (facts,) = exposure_facts("algo", datetime.now(UTC), db_alias="default")
         assert facts.exceptions == (), "two exceptions, each on one finding, are not one that covers both"
         # The same exception made to cover the other binary's finding too: now it covers every open finding.
         from tap_plugin.compliance_core.models import ComplianceExceptionInstance
 
         instance = ComplianceExceptionInstance.objects.get(source_key=f"i-{f_widget.pk}")
         create_edge(instance.entity, f_tools, "COVERS_COMPLIANCE_FINDING__compliance_core")
-        (facts,) = exposure_facts("algo", datetime.now(UTC) + timedelta(seconds=1), db_alias="default")
+        (facts,) = exposure_facts("algo", datetime.now(UTC), db_alias="default")
         assert [x.kind for x in facts.exceptions] == ["accepted-risk"]
 
     @pytest.mark.spec("req-fedramp-20x-vdr-mapping-15")
@@ -420,10 +420,10 @@ class TestTheReport:
         e.fixed_widget("widget", "widget-tools", "widget-headers")
         collector = _collector()
         _run(collector)
-        instant = datetime.now(UTC) + timedelta(milliseconds=1)
+        instant = datetime.now(UTC)
         e.finding(e.package("widget-headers", host), host, "vm-a-headers", detected="2099-01-01T00:00:00+00:00")
         _run(collector)
         (then,) = exposure_facts("algo", instant, db_alias="default")
         assert then.detected_at == datetime(2099, 1, 5, tzinfo=UTC), "the later finding is not in the earlier report"
-        (now,) = exposure_facts("algo", datetime.now(UTC) + timedelta(seconds=1), db_alias="default")
+        (now,) = exposure_facts("algo", datetime.now(UTC), db_alias="default")
         assert now.detected_at == datetime(2099, 1, 1, tzinfo=UTC)

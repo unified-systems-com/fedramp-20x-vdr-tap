@@ -21,6 +21,7 @@ from .records import (
     _FINAL_DISPOSITION,
     ACCEPTED,
     FALSE_POSITIVE,
+    FINDING_GONE,
     REMEDIATED,
     SUPERSEDED,
     WITHDRAWN,
@@ -143,7 +144,7 @@ def plan_consolidation(
     several = 0
     for facts in exposures:
         disp = disposition_of(facts)
-        if disp.value in (SUPERSEDED, WITHDRAWN):
+        if disp.value in (SUPERSEDED, WITHDRAWN, FINDING_GONE):
             continue  # no record at all
         if len(facts.host_groups) > 1:
             several += 1

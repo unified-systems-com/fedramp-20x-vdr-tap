@@ -602,9 +602,9 @@ def test_a_membership_made_after_the_report_instant_is_not_in_that_report(action
     before = datetime.now(UTC)
     create_edge(hosts[1], group, MEMBER)
     then = exposure_facts("algo", before, db_alias="default", host_groups=named)
-    now = exposure_facts("algo", datetime.now(UTC) + timedelta(seconds=1), db_alias="default", host_groups=named)
+    now = exposure_facts("algo", datetime.now(UTC), db_alias="default", host_groups=named)
     assert sorted(len(f.host_groups) for f in then) == [0, 1] and [len(f.host_groups) for f in now] == [1, 1]
     assert all(
         f.host_groups == ()
-        for f in exposure_facts("algo", datetime.now(UTC) + timedelta(seconds=1), db_alias="default")
+        for f in exposure_facts("algo", datetime.now(UTC), db_alias="default")
     )
