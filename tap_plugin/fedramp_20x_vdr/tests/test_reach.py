@@ -355,7 +355,7 @@ class TestScope:
         # 0.17.0 is computing_core's release on tap 0.10, and the plugin requires tap 0.10 (tap#1760).
         assert 'requires_tap = ">=0.10.0-rc.1"' in manifest
         assert 'min_version = "0.17.0"' in manifest
-        assert '"computing-core-tap>=0.17.0,<0.18"' in (package.parents[1] / "pyproject.toml").read_text()
+        assert '"computing-core-tap>=0.17.0,<0.19"' in (package.parents[1] / "pyproject.toml").read_text()
         # The reach reads compliance_core's found-on edge, first shipped in 0.9.4 (req-fedramp-20x-vdr-reach-16); the
         # report reads the finding status `withdrawn` and `withdrawal_reason`, first shipped in 0.9.6 (-mapping-16); the
         # source exposure reads the VEX statement's `binary_packages`, first shipped in 0.9.9 (-exposure-8). 0.10.0 is
