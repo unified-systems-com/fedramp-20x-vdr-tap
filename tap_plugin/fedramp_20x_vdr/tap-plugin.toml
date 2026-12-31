@@ -94,4 +94,4 @@ vdr-exception-acceptance = "tap_plugin.fedramp_20x_vdr.searches.pages.vdr_except
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in — depends_on closure + self, seed-only population, no credential, no third-party call. The consumer flips self to editable."
-sha256 = "cd4efc2a0fa153e2476fe906c160d61d5bca2f1e6fcbd329baa5ac9dddf648cc"
+sha256 = "df92aeb280818f7d4d355085f01726fa461bee7f15faae8981d07335eb5ec59d"
