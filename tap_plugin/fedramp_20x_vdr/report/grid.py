@@ -30,6 +30,7 @@ from .records import ExceptionFacts, ExposureFacts, Timeframes, tracking_id
 
 EXPOSURE_TYPE = "fedramp_20x_vdr__vdr_exposure"
 FINDING_TYPE = "compliance_core__compliance_finding"
+VULNERABILITY_TYPE = "compliance_core__compliance_vulnerability"
 EVALUATION_TYPE = "fedramp_20x_vdr__vdr_evaluation"
 EXPOSES = "EXPOSES_COMPLIANCE_FINDING__fedramp_20x_vdr"
 EVALUATES = "EVALUATES_EXPOSURE__fedramp_20x_vdr"
@@ -256,19 +257,41 @@ def _findings_at(ids: Iterable[str], as_of: datetime, *, db_alias: str) -> dict[
     """
     from tap_plugin.compliance_core.models.compliance_finding import ComplianceFinding
 
+    return _nodes_at(ComplianceFinding, FINDING_TYPE, FINDING_FIELDS, ids, as_of, db_alias=db_alias)
+
+
+def _vulnerabilities_at(ids: Iterable[str], as_of: datetime, *, db_alias: str) -> dict[str, Any]:
+    """`{vulnerability id: row}` for the vulnerabilities that existed at `as_of`, read as `_findings_at` reads
+    findings: one deleted since is held as it stood at `as_of` (`VULNERABILITY_FIELDS` only), so a report of an
+    instant before the deletion still cites it.
+    """
+    from tap_plugin.compliance_core.models.compliance_vulnerability import ComplianceVulnerability
+
+    return _nodes_at(ComplianceVulnerability, VULNERABILITY_TYPE, VULNERABILITY_FIELDS, ids, as_of, db_alias=db_alias)
+
+
+def _nodes_at(
+    model: type, type_name: str, fields: Sequence[str], ids: Iterable[str], as_of: datetime, *, db_alias: str
+) -> dict[str, Any]:
+    """`{id: row}` for the nodes of one type that existed at `as_of`: the live ones as they are, and each one deleted
+    since as a row of `fields` as it stood at `as_of`.
+
+    One live read; one as-of read more (`tap_grid.history.nodes_as_of`) only when a node named is not live. A node
+    whose history is not complete fails the read, naming it.
+    """
     from tap_grid.history import nodes_as_of
 
     wanted = sorted(set(ids))
-    found = _nodes(ComplianceFinding, wanted, db_alias=db_alias)
-    retired = [f for f in wanted if f not in found]
+    found = _nodes(model, wanted, db_alias=db_alias)
+    retired = [n for n in wanted if n not in found]
     if retired:
         refuse_future_instant(as_of)
-        listed = nodes_as_of(FINDING_TYPE, as_of=as_of, ids=retired, fields=list(FINDING_FIELDS))
+        listed = nodes_as_of(type_name, as_of=as_of, ids=retired, fields=list(fields))
         if listed.incomplete:
             raise IncompleteHistory(listed.incomplete)
         for row in listed.rows:
             found[str(row.entity_id)] = SimpleNamespace(
-                **{f: ComplianceFinding._meta.get_field(f).to_python(row.values.get(f)) for f in FINDING_FIELDS}
+                **{f: model._meta.get_field(f).to_python(row.values.get(f)) for f in fields}  # type: ignore[attr-defined]
             )
     return found
 
@@ -547,7 +570,7 @@ def exposure_facts(
         if edge.target_present is not False:
             vulns_of[str(edge.from_entity_id)].append(str(edge.to_entity_id))
             linked_since[str(edge.from_entity_id)].append(edge.recorded_at)
-    vuln_rows = _nodes(ComplianceVulnerability, [v for vs in vulns_of.values() for v in vs], db_alias=db_alias)
+    vuln_rows = _vulnerabilities_at((v for vs in vulns_of.values() for v in vs), generated_at, db_alias=db_alias)
     vuln_history = grid_histories(vuln_rows, VULNERABILITY_FIELDS, as_of=generated_at)
     vulns = {
         v: SimpleNamespace(

@@ -311,6 +311,32 @@ class TestTheCollectorClosesItAndTheReportLeavesItOut:
         assert superseded_exposures(db_alias="default") == {}
 
 
+class TestAVulnerabilityDeletedSinceTheInstant:
+    """A report of a past instant cites the vulnerability its finding concerned then, though it is deleted now."""
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-mapping-15")
+    def test_a_past_dated_report_still_cites_the_vulnerability(self, isolate_collector_registry: Any) -> None:
+        start = datetime.now(UTC) - timedelta(seconds=1)
+        e = Estate()
+        finding = _one_binary(e)
+        _run(_collector())
+        (x,) = _open()
+        facts, _docs_then = _report(start)
+        (then,) = facts
+        assert then.cve_ids == (CVE,) and then.vulnerabilities
+        before = datetime.now(UTC)
+
+        (link,) = Edge.objects.filter(edge_type=CONCERNS, from_entity_id=finding.pk)
+        assert delete_node(link.to_entity_id).success
+
+        facts, docs = _as_of(before, start)
+        (found,) = facts
+        assert found.open and found.finding_gone_at is None
+        assert (found.cve_ids, found.vulnerabilities) == ((CVE,), then.vulnerabilities)
+        (row,) = docs.vdt["vulnerabilities"]
+        assert row["providerTrackingId"] == _tid(x)
+
+
 class TestTheLinkIsJudgedAtTheClose:
     """A legitimate remediation never turns into a gone finding afterwards: whether the finding concerned a
     vulnerability is read as of the exposure's closing, not as of the report."""
