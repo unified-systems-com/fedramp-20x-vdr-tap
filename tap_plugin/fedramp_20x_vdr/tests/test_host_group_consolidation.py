@@ -354,7 +354,7 @@ def _bodies(job: Any) -> dict[str, dict[str, Any]]:
     from tap_files.services import _backend
 
     out: dict[str, dict[str, Any]] = {}
-    for report in vdr.Fedramp20xVdrReport.objects.filter(run_id=job.entity_id):
+    for report in vdr.Fedramp20xVdrReport.objects.filter(tap_run_id=job.entity_id):
         [edge] = Edge.objects.filter(edge_type="FILE_CONTENTS", to_entity_id=report.entity_id)
         opened = _backend.backend().open(identifier_for(edge.from_entity_id), None)
         try:
@@ -466,7 +466,7 @@ def test_a_run_writes_one_record_for_three_hosts_of_a_named_group(action: Any) -
     rows = _records(job)
     assert sorted(row["providerTrackingId"].split(":")[0] for row in rows) == ["vdr-exposure", "vdr-group"]
     assert len(_records(job, "mrh", "activeVulnerabilities")) == 2
-    assert vdr.Fedramp20xVdrReport.objects.get(run_id=job.entity_id, kind="vdt").record_count == 2
+    assert vdr.Fedramp20xVdrReport.objects.get(tap_run_id=job.entity_id, kind="vdt").record_count == 2
     assert "consolidated by host group: assert-fleet/web 3 record(s) into 1" in _summary(job)
 
 

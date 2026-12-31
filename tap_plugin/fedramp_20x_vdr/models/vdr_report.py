@@ -7,6 +7,7 @@ from typing import Any, ClassVar
 
 from django.db import models
 
+from tap_cares.runs import RunMinted
 from tap_grid.event_time import NO_EVENT_TIME, NoEventTime
 from tap_grid.models import BaseModel
 
@@ -16,14 +17,16 @@ KINDS = ("vdt", "avi", "mrh")
 _ID = {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
 
 
-class Fedramp20xVdrReport(BaseModel):
+class Fedramp20xVdrReport(RunMinted, BaseModel):
     """One kept VDR document: what the bytes are, for which offering, scheme and period, against which schema.
 
-    Run-minted: `run_id` is in the key and the action context stamps it (req-tap-cares-action-writes-1), so a run
-    keeps one report of each kind. The document itself is a `tap_file`, joined by `FILE_CONTENTS` from the file to
-    this node (req-tap-files-format-record). Everything the run was configured with is copied here, because the
-    configuration can change after the report is kept (req-fedramp-20x-vdr-report-2). Kept: no code path in the
-    plugin deletes one (req-fedramp-20x-vdr-report-4).
+    Run-minted: it inherits core's `RunMinted`, which supplies `tap_run_id` (a non-null indexed UUID) and adds it to
+    the type's schema and required lists, so the stamp is declared nowhere here but the key (req-tap-cares-run-id).
+    The action leaves it out of the node it submits and core fills it with the run's id, so a run keeps one report of
+    each kind (req-tap-cares-action-writes-1). The plugin has no `run_id` field of its own. The document itself is a
+    `tap_file`, joined by `FILE_CONTENTS` from the file to this node (req-tap-files-format-record). Everything the run
+    was configured with is copied here, because the configuration can change after the report is kept
+    (req-fedramp-20x-vdr-report-2). Kept: no code path in the plugin deletes one (req-fedramp-20x-vdr-report-4).
 
     The class is not named `VdrReport`: fedramp_20x_ksi has a model of that name, core derives the reverse
     accessor on Entity from the class name (`related_name="%(class)s"`), and Gryphon joins on that accessor, so two
@@ -31,7 +34,7 @@ class Fedramp20xVdrReport(BaseModel):
     """
 
     ENTITY_TYPE: ClassVar[str] = "fedramp_20x_vdr__vdr_report"
-    NATURAL_KEY: ClassVar[tuple[str, ...]] = ("run_id", "kind")
+    NATURAL_KEY: ClassVar[tuple[str, ...]] = ("tap_run_id", "kind")
     # A report states facts about a period; when it was made is `generated_at`, a field of its own.
     EVENT_TIME: ClassVar[NoEventTime] = NO_EVENT_TIME
     ENTITY_NAME: ClassVar[str] = "VDR Report"
@@ -52,7 +55,6 @@ class Fedramp20xVdrReport(BaseModel):
     ]
 
     FIELD_CRUD_SCHEMA: ClassVar[dict[str, Any]] = {
-        "run_id": {"type": "string", "format": "uuid"},
         "kind": {"type": "string", "enum": list(KINDS)},
         "generated_at": {"type": "string", "format": "date-time"},
         "period_from": {"type": "string", "format": "date-time"},
@@ -68,18 +70,18 @@ class Fedramp20xVdrReport(BaseModel):
         "run_configuration_version": {"type": "integer", "minimum": 1},
         "record_count": {"type": "integer", "minimum": 0},
     }
-    # run_id and run_configuration_id are UUIDFields: validated as their text (WORKAROUND(unified-systems-com/tap#1889)).
+    # run_configuration_id is a UUIDField: validated as its text (WORKAROUND(unified-systems-com/tap#1889)). The stamp,
+    # `tap_run_id`, is core's field and is not listed here.
     FIELD_VALIDATION_SCHEMA: ClassVar[dict[str, Any]] = _uuid_text.validations(
-        FIELD_CRUD_SCHEMA, ["run_id", "run_configuration_id"]
+        FIELD_CRUD_SCHEMA, ["run_configuration_id"]
     )
     CREATE_REQUIRED: ClassVar[list[str]] = [
-        "run_id", "kind", "generated_at", "period_from", "period_to", "schema_id", "schema_version", "fedramp_id",
+        "kind", "generated_at", "period_from", "period_to", "schema_id", "schema_version", "fedramp_id",
         "certification_package_overview_uri", "fedramp_class", "scheme", "reporting_start", "run_configuration_id",
         "run_configuration_version", "record_count",
     ]  # fmt: skip
     REPLACE_REQUIRED: ClassVar[list[str]] = CREATE_REQUIRED
 
-    run_id = models.UUIDField(db_index=True)
     kind = models.CharField(max_length=3)
     generated_at = models.DateTimeField()
     period_from = models.DateTimeField()
@@ -94,9 +96,6 @@ class Fedramp20xVdrReport(BaseModel):
     run_configuration_id = models.UUIDField()
     run_configuration_version = models.PositiveIntegerField()
     record_count = models.PositiveIntegerField()
-
-    def validate_run_id(self) -> None:
-        _uuid_text.check(self.run_id, self.FIELD_CRUD_SCHEMA["run_id"], "run_id")
 
     def validate_run_configuration_id(self) -> None:
         _uuid_text.check(self.run_configuration_id, self.FIELD_CRUD_SCHEMA["run_configuration_id"], "run_configuration_id")

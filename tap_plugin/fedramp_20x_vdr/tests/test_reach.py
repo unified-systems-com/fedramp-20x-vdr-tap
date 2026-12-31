@@ -352,13 +352,16 @@ class TestScope:
         manifest = (package / "tap-plugin.toml").read_text()
         assert 'slug = "computing_core"' in manifest and "v0.10.2" in manifest and "v0.13.0" in manifest
         # 0.15.0 keys package, and 0.16.0 source_package, by distro; 0.16.4 exports the operating system version unknown.
-        assert 'min_version = "0.16.4"' in manifest
-        assert '"computing-core-tap>=0.16.4,<0.17"' in (package.parents[1] / "pyproject.toml").read_text()
+        # 0.17.0 is computing_core's release on tap 0.10, and the plugin requires tap 0.10 (tap#1760).
+        assert 'requires_tap = ">=0.10.0-rc.1"' in manifest
+        assert 'min_version = "0.17.0"' in manifest
+        assert '"computing-core-tap>=0.17.0,<0.18"' in (package.parents[1] / "pyproject.toml").read_text()
         # The reach reads compliance_core's found-on edge, first shipped in 0.9.4 (req-fedramp-20x-vdr-reach-16); the
         # report reads the finding status `withdrawn` and `withdrawal_reason`, first shipped in 0.9.6 (-mapping-16); the
-        # source exposure reads the VEX statement's `binary_packages`, first shipped in 0.9.9 (-exposure-8).
-        assert 'slug = "compliance_core", min_version = "0.9.10"' in manifest
-        assert '"compliance-core-tap>=0.9.10' in (package.parents[1] / "pyproject.toml").read_text()
+        # source exposure reads the VEX statement's `binary_packages`, first shipped in 0.9.9 (-exposure-8). 0.10.0 is
+        # compliance_core's release on tap 0.10.
+        assert 'slug = "compliance_core", min_version = "0.10.0"' in manifest
+        assert '"compliance-core-tap>=0.10.0,<0.11"' in (package.parents[1] / "pyproject.toml").read_text()
 
     @pytest.mark.spec("req-fedramp-20x-vdr-reach-12")
     @pytest.mark.parametrize(

@@ -177,7 +177,7 @@ def kept(tmp_path: Path, settings: Any, method_registry: Any) -> dict[str, Any]:
         job.refresh_from_db()
         assert job.conclusion == "complete", job.report
         jobs.append(job)
-    reports = [{r.kind: r for r in vdr.Fedramp20xVdrReport.objects.filter(run_id=j.entity_id)} for j in jobs]
+    reports = [{r.kind: r for r in vdr.Fedramp20xVdrReport.objects.filter(tap_run_id=j.entity_id)} for j in jobs]
     return {"first": reports[0], "second": reports[1]}
 
 
@@ -201,7 +201,7 @@ def test_the_index_lists_one_row_per_run_newest_first_with_each_kind_beside_the_
     assert stamps == sorted(stamps, reverse=True)
     for row, run in zip(rows, ("second", "first"), strict=True):
         reports = kept[run]
-        assert row["run_id"] == str(reports["vdt"].run_id) and row["fedramp_id"] == SETTINGS["fedramp_id"]
+        assert row["run_id"] == str(reports["vdt"].tap_run_id) and row["fedramp_id"] == SETTINGS["fedramp_id"]
         for kind, report in reports.items():
             assert row[f"{kind}_id"] == str(report.entity_id) and row[f"{kind}_url"] == report_view_url(kind, report)
             assert row[f"{kind}_records"] == report.record_count and row[kind] == f"{report.record_count:,} records"
@@ -384,7 +384,7 @@ def test_the_header_links_the_run_and_its_configuration_by_name(kept: dict[str, 
     report = kept["first"][kind]
     [header] = _rows("report header", report_id=str(report.entity_id), kind=kind)
     for field, entity_id, entity_type in (
-        ("run", report.run_id, "action_job"),
+        ("run", report.tap_run_id, "action_job"),
         ("run_configuration", report.run_configuration_id, "run_configuration"),
     ):
         name = (Entity.objects.get(pk=entity_id).name or "").strip()

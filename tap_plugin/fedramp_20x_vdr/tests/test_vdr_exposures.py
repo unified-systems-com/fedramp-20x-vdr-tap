@@ -124,7 +124,8 @@ def _collector() -> Collector:
         description="fixture",
     )
     reconcile_collector_nodes()
-    seed_test_configurations()
+    # As the plugin seed ships it: the collector retires nothing, so authority is off and the budget is 0.
+    seed_test_configurations(reconcile_authority=False, reconcile_budget=0)
     return Collector.objects.get(collector_registry="tap_plugin.fedramp_20x_vdr.tests:vdr-exposures")
 
 

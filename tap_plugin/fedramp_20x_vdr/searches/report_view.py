@@ -125,7 +125,7 @@ def run_rows(*, db_alias: str) -> list[dict[str, Any]]:
 
     by_run: dict[str, dict[str, Any]] = {}
     for report in read_scope.node_relation(read_scope.DEFAULT_SCOPE, Fedramp20xVdrReport, db_alias=db_alias):
-        by_run.setdefault(str(report.run_id), {})[str(report.kind)] = report
+        by_run.setdefault(str(report.tap_run_id), {})[str(report.kind)] = report
     rows = []
     for run_id, reports in by_run.items():
         first = next(reports[kind] for kind in (*KINDS, *sorted(reports)) if kind in reports)
@@ -220,7 +220,7 @@ def header_row(report_id: str | None, kind: str, *, db_alias: str) -> dict[str, 
         report = summary.report_node(report_id, db_alias=db_alias)
         state, file_id = f"Cannot be shown as issued: {exc}", None
     before, after = _neighbours(report, db_alias=db_alias)
-    run_id, configuration_id = str(report.run_id), str(report.run_configuration_id)
+    run_id, configuration_id = str(report.tap_run_id), str(report.run_configuration_id)
     named = _named([run_id, configuration_id], db_alias=db_alias)
     run_name, run_url = named.get(run_id, ("", None))
     configuration_name, configuration_url = named.get(configuration_id, ("", None))
