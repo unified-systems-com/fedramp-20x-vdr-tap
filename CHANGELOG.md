@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.9.0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.8.0...v0.9.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* requires tap >=0.10.0-rc.1, compliance_core >=0.10.0 and computing_core >=0.17.0; a grid made by an earlier tap cannot be booted. The VDR report's key field is tap_run_id, not run_id.
+
+### Bug Fixes
+
+* run on tap 0.10 ([c63faef](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/commit/c63faef2daf900da7fa8baf438c4f1e85eea2f78))
+
 ## [0.8.0](https://github.com/unified-systems-com/fedramp-20x-vdr-tap/compare/v0.7.3...v0.8.0) (2026-12-29)
 
 
