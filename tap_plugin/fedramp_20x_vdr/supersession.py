@@ -26,6 +26,12 @@ Two neighbours of that rule are judged here too, so the report and an emitter re
   exposures held an exposure's current findings before it did; only the time their evaluation was complete is taken.
   `holder_carries_clock` is the one place that says which of them count.
 
+Everything a successor or a receiving exposure takes from another (the time, and for a successor the reductions and
+the citation) is taken **only on the same runner** (George, Q467 and Q469): the same container when the exposure has
+one, otherwise its one host. `runner_of` names an exposure's runner and `same_runner` is the one place that compares
+two. The `SUPERSEDED_BY_EXPOSURE` edge itself is not scoped: a container that stops while another runs the image is
+still superseded, never remediated; the other container's exposure takes nothing from it.
+
 Pure reads: nothing here writes.
 """
 
@@ -266,6 +272,38 @@ def finding_gone_exposures(*, db_alias: str, closed: Collection[str] | None = No
     return out
 
 
+#: Where an exposure's finding was found: `("container", id)` or `("host", id)`.
+Runner = tuple[str, str]
+
+
+def runner_of(levels: Mapping[str, Collection[str]]) -> Runner | None:
+    """The runner of an exposure, from its `analysis.exposure_targets` levels (George, Q469): its container when it
+    has one, otherwise its one host. A host owner and a program owner on one host have the same host there, so they
+    are one runner. `None` when no one runner can be named: more than one container, or no container and not exactly
+    one host (no owner, or a program that runs on several hosts)."""
+    containers, hosts = sorted(levels.get("container", ())), sorted(levels.get("host", ()))
+    if containers:
+        return ("container", containers[0]) if len(containers) == 1 else None
+    return ("host", hosts[0]) if len(hosts) == 1 else None
+
+
+def same_runner(one: Runner | None, other: Runner | None) -> bool:
+    """THE ONE PLACE that decides whether one exposure may take anything from another: a clock carried from an earlier
+    holder (`req-fedramp-20x-vdr-supersession-10`), or a successor's anchor, reductions and citation
+    (`-supersession-5`, `-6`, `-7`). Only on the same runner (George, Q467: a clock belongs to where the finding was
+    found, never to a finding anywhere on the grid). An exposure whose runner cannot be named takes nothing and gives
+    nothing: two such exposures are not one runner."""
+    return one is not None and one == other
+
+
+def scoped_to_runner(supersession: Supersession, on_one_runner: Callable[[str, str], bool]) -> Supersession:
+    """`supersession` with only the edges whose two exposures are on one runner: the chain a successor takes its
+    anchor, reductions and citation through. Whether an exposure is superseded at all is read from the unscoped one."""
+    return Supersession(
+        {old: frozenset(n for n in new if on_one_runner(old, n)) for old, new in supersession.successors.items()}
+    )
+
+
 def holder_carries_clock(was_open_when_received: bool) -> bool:
     """THE ONE PLACE that decides which earlier holder of a finding gives its evaluation time to the exposure that
     holds the finding now (`req-fedramp-20x-vdr-supersession-10`, Q457).
@@ -277,9 +315,9 @@ def holder_carries_clock(was_open_when_received: bool) -> bool:
     other way, before the receiving edge was made gives nothing, so a finding that reappears under a new exposure a
     year after the old one was fixed does not inherit the year-old anchor.
 
-    The alternative is **any earlier holder carries**, open or not: `return True`. This rule awaits the maintainer's
-    final word (Q467); changing this one line is the whole change. The carry from a superseded predecessor
-    (`req-fedramp-20x-vdr-supersession-6`) does not pass through here and is the same either way.
+    George confirmed the rule (Q467): the carry is from a previously open finding, on the same runner. The runner
+    is `same_runner`'s to decide, not this function's. The carry from a superseded predecessor
+    (`req-fedramp-20x-vdr-supersession-6`) does not pass through here.
     """
     return was_open_when_received
 
@@ -289,6 +327,7 @@ def held_before(
     former: Iterable[tuple[str, str, datetime]] = (),
     *,
     was_open: Callable[[str, datetime], bool],
+    on_one_runner: Callable[[str, str], bool],
 ) -> dict[str, frozenset[str]]:
     """`{exposure id: the exposures that held one of its current findings before it did, and carry their clock}` (Q457).
 
@@ -299,7 +338,9 @@ def held_before(
     from one open exposure to another, with neither closing, still names the exposure it left, and a chain of moves
     names every exposure on it. `was_open(exposure id, instant)` says whether an exposure read `open` at an instant;
     it is asked of each earlier holder at the time the receiving edge was made, and `holder_carries_clock` decides
-    from the answer whether that holder counts. An exposure with no such holder is absent.
+    from the answer whether that holder counts. `on_one_runner(exposure id, exposure id)` says whether two exposures
+    are on one runner (`same_runner`): a holder on another runner never counts, so a second container that starts an
+    image does not take the first container's clock. An exposure with no such holder is absent.
 
     Only a time is taken from what this returns: the caller gives an exposure the earliest completed evaluation among
     itself and these. No rating, LEV or IRV is ever carried (Q457).
@@ -313,7 +354,7 @@ def held_before(
     out: dict[str, set[str]] = defaultdict(set)
     for exposure, finding, since in current:
         for other, other_since in holders[str(finding)].items():
-            if other == str(exposure) or other_since >= since:
+            if other == str(exposure) or other_since >= since or not on_one_runner(str(exposure), other):
                 continue
             if holder_carries_clock(was_open(other, since)):
                 out[str(exposure)].add(other)

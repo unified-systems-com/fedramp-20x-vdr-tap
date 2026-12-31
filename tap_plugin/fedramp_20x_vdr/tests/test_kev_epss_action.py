@@ -331,6 +331,7 @@ class TestSuperseded:
             scheme="algo", evaluator="algo", collector=("tests", "algo"), documented_defaults=()
         )
         old, new = _replaced("k1", "CVE-2099-0001")
+        g.on_one_host("vm-k1", old, new)  # a successor takes a completion only on its own runner (-supersession-11)
         backed = "2026-11-05T00:00:00+00:00"
         evaluated = g.evaluation(old, "algo", pain="N4", evaluator="algo", evaluated_at=backed)
         g.back_with_input(evaluated, "pain")

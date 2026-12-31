@@ -944,6 +944,7 @@ class TestSupersededRun:
     def test_the_run_counts_them_and_names_the_earlier_remediated_once(self, seeded: Any, monkeypatch: Any) -> None:
         from tap_plugin.fedramp_20x_vdr.report.records import tracking_id
         from tap_plugin.fedramp_20x_vdr.supersession import SUPERSEDED_EDGE
+        from tap_plugin.fedramp_20x_vdr.tests.grid import on_one_host
 
         f = finding("super-1", first_detected_at="2026-11-01T00:00:00+00:00")
         # Linked to its vulnerability: an open finding with none is `finding_unlinked`, not remediated.
@@ -951,6 +952,7 @@ class TestSupersededRun:
         # `old` is made closed and holds no earlier open version, so history cannot judge it: only the edge can.
         old = exposure(f, status="closed", component_ref="binary")
         new = exposure(f, component_ref="source")
+        on_one_host("vm-super-1", old, new)  # a successor names what it replaced only on its own runner
         ids = {
             name: tracking_id({k: str(getattr(vdr.VdrExposure.objects.get(entity=x), k) or "") for k in (
                 "finding_source", "finding_source_key", "component_ref", "owner_kind", "owner_ref", "container_ref")})

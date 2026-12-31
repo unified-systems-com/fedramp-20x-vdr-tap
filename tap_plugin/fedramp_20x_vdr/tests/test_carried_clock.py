@@ -17,7 +17,15 @@ from tap_plugin.fedramp_20x_vdr.exposures import is_source_exposure
 from tap_plugin.fedramp_20x_vdr.models import VdrExposure
 from tap_plugin.fedramp_20x_vdr.report import records as r
 from tap_plugin.fedramp_20x_vdr.report.grid import exposure_facts
-from tap_plugin.fedramp_20x_vdr.supersession import SUPERSEDED_EDGE, held_before, holder_carries_clock
+from tap_plugin.fedramp_20x_vdr.supersession import (
+    SUPERSEDED_EDGE,
+    Supersession,
+    held_before,
+    holder_carries_clock,
+    runner_of,
+    same_runner,
+    scoped_to_runner,
+)
 from tap_plugin.fedramp_20x_vdr.tests import grid as g
 from tap_plugin.fedramp_20x_vdr.tests.test_source_exposure import CVE, Estate, _open, stream_ref
 from tap_plugin.fedramp_20x_vdr.tests.test_supersession import DETECTED, T0, _docs, _evaluate, _report, _tf, _tid
@@ -92,26 +100,66 @@ def _always_open(_exposure: str, _at: datetime) -> bool:
     return True
 
 
+def _one_runner(_one: str, _other: str) -> bool:
+    return True
+
+
+class TestTheRunner:
+    """`supersession.runner_of` and `same_runner` (George, Q467 and Q469): the container, otherwise the one host."""
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-supersession-11")
+    def test_the_runner_is_the_container_when_there_is_one_otherwise_the_one_host(self) -> None:
+        assert runner_of({"container": {"c1"}, "host": set(), "program": {"p"}}) == ("container", "c1")
+        assert runner_of({"container": {"c1"}, "host": {"h1"}}) == ("container", "c1")
+        # A host owner and a program owner on one host are one runner.
+        host_owner, program_owner = runner_of({"host": {"h1"}}), runner_of({"host": {"h1"}, "program": {"p"}})
+        assert host_owner == program_owner == ("host", "h1") and same_runner(host_owner, program_owner)
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-supersession-11")
+    def test_an_exposure_with_no_one_runner_has_none_and_shares_it_with_nothing(self) -> None:
+        for levels in ({}, {"host": set()}, {"host": {"h1", "h2"}}, {"container": {"c1", "c2"}, "host": {"h1"}}):
+            assert runner_of(levels) is None
+        assert not same_runner(None, None) and not same_runner(None, ("host", "h1"))
+        assert not same_runner(("host", "h1"), ("host", "h2")) and not same_runner(("host", "x"), ("container", "x"))
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-supersession-11")
+    def test_a_holder_on_another_runner_never_counts(self) -> None:
+        current = [("a", "f", day(0)), ("b", "f", day(2)), ("c", "f", day(5))]
+        together = {"a", "c"}
+        found = held_before(
+            current, was_open=_always_open, on_one_runner=lambda one, other: {one, other} <= together
+        )
+        assert found == {"c": frozenset({"a"})}
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-supersession-11")
+    def test_the_chain_is_followed_only_through_exposures_on_one_runner(self) -> None:
+        marks = Supersession({"a": frozenset({"b"}), "b": frozenset({"c"}), "x": frozenset({"c"})})
+        together = {"b", "c", "a"}
+        chain = scoped_to_runner(marks, lambda one, other: {one, other} <= together)
+        assert chain.predecessors("c") == frozenset({"a", "b"})
+        assert marks.predecessors("c") == frozenset({"a", "b", "x"}) and marks.of("x") == frozenset({"c"})
+
+
 class TestHeldBefore:
     """`supersession.held_before`, as a table of edges `(exposure, finding, when the edge was made)`."""
 
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-10")
     def test_an_earlier_edge_to_the_same_finding_held_it_before(self) -> None:
         current = [("a", "f", day(0)), ("b", "f", day(2)), ("c", "g", day(1))]
-        assert held_before(current, was_open=_always_open) == {"b": frozenset({"a"})}
+        assert held_before(current, was_open=_always_open, on_one_runner=_one_runner) == {"b": frozenset({"a"})}
 
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-10")
     def test_an_edge_since_removed_still_counts_and_a_chain_names_every_holder(self) -> None:
         current = [("c", "f", day(5))]
         former = [("a", "f", day(0)), ("b", "f", day(2))]
-        assert held_before(current, former, was_open=_always_open) == {"c": frozenset({"a", "b"})}
+        assert held_before(current, former, was_open=_always_open, on_one_runner=_one_runner) == {"c": frozenset({"a", "b"})}
 
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-10")
     def test_edges_made_together_and_other_findings_give_nothing(self) -> None:
-        assert held_before([("a", "f", day(0)), ("b", "f", day(0))], was_open=_always_open) == {}
+        assert held_before([("a", "f", day(0)), ("b", "f", day(0))], was_open=_always_open, on_one_runner=_one_runner) == {}
         former = [("b", "g", day(-3)), ("a", "f", day(0))]
-        assert held_before([("a", "f", day(0))], former, was_open=_always_open) == {}
-        assert held_before([], was_open=_always_open) == {}
+        assert held_before([("a", "f", day(0))], former, was_open=_always_open, on_one_runner=_one_runner) == {}
+        assert held_before([], was_open=_always_open, on_one_runner=_one_runner) == {}
 
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-10")
     def test_only_a_holder_open_when_the_receiving_edge_was_made_carries(self) -> None:
@@ -124,13 +172,13 @@ class TestHeldBefore:
 
         current = [("a", "f", day(0)), ("b", "f", day(2)), ("c", "f", day(5))]
         # `b` received it on day 2, after `a` had closed: nothing. `c` takes from `b` alone.
-        assert held_before(current, was_open=was_open) == {"c": frozenset({"b"})}
+        assert held_before(current, was_open=was_open, on_one_runner=_one_runner) == {"c": frozenset({"b"})}
         # Each earlier holder is asked about at the time the receiving edge was made.
         assert sorted(asked) == sorted([("a", day(2)), ("a", day(5)), ("b", day(5))])
 
     @pytest.mark.spec("req-fedramp-20x-vdr-supersession-10")
     def test_the_one_place_that_decides_says_open_holders_only(self) -> None:
-        """The alternative, any earlier holder, is `return True` in `holder_carries_clock`."""
+        """George confirmed open holders only (Q467)."""
         assert holder_carries_clock(True) is True and holder_carries_clock(False) is False
 
 
@@ -323,6 +371,38 @@ class TestAFindingMovesWithNoClose:
             assert found.held_before_evaluated_at is None and r.evaluation_completed_at(found) == at
 
 
+class TestTheClockStaysWhereTheFindingWasFound:
+    """A clock belongs to where the finding was found (George, Q467): an open exposure elsewhere on the grid, for
+    the same image finding, is not an earlier holder."""
+
+    @pytest.mark.spec("req-fedramp-20x-vdr-supersession-11")
+    def test_a_second_container_started_later_does_not_take_the_first_containers_clock(
+        self, isolate_collector_registry: Any, algo: Any
+    ) -> None:
+        w = World()
+        package = w.package("openssl")
+        image = w.image_with(package)
+        w.container("a", image)
+        w.finding(package, "f1")
+        collector = _collector()
+        _run(collector)
+        (one,) = _open()
+        first = datetime.now(UTC)
+        _evaluate(one, "N4", first)
+
+        w.container("b", image)  # another runner starts the same image, in a later run
+        _run(collector)
+        (two,) = [x for x in _open() if x.entity_id != one.entity_id]
+        assert two.container_ref != one.container_ref and two.finding_source_key == one.finding_source_key
+        later = datetime.now(UTC)
+        _evaluate(two, "N2", later)
+
+        facts = exposure_facts("algo", datetime.now(UTC), db_alias="default")
+        for x, at in ((one, first), (two, later)):
+            found = _fact(facts, x)
+            assert found.held_before_evaluated_at is None and r.evaluation_completed_at(found) == at
+
+
 class TestAHolderClosedLongAgo:
     """A finding that reappears under a new exposure after the old one was fixed does not inherit the old anchor."""
 
@@ -351,6 +431,7 @@ class TestAHolderClosedLongAgo:
         third = datetime.now(UTC)
         assert first < second < third
         _evaluate(_row(third_x), "N2", third)
+        g.on_one_host("vm-back-again", fixed, again, third_x)
 
         facts, docs = _report(start)
         # The exposure closed before `again` received the finding gives it nothing.
@@ -403,6 +484,7 @@ class TestAChain:
         third = datetime.now(UTC)
         assert first < second < third
         _evaluate(_row(last), "N2", third)
+        g.on_one_host("vm-chain", source, binary, last)
 
         facts, docs = _report(start)
         found = _fact(facts, _row(last))

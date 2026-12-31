@@ -20,11 +20,15 @@ from ..deadlines import acceptance_hours, deadline_hours, evaluation_hours
 from ..evaluations import backed_pain
 from ..supersession import (
     FINDING_DELETED,
+    Runner,
     Supersession,
     finding_gone,
     held_before,
     judge_from_history,
     read_supersession,
+    runner_of,
+    same_runner,
+    scoped_to_runner,
 )
 from .records import ExceptionFacts, ExposureFacts, Timeframes, tracking_id
 
@@ -827,14 +831,28 @@ def exposure_facts(
         versions = [v for v in exposure_history.get(exposure, []) if v[0] <= at]
         return _value_at(versions, "status", None) == "open"
 
-    earlier_of = _held_before(holdings, exposures, findings, vuln_ids_of, was_open, db_alias=db_alias)
+    # Q467, Q469: nothing is taken from an exposure on another runner. Read once, and only when something asks.
+    runners: dict[str, Runner | None] | None = None
+
+    def on_one_runner(one: str, other: str) -> bool:
+        nonlocal runners
+        if runners is None:
+            from ..analysis import exposure_targets
+
+            targets = exposure_targets(exposures, db_alias=db_alias, as_of=generated_at)
+            runners = {str(xid): runner_of(targets[str(xid)]) if str(xid) in targets else None for xid in exposures}
+        return same_runner(runners.get(one), runners.get(other))
+
+    earlier_of = _held_before(
+        holdings, exposures, findings, vuln_ids_of, was_open, on_one_runner, db_alias=db_alias
+    )
     carried_of = {
         xid: {y: completed_of[y] for y in others if y in completed_of and (y not in stood_in or y in closed_now)}
         for xid, others in earlier_of.items()
     }
     return _with_supersession(
         built, closed_now, completed_of, exposure_history, finding_history, generated_at,
-        gone=gone, carried_of=carried_of, db_alias=db_alias,
+        gone=gone, carried_of=carried_of, on_one_runner=on_one_runner, db_alias=db_alias,
     )  # fmt: skip
 
 
@@ -844,12 +862,14 @@ def _held_before(
     findings: Mapping[str, Any],
     vuln_ids_of: Mapping[str, set[str]],
     was_open: Callable[[str, datetime], bool],
+    on_one_runner: Callable[[str, str], bool],
     *,
     db_alias: str,
 ) -> dict[str, frozenset[str]]:
     """`{exposure id: the exposures that held one of its findings before it, and carry their clock}` at the report
     instant (`supersession.held_before`, `req-fedramp-20x-vdr-supersession-10`). `was_open(exposure id, instant)` is
-    the exposures' status history; which earlier holder counts is `supersession.holder_carries_clock`'s to say.
+    the exposures' status history; which earlier holder counts is `supersession.holder_carries_clock`'s to say, and
+    `on_one_runner` leaves out a holder on another runner (`supersession.same_runner`).
 
     An exposure that still has its edge to the finding at the instant is read from `holdings`. Edges one batch made
     were made together, whatever their own times say: two exposures opened for one finding in one collector run did
@@ -935,7 +955,7 @@ def _held_before(
             targets={h.finding for h, _candidates in members},
         )
         former.extend((str(e.from_entity_id), str(e.to_entity_id), e.recorded_at) for e in listed)
-    return held_before(current, former, was_open=was_open)
+    return held_before(current, former, was_open=was_open, on_one_runner=on_one_runner)
 
 
 def _with_supersession(
@@ -948,6 +968,7 @@ def _with_supersession(
     *,
     gone: Mapping[str, str],
     carried_of: Mapping[str, Mapping[str, datetime]],
+    on_one_runner: Callable[[str, str], bool],
     db_alias: str,
 ) -> list[ExposureFacts]:
     """The facts with supersession applied (`req-fedramp-20x-vdr-supersession`), in the order built.
@@ -956,7 +977,9 @@ def _with_supersession(
     exposure this report holds. The edges are cut at `generated_at` like every other read (`-mapping-15`): the collector
     writes an edge with the close it describes, so one made later describes a later close. A closed exposure with no edge (closed before the edge existed) is judged from the histories already read,
     cut at `generated_at`. Each exposure that is not superseded is given what it replaced: every superseded exposure
-    before it in the chain.
+    before it in the chain, followed only through exposures on one runner (`on_one_runner`; George, Q469). An exposure
+    superseded by one on another runner (a container that stopped while another ran the image) is still superseded,
+    and the other takes nothing from it: no anchor, no reduction, no citation.
 
     An exposure whose finding is gone (`gone`) is not judged from history: history cannot see whether a finding still
     concerned a vulnerability, so the first of two exposures of one unlinked finding to close would read as replaced by
@@ -974,6 +997,7 @@ def _with_supersession(
     )  # fmt: skip
     marks.update({old: frozenset(new) for old, new in judged.items()})
     supersession = Supersession(marks)
+    chain = scoped_to_runner(supersession, on_one_runner)
     superseded = {x for x in built if x in closed_now and any(s in built for s in supersession.of(x))}
     out: list[ExposureFacts] = []
     for xid, facts in built.items():
@@ -986,7 +1010,7 @@ def _with_supersession(
                 )
             )
             continue
-        before = sorted(p for p in supersession.predecessors(xid) if p in superseded)
+        before = sorted(p for p in chain.predecessors(xid) if p in superseded)
         carried = [at for holder in (xid, *before) for at in carried_of.get(holder, {}).values()]
         if carried:
             facts = replace(facts, held_before_evaluated_at=min(carried))
