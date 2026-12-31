@@ -5,6 +5,7 @@ SAV-7 (fedramp-20x-vdr-tap#72) V1 to V4 are tests here. Every value is invented 
 
 from __future__ import annotations
 
+import contextvars
 import json
 import uuid
 from pathlib import Path
@@ -82,7 +83,7 @@ def _run(action: Any, config: Any, **kw: Any) -> Any:
 
 
 def _reports(job: Any) -> dict[str, Any]:
-    return {r.kind: r for r in vdr.Fedramp20xVdrReport.objects.filter(run_id=job.entity_id)}
+    return {r.kind: r for r in vdr.Fedramp20xVdrReport.objects.filter(tap_run_id=job.entity_id)}
 
 
 def _body(report: Any) -> dict[str, Any]:
@@ -356,8 +357,8 @@ def _kept(fedramp_id: str, kind: str, start: str, end: str) -> Entity:
     return node(
         "fedramp_20x_vdr__vdr_report",
         {
-            "run_id": str(uuid.uuid4()), "kind": kind, "generated_at": end, "period_from": start, "period_to": end,
-            "schema_id": "x", "schema_version": "1", "fedramp_id": fedramp_id,
+            "tap_run_id": str(uuid.uuid4()), "kind": kind, "generated_at": end, "period_from": start,
+            "period_to": end, "schema_id": "x", "schema_version": "1", "fedramp_id": fedramp_id,
             "certification_package_overview_uri": "https://example.com/p", "fedramp_class": "b", "scheme": "algo",
             "reporting_start": "2026-01-01T00:00:00+00:00", "run_configuration_id": str(uuid.uuid4()),
             "run_configuration_version": 1, "record_count": 0,
@@ -402,6 +403,7 @@ def _race(seeded: Any, monkeypatch: Any, hook: str) -> tuple[Any, Any]:
 
     config_a, config_b = _configure(), _configure(reporting_start="2025-06-01T00:00:00Z")
     operator, real, state = _operator(), getattr(mod, hook), {}
+    outside_a = contextvars.copy_context()
 
     def b_runs_here(*args: Any, **kwargs: Any) -> Any:
         from tap_auth.actors import acting_as
@@ -410,8 +412,14 @@ def _race(seeded: Any, monkeypatch: Any, hook: str) -> tuple[Any, Any]:
         state["entries"] = state.get("entries", 0) + 1
         if "started" not in state:  # set before B starts, so B passing this hook never starts another run
             state["started"] = True
-            with acting_as(operator):
-                state["b"] = _run(seeded, config_b)
+
+            def b() -> Any:
+                with acting_as(operator):
+                    return _run(seeded, config_b)
+
+            # B is another run, so it starts in the context this test was in before A began, not inside A's:
+            # tap 0.10 refuses a run write scope entered inside another run's.
+            state["b"] = outside_a.run(b)
         return out
 
     monkeypatch.setattr(mod, hook, b_runs_here)

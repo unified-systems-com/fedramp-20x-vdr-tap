@@ -38,7 +38,8 @@ def test_a_wrong_run_configuration_id_is_still_refused() -> None:
 
 @pytest.mark.spec("req-fedramp-20x-vdr-report-2")
 def test_a_report_s_stored_uuids_validate_as_text() -> None:
-    row = vdr.Fedramp20xVdrReport(run_id=uuid.uuid4(), run_configuration_id=uuid.uuid4())
-    row.validate_run_id()
+    # The stamp, `tap_run_id`, is core's field (req-tap-cares-run-id): the plugin validates only its own UUID.
+    row = vdr.Fedramp20xVdrReport(tap_run_id=uuid.uuid4(), run_configuration_id=uuid.uuid4())
     row.validate_run_configuration_id()
-    assert set(vdr.Fedramp20xVdrReport.FIELD_VALIDATION_SCHEMA["run_id"]) == {"validation"}
+    assert set(vdr.Fedramp20xVdrReport.FIELD_VALIDATION_SCHEMA["run_configuration_id"]) == {"validation"}
+    assert not hasattr(row, "validate_run_id")

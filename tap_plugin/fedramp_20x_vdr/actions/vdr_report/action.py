@@ -372,6 +372,7 @@ class VdrReportAction(ActionBase):
                 {
                     "entity": {"entity_id": rid, "entity_type": REPORT_TYPE, "dimensions": {},
                                "name": f"{s['fedramp_id']} {s['scheme']} {kind} {generated_at:%Y-%m-%dT%H:%M:%SZ}"},
+                    # No `tap_run_id`: core fills it with this run's id (req-tap-cares-run-id-7).
                     "node": {
                         "kind": kind,
                         "generated_at": generated_at.isoformat(),

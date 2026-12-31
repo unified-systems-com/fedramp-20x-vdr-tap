@@ -85,7 +85,8 @@ def _register_fixture(key: str = "coverage-snapshot") -> Collector:
         description="fixture",
     )
     reconcile_collector_nodes()
-    seed_test_configurations()  # its one not-configurable run configuration, as the plugin seed ships it
+    # Its one not-configurable run configuration, as the plugin seed ships it: authority off, budget 0.
+    seed_test_configurations(reconcile_authority=False, reconcile_budget=0)
     return Collector.objects.get(collector_registry=f"tap_plugin.fedramp_20x_vdr.tests:{key}")
 
 
