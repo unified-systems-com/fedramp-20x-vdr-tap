@@ -22,7 +22,7 @@ dynamic = ["version"]
 # the same way since 0.16.0; the exposure's component reference is built from the package's declared NATURAL_KEY, so it carries
 # distro on 0.15+ and is never mixed with a 3-part key. Ceilings: before 1.0
 # only a `feat!` bumps a dependency's minor, so a 0.17.x or 0.10.x carries no breaking change.
-dependencies = ["compliance-core-tap>=0.10.0,<0.11", "computing-core-tap>=0.17.0,<0.18"]
+dependencies = ["compliance-core-tap>=0.10.0,<0.11", "computing-core-tap>=0.17.0,<0.19"]
 
 [project.entry-points."tap.plugins"]
 fedramp_20x_vdr = "tap_plugin.fedramp_20x_vdr.apps:FedrampVdrConfig"
