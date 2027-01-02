@@ -353,7 +353,7 @@ class TestScope:
         assert 'slug = "computing_core"' in manifest and "v0.10.2" in manifest and "v0.13.0" in manifest
         # 0.15.0 keys package, and 0.16.0 source_package, by distro; 0.16.4 exports the operating system version unknown.
         # 0.17.0 is computing_core's release on tap 0.10, and the plugin requires tap 0.10 (tap#1760).
-        assert 'requires_tap = ">=0.10.0-rc.1"' in manifest
+        assert 'requires_tap = ">=0.10.0"' in manifest
         assert 'min_version = "0.17.0"' in manifest
         assert '"computing-core-tap>=0.17.0,<0.19"' in (package.parents[1] / "pyproject.toml").read_text()
         # The reach reads compliance_core's found-on edge, first shipped in 0.9.4 (req-fedramp-20x-vdr-reach-16); the
